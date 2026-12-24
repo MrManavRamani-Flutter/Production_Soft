@@ -75,72 +75,204 @@ class _MastersScreenState extends State<MastersScreen> {
     );
   }
 
+  Widget _excelHeader(BuildContext context, List<(String, int, TextAlign)> cols, dynamic prefs, Color border) {
+    return Container(
+      height: AppTheme.rowHeight(prefs),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceSubtle(context, prefs),
+        border: Border(bottom: BorderSide(color: border, width: 1.2)),
+      ),
+      child: Row(
+        children: cols
+            .map((c) => Expanded(
+                  flex: c.$2,
+                  child: Container(
+                    alignment: c.$3 == TextAlign.right
+                        ? Alignment.centerRight
+                        : (c.$3 == TextAlign.center ? Alignment.center : Alignment.centerLeft),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(border: Border(right: BorderSide(color: border.withValues(alpha: 0.45), width: 0.6))),
+                    child: Text(
+                      c.$1,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(11.5, prefs)),
+                    ),
+                  ),
+                ))
+            .toList(),
+      ),
+    );
+  }
+
+  Widget _excelCell(
+    BuildContext context,
+    String text,
+    int flex,
+    dynamic prefs,
+    Color border, {
+    TextAlign align = TextAlign.left,
+    Color? color,
+    FontWeight? weight,
+  }) {
+    return Expanded(
+      flex: flex,
+      child: Container(
+        height: double.infinity,
+        alignment: align == TextAlign.right
+            ? Alignment.centerRight
+            : (align == TextAlign.center ? Alignment.center : Alignment.centerLeft),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          border: Border(
+            right: BorderSide(color: border.withValues(alpha: 0.4), width: 0.6),
+            bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6),
+          ),
+        ),
+        child: Tooltip(
+          message: text,
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: align,
+            style: TextStyle(fontSize: AppTheme.scaled(12, prefs), color: color, fontWeight: weight),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionCell(BuildContext context, Color border, {required VoidCallback onEdit, required VoidCallback onDelete}) {
+    return Expanded(
+      flex: 4,
+      child: Container(
+        height: double.infinity,
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6))),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              tooltip: AppStrings.btnEdit,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              onPressed: onEdit,
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete_outline, size: 16, color: AppTheme.dangerRed),
+              tooltip: AppStrings.btnDelete,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              onPressed: onDelete,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildKhatasList(BuildContext context, ProductionState state) {
     final prefs = state.prefs;
-    return ListView.separated(
-      padding: const EdgeInsets.all(16),
-      itemCount: state.khatas.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
-      itemBuilder: (_, i) {
-        final k = state.khatas[i];
-        final c = AppTheme.parseColor(k.colorHex);
-        return Card(
-          child: ListTile(
-            leading: CircleAvatar(backgroundColor: c, child: Text('${k.displayOrder}', style: TextStyle(color: AppTheme.contrastText(c)))),
-            title: Text(k.name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(14, prefs))),
-            subtitle: Text('Area: ${k.area.isEmpty ? "-" : k.area} • ${k.notes}'),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => _openKhataDialog(context, state, existing: k)),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, color: AppTheme.dangerRed),
-                  onPressed: () async {
-                    if (k.id != null) await state.deleteKhata(k.id!);
-                  },
+    final border = AppTheme.border(context, prefs);
+    return Column(
+      children: [
+        _excelHeader(context, const [
+          ('#', 2, TextAlign.center),
+          ('Order', 3, TextAlign.center),
+          ('Khata Name', 8, TextAlign.left),
+          ('Area', 6, TextAlign.left),
+          ('Notes', 14, TextAlign.left),
+          ('Action', 4, TextAlign.center),
+        ], prefs, border),
+        Expanded(
+          child: ListView.builder(
+            itemCount: state.khatas.length,
+            itemBuilder: (_, i) {
+              final k = state.khatas[i];
+              final c = AppTheme.parseColor(k.colorHex);
+              final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
+              return Container(
+                height: AppTheme.rowHeight(prefs),
+                color: bg,
+                child: Row(
+                  children: [
+                    _excelCell(context, '${i + 1}', 2, prefs, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
+                    _excelCell(context, '${k.displayOrder}', 3, prefs, border, align: TextAlign.center, color: c, weight: FontWeight.bold),
+                    _excelCell(context, k.name, 8, prefs, border, weight: FontWeight.bold),
+                    _excelCell(context, k.area.isEmpty ? '-' : k.area, 6, prefs, border),
+                    _excelCell(context, k.notes.isEmpty ? '-' : k.notes, 14, prefs, border),
+                    _actionCell(
+                      context,
+                      border,
+                      onEdit: () => _openKhataDialog(context, state, existing: k),
+                      onDelete: () async {
+                        if (k.id != null) await state.deleteKhata(k.id!);
+                      },
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
-        );
-      },
+        ),
+      ],
     );
   }
 
   Widget _buildMachinesList(BuildContext context, ProductionState state) {
     final prefs = state.prefs;
-    return ListView.separated(
-      padding: const EdgeInsets.all(16),
-      itemCount: state.machines.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
-      itemBuilder: (_, i) {
-        final m = state.machines[i];
-        return Card(
-          child: ListTile(
-            leading: CircleAvatar(child: Text(m.machineNo.replaceAll('M-', ''))),
-            title: Text('${m.khataName} • ${m.machineNo} (${m.headCapacity} Heads)',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(14, prefs))),
-            subtitle: Text('${m.name}${m.defaultOperator.isNotEmpty ? " • Default: ${m.defaultOperator}" : ""}'),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => _openMachineDialog(context, state, existing: m)),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, color: AppTheme.dangerRed),
-                  onPressed: () async {
-                    if (m.id != null) await state.deleteMachine(m.id!);
-                  },
+    final border = AppTheme.border(context, prefs);
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    return Column(
+      children: [
+        _excelHeader(context, const [
+          ('#', 2, TextAlign.center),
+          ('Khata', 6, TextAlign.left),
+          ('M.No', 4, TextAlign.center),
+          ('Heads', 4, TextAlign.center),
+          ('Machine Name', 8, TextAlign.left),
+          ('Default Operator', 7, TextAlign.left),
+          ('Action', 4, TextAlign.center),
+        ], prefs, border),
+        Expanded(
+          child: ListView.builder(
+            itemCount: state.machines.length,
+            itemBuilder: (_, i) {
+              final m = state.machines[i];
+              final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
+              return Container(
+                height: AppTheme.rowHeight(prefs),
+                color: bg,
+                child: Row(
+                  children: [
+                    _excelCell(context, '${i + 1}', 2, prefs, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
+                    _excelCell(context, m.khataName, 6, prefs, border, weight: FontWeight.w600),
+                    _excelCell(context, m.machineNo, 4, prefs, border, align: TextAlign.center, color: accent, weight: FontWeight.bold),
+                    _excelCell(context, '${m.headCapacity}', 4, prefs, border, align: TextAlign.center),
+                    _excelCell(context, m.name.isEmpty ? '-' : m.name, 8, prefs, border),
+                    _excelCell(context, m.defaultOperator.isEmpty ? '-' : m.defaultOperator, 7, prefs, border),
+                    _actionCell(
+                      context,
+                      border,
+                      onEdit: () => _openMachineDialog(context, state, existing: m),
+                      onDelete: () async {
+                        if (m.id != null) await state.deleteMachine(m.id!);
+                      },
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
-        );
-      },
+        ),
+      ],
     );
   }
 
   Widget _buildOperatorsList(BuildContext context, ProductionState state) {
     final prefs = state.prefs;
+    final border = AppTheme.border(context, prefs);
     final report = ProductionAnalytics.analyze(
       state.entries,
       knownOperators: state.operators.map((o) => o.name).toList(),
@@ -150,51 +282,58 @@ class _MastersScreenState extends State<MastersScreen> {
     };
     final fmt = NumberFormat.decimalPattern('en_IN');
 
-    return ListView.separated(
-      padding: const EdgeInsets.all(16),
-      itemCount: state.operators.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
-      itemBuilder: (_, i) {
-        final o = state.operators[i];
-        final att = attMap[o.name.trim().toUpperCase()];
-        return Card(
-          child: ListTile(
-            leading: CircleAvatar(child: Text('${i + 1}')),
-            title: Row(
-              children: [
-                Text(o.name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(14, prefs))),
-                if (att != null && att.totalShifts > 0) ...[
-                  const SizedBox(width: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: AppTheme.infoBlue.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(12),
+    return Column(
+      children: [
+        _excelHeader(context, const [
+          ('#', 2, TextAlign.center),
+          ('Rank', 3, TextAlign.center),
+          ('Operator Name', 7, TextAlign.left),
+          ('Assigned Machines', 9, TextAlign.left),
+          ('Present Days', 4, TextAlign.center),
+          ('Day', 3, TextAlign.center),
+          ('Night', 3, TextAlign.center),
+          ('Shifts', 3, TextAlign.center),
+          ('Avg Stitch', 5, TextAlign.right),
+          ('Total Amount', 5, TextAlign.right),
+          ('Action', 4, TextAlign.center),
+        ], prefs, border),
+        Expanded(
+          child: ListView.builder(
+            itemCount: state.operators.length,
+            itemBuilder: (_, i) {
+              final o = state.operators[i];
+              final att = attMap[o.name.trim().toUpperCase()];
+              final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
+              return Container(
+                height: AppTheme.rowHeight(prefs),
+                color: bg,
+                child: Row(
+                  children: [
+                    _excelCell(context, '${i + 1}', 2, prefs, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
+                    _excelCell(context, att != null && att.totalShifts > 0 ? '#${att.rank}' : '-', 3, prefs, border, align: TextAlign.center, color: AppTheme.warningAmber, weight: FontWeight.bold),
+                    _excelCell(context, o.name, 7, prefs, border, weight: FontWeight.bold),
+                    _excelCell(context, o.assignedMachines.isEmpty ? 'All' : o.assignedMachines.join(', '), 9, prefs, border),
+                    _excelCell(context, '${att?.presentDays ?? 0}', 4, prefs, border, align: TextAlign.center, color: AppTheme.infoBlue, weight: FontWeight.w600),
+                    _excelCell(context, '${att?.dayShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
+                    _excelCell(context, '${att?.nightShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
+                    _excelCell(context, '${att?.totalShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
+                    _excelCell(context, att != null && att.totalShifts > 0 ? fmt.format(att.avgStitch.round()) : '-', 5, prefs, border, align: TextAlign.right),
+                    _excelCell(context, att != null && att.totalAmount > 0 ? '₹${NumberFormat('#,##,##0.00').format(att.totalAmount)}' : '-', 5, prefs, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
+                    _actionCell(
+                      context,
+                      border,
+                      onEdit: () => _openOperatorDialog(context, state, existing: o),
+                      onDelete: () async {
+                        if (o.id != null) await state.deleteOperator(o.id!);
+                      },
                     ),
-                    child: Text(
-                      'Rank #${att.rank} • Present: ${att.presentDays}d (D:${att.dayShifts} / N:${att.nightShifts}) • Avg: ${fmt.format(att.avgStitch.round())}',
-                      style: TextStyle(fontSize: AppTheme.scaled(11, prefs), color: AppTheme.infoBlue, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            subtitle: Text('Machines: ${o.assignedMachines.isEmpty ? "All" : o.assignedMachines.join(", ")}'),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => _openOperatorDialog(context, state, existing: o)),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, color: AppTheme.dangerRed),
-                  onPressed: () async {
-                    if (o.id != null) await state.deleteOperator(o.id!);
-                  },
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
-        );
-      },
+        ),
+      ],
     );
   }
 
