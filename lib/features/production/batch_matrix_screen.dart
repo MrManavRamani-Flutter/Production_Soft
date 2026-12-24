@@ -156,7 +156,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   late DateTime _selectedDate;
   String _selectedKhata = AppStrings.allKhatas;
   bool _shiftWise = false;
-  String _shiftFilter = 'All';
+  String _shiftFilter = AppStrings.shiftDay;
   bool _hideSaved = false;
   _MatrixSlot? _swapSource;
   final List<_MatrixSlot> _slots = [];
@@ -495,6 +495,8 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                     child: AppDateField(
                       value: _selectedDate,
                       prefs: prefs,
+                      useProductionCalendar: true,
+                      shiftFilter: _shiftFilter,
                       onChanged: (picked) {
                         if (picked != null && mounted) {
                           setState(() => _selectedDate = picked);
@@ -628,7 +630,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
               Expanded(flex: 3, child: Text('$indexNo', textAlign: TextAlign.center, style: TextStyle(fontSize: AppTheme.scaled(11, prefs), color: AppTheme.textSecondary(context, prefs)))),
               Expanded(flex: 5, child: Text(slot.machineNo, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(12, prefs)))),
               Expanded(flex: 4, child: Text(slot.shift, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: AppTheme.scaled(12, prefs)))),
-              _gridField(visible, rowIdx, 0, slot.operatorCtrl, slot.focusNodes[0], 9, enabled: !locked, prefs: prefs),
+              _operatorGridField(visible, rowIdx, slot, state, enabled: !locked, prefs: prefs),
               _gridField(visible, rowIdx, 1, slot.frameCtrl, slot.focusNodes[1], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs),
               _gridField(visible, rowIdx, 2, slot.tBreakCtrl, slot.focusNodes[2], 5, enabled: !locked && !slot.isBreakdown, digitsOnly: true, prefs: prefs),
               _gridField(visible, rowIdx, 3, slot.stitchCtrl, slot.focusNodes[3], 7, enabled: !locked && !slot.isBreakdown && !slot.isMeter, digitsOnly: true, prefs: prefs),
@@ -735,6 +737,98 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _operatorGridField(
+    List<_MatrixSlot> visible,
+    int rowIdx,
+    _MatrixSlot slot,
+    ProductionState state, {
+    required bool enabled,
+    required dynamic prefs,
+  }) {
+    final assigned = state.operatorsForMachine(slot.khata, slot.machineNo).map((o) => o.name).toList();
+    final all = state.activeOperators.map((o) => o.name).toList();
+    final options = {...assigned, ...all}.toList();
+
+    return Expanded(
+      flex: 9,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 3),
+        child: RawAutocomplete<String>(
+          textEditingController: slot.operatorCtrl,
+          focusNode: slot.focusNodes[0],
+          optionsBuilder: (TextEditingValue textVal) {
+            if (!enabled) return const Iterable<String>.empty();
+            final q = textVal.text.trim().toLowerCase();
+            if (q.isEmpty) return options;
+            return options.where((o) => o.toLowerCase().contains(q));
+          },
+          onSelected: (selection) {
+            slot.operatorCtrl.text = selection;
+            _moveGrid(visible, rowIdx, 0, 0, 1);
+          },
+          fieldViewBuilder: (ctx, ctrl, node, onFieldSubmitted) {
+            return Focus(
+              onKeyEvent: (_, ev) {
+                if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+                if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
+                  _moveGrid(visible, rowIdx, 0, 1, 0);
+                  return KeyEventResult.handled;
+                }
+                if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
+                  _moveGrid(visible, rowIdx, 0, -1, 0);
+                  return KeyEventResult.handled;
+                }
+                if (ev.logicalKey == LogicalKeyboardKey.enter) {
+                  _moveGrid(visible, rowIdx, 0, 0, 1);
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: TextField(
+                controller: ctrl,
+                focusNode: node,
+                enabled: enabled,
+                style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                ),
+              ),
+            );
+          },
+          optionsViewBuilder: (ctx, onSelected, opts) {
+            return Align(
+              alignment: Alignment.topLeft,
+              child: Material(
+                elevation: 6,
+                borderRadius: BorderRadius.circular(prefs.borderRadius),
+                color: AppTheme.cardBg(ctx, prefs),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 180, maxWidth: 180),
+                  child: ListView.builder(
+                    padding: EdgeInsets.zero,
+                    shrinkWrap: true,
+                    itemCount: opts.length,
+                    itemBuilder: (_, i) {
+                      final opt = opts.elementAt(i);
+                      return InkWell(
+                        onTap: () => onSelected(opt),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          child: Text(opt, style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs))),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 

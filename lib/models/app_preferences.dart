@@ -44,7 +44,7 @@ class AppPreferences {
     this.editPin = '1234',
   });
 
-  bool get isDark => themeMode != 'light';
+  bool get isDark => themeMode != 'light' && themeMode != 'cream';
 
   AppPreferences copyWith({
     String? companyName,

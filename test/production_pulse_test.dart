@@ -3,6 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:production_pulse/core/database/app_database.dart';
 import 'package:production_pulse/core/database/backup_restore_service.dart';
 import 'package:production_pulse/core/utils/calculation_engine.dart';
+import 'package:production_pulse/core/utils/production_analytics.dart';
+import 'package:production_pulse/core/utils/production_pdf_builder.dart';
+import 'package:production_pulse/models/app_preferences.dart';
 import 'package:production_pulse/models/production_entry.dart';
 import 'package:production_pulse/providers/production_state.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -128,6 +131,101 @@ void main() {
     final legacyPreview = svc.verifyIntegrity(converted);
     expect(legacyPreview.isValid, isTrue);
     expect(legacyPreview.productionCount, 1);
+  });
+
+  test('ProductionAnalytics computes working-day average, day avg rank, and khata ranks', () {
+    final entries = [
+      ProductionEntry(
+        date: DateTime(2026, 12, 1),
+        createdAt: DateTime(2026, 12, 1),
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: 'Day',
+        operatorName: 'RAJU',
+        totalStitch: 400000,
+        heads: 23,
+        rate: 1.25,
+        finalAmount: 11500,
+      ),
+      ProductionEntry(
+        date: DateTime(2026, 12, 1),
+        createdAt: DateTime(2026, 12, 1),
+        khataName: 'Beads',
+        machineNo: 'M-02',
+        shift: 'Night',
+        operatorName: 'RAJU',
+        totalStitch: 200000,
+        heads: 23,
+        rate: 1.25,
+        finalAmount: 5750,
+      ),
+      ProductionEntry(
+        date: DateTime(2026, 12, 2),
+        createdAt: DateTime(2026, 12, 2),
+        khataName: '250 Area',
+        machineNo: 'M-09',
+        shift: 'Day',
+        operatorName: 'SINTU',
+        totalStitch: 500000,
+        heads: 38,
+        rate: 0.60,
+        finalAmount: 11400,
+      ),
+    ];
+
+    final report = ProductionAnalytics.analyze(entries, knownOperators: ['RAJU', 'SINTU']);
+    expect(report.khataRanks.length, 2);
+    expect(report.khataRanks.first.khataName, 'Beads');
+
+    final raju = report.operatorRanks.firstWhere((o) => o.operatorName == 'RAJU');
+    expect(raju.presentDays, 1); // Worked 2 shifts on 1 working day
+    expect(raju.totalShifts, 2);
+    expect(raju.avgStitchPerDay, closeTo(600000.0, 0.01));
+    expect(raju.dayAvgStitch, closeTo(400000.0, 0.01));
+
+    final sintu = report.operatorRanks.firstWhere((o) => o.operatorName == 'SINTU');
+    expect(sintu.dayAvgRank, 1); // SINTU has higher Day Avg (500k vs 400k)
+  });
+
+  test('ProductionPdfBuilder generates valid Khata-wise PDF with low-stitch highlight', () async {
+    final entries = [
+      ProductionEntry(
+        date: DateTime(2026, 12, 1),
+        createdAt: DateTime(2026, 12, 1),
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: 'Day',
+        operatorName: 'RAJU',
+        totalStitch: 150000, // Low stitch (< 300000)
+        heads: 23,
+        rate: 1.25,
+        finalAmount: 4312.5,
+      ),
+      ProductionEntry(
+        date: DateTime(2026, 12, 1),
+        createdAt: DateTime(2026, 12, 1),
+        khataName: '250 Area',
+        machineNo: 'M-09',
+        shift: 'Day',
+        operatorName: 'SINTU',
+        totalStitch: 420000,
+        heads: 38,
+        rate: 0.60,
+        finalAmount: 9576.0,
+      ),
+    ];
+
+    final bytes = await ProductionPdfBuilder.build(
+      rows: entries,
+      prefs: const AppPreferences(),
+      config: const PdfReportConfig(
+        headerTitle: 'Test Factory',
+        khataWiseSeparate: true,
+        highlightLowStitch: true,
+      ),
+    );
+    expect(bytes.length, greaterThan(500));
+    expect(String.fromCharCodes(bytes.sublist(0, 4)), '%PDF');
   });
 }
 

@@ -1,0 +1,241 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+
+import '../../providers/production_state.dart';
+import '../theme/app_theme.dart';
+import '../utils/date_parse_utils.dart';
+
+/// Smart Production Calendar Picker showing per-date entry completion:
+/// - Green: All slots entered
+/// - Amber: Partially entered (shows done / remaining)
+/// - Red: No entries yet
+class ProductionCalendarDialog extends StatefulWidget {
+  final DateTime initialDate;
+  final String shiftFilter; // 'All', 'Day', 'Night'
+
+  const ProductionCalendarDialog({
+    super.key,
+    required this.initialDate,
+    this.shiftFilter = 'All',
+  });
+
+  @override
+  State<ProductionCalendarDialog> createState() => _ProductionCalendarDialogState();
+}
+
+class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
+  late DateTime _month;
+  late DateTime _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = DateParseUtils.dateOnly(widget.initialDate);
+    _month = DateTime(_selected.year, _selected.month, 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<ProductionState>();
+    final prefs = state.prefs;
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final border = AppTheme.border(context, prefs);
+
+    final activeMachines = state.activeMachines;
+    final multiplier = widget.shiftFilter == 'All' ? 2 : 1;
+    final expectedPerDay = activeMachines.length * multiplier;
+
+    // Count unique machine+shift real entries per ISO date
+    final countsByDay = <String, Set<String>>{};
+    for (final e in state.entries) {
+      if (e.isSample) continue;
+      if (widget.shiftFilter != 'All' && e.shift.toLowerCase() != widget.shiftFilter.toLowerCase()) {
+        continue;
+      }
+      final key = DateParseUtils.formatIso(e.date);
+      final slotKey = '${e.khataName.toLowerCase()}|${e.machineNo.toUpperCase()}|${e.shift.toLowerCase()}';
+      countsByDay.putIfAbsent(key, () => {}).add(slotKey);
+    }
+
+    final daysInMonth = DateUtils.getDaysInMonth(_month.year, _month.month);
+    final firstWeekday = DateTime(_month.year, _month.month, 1).weekday % 7; // Sun=0..Sat=6
+
+    int completeDays = 0;
+    int partialDays = 0;
+    int emptyDays = 0;
+    final missingDates = <int>[];
+    for (var d = 1; d <= daysInMonth; d++) {
+      final dt = DateTime(_month.year, _month.month, d);
+      final done = countsByDay[DateParseUtils.formatIso(dt)]?.length ?? 0;
+      if (done == 0) {
+        emptyDays++;
+        missingDates.add(d);
+      } else if (expectedPerDay > 0 && done >= expectedPerDay) {
+        completeDays++;
+      } else {
+        partialDays++;
+      }
+    }
+
+    final selectedDone = countsByDay[DateParseUtils.formatIso(_selected)]?.length ?? 0;
+    final selectedLeft = (expectedPerDay - selectedDone).clamp(0, expectedPerDay);
+
+    return AlertDialog(
+      backgroundColor: AppTheme.cardBg(context, prefs),
+      titlePadding: const EdgeInsets.fromLTRB(18, 14, 14, 8),
+      contentPadding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+      title: Row(
+        children: [
+          Icon(Icons.calendar_month_rounded, color: accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Production Entry Calendar (${widget.shiftFilter == 'All' ? 'Day + Night' : widget.shiftFilter})',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.chevron_left_rounded),
+            tooltip: 'Previous Month',
+            onPressed: () => setState(() => _month = DateTime(_month.year, _month.month - 1, 1)),
+          ),
+          Text(DateFormat('MMMM yyyy').format(_month), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+          IconButton(
+            icon: const Icon(Icons.chevron_right_rounded),
+            tooltip: 'Next Month',
+            onPressed: () => setState(() => _month = DateTime(_month.year, _month.month + 1, 1)),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 680,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Legend & Month Summary
+            Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              children: [
+                _badge('Complete: $completeDays days', AppTheme.successGreen),
+                _badge('Partial: $partialDays days', AppTheme.warningAmber),
+                _badge('Not Entered: $emptyDays days', AppTheme.dangerRed),
+                _badge('Selected (${DateParseUtils.formatDmy(_selected)}): $selectedDone/$expectedPerDay done • $selectedLeft left', accent),
+              ],
+            ),
+            const SizedBox(height: 10),
+            // Weekday headers
+            Row(
+              children: const ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+                  .map((w) => Expanded(
+                        child: Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(vertical: 4),
+                            child: Text(w, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                          ),
+                        ),
+                      ))
+                  .toList(),
+            ),
+            // Calendar Grid
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 7,
+                mainAxisSpacing: 4,
+                crossAxisSpacing: 4,
+                childAspectRatio: 1.45,
+              ),
+              itemCount: firstWeekday + daysInMonth,
+              itemBuilder: (_, idx) {
+                if (idx < firstWeekday) return const SizedBox.shrink();
+                final day = idx - firstWeekday + 1;
+                final dt = DateTime(_month.year, _month.month, day);
+                final done = countsByDay[DateParseUtils.formatIso(dt)]?.length ?? 0;
+                final isSelected = DateParseUtils.isSameDay(dt, _selected);
+                final Color statusColor;
+                if (done == 0) {
+                  statusColor = AppTheme.dangerRed;
+                } else if (expectedPerDay > 0 && done >= expectedPerDay) {
+                  statusColor = AppTheme.successGreen;
+                } else {
+                  statusColor = AppTheme.warningAmber;
+                }
+
+                return InkWell(
+                  onTap: () => setState(() => _selected = dt),
+                  onDoubleTap: () => Navigator.of(context).pop(dt),
+                  borderRadius: BorderRadius.circular(prefs.borderRadius),
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: isSelected ? 0.28 : 0.12),
+                      borderRadius: BorderRadius.circular(prefs.borderRadius),
+                      border: Border.all(
+                        color: isSelected ? accent : statusColor.withValues(alpha: 0.45),
+                        width: isSelected ? 2.2 : 1.0,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text('$day', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: isSelected ? accent : null)),
+                        const SizedBox(height: 2),
+                        Text(
+                          '$done/$expectedPerDay',
+                          style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: statusColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            if (missingDates.isNotEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceSubtle(context, prefs),
+                  borderRadius: BorderRadius.circular(prefs.borderRadius),
+                  border: Border.all(color: border),
+                ),
+                child: Text(
+                  'Missing dates (${DateFormat('MMM').format(_month)}): ${missingDates.join(', ')}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, prefs)),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        ElevatedButton.icon(
+          onPressed: () => Navigator.of(context).pop(_selected),
+          icon: const Icon(Icons.check_rounded, size: 16),
+          label: Text('Select ${DateParseUtils.formatDmy(_selected)}'),
+          style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
+        ),
+      ],
+    );
+  }
+
+  Widget _badge(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+    );
+  }
+}
+

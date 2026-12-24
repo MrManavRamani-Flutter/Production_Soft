@@ -38,6 +38,9 @@ $wsh = New-Object -ComObject WScript.Shell
 $shortcut = $wsh.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $exePath
 $shortcut.WorkingDirectory = $installDir
+$shortcut.IconLocation = "$exePath,0"
+$shortcut.Description = "Production Pulse - Precision Embroidery Management"
 $shortcut.Save()
 
 Write-Host "Installed to $installDir with Desktop shortcut!" -ForegroundColor Green
+

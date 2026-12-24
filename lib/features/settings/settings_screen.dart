@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -9,7 +10,8 @@ import '../../core/widgets/app_text_field.dart';
 import '../../models/app_preferences.dart';
 import '../../providers/production_state.dart';
 
-/// Live customizable Theme, Color, Font Size, UI Density, Radius & Calculation Settings screen.
+/// Upgraded Theme & Settings Studio with 9 curated themes, live global font scaling,
+/// density/radius/accent controls, and instant auto-save (no Save button needed).
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -22,10 +24,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _hexCtrl;
   late TextEditingController _dividerCtrl;
   late TextEditingController _thresholdCtrl;
+  late TextEditingController _rateCtrl;
+  late TextEditingController _headsCtrl;
+  Timer? _debounce;
+  bool _justSaved = false;
 
   static const _palette = [
     '#2563EB', '#059669', '#7C3AED', '#EA580C',
-    '#0891B2', '#DB2777', '#4F46E5', '#1E293B',
+    '#0891B2', '#DB2777', '#4F46E5', '#D97706', '#1E293B',
   ];
 
   @override
@@ -36,15 +42,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _hexCtrl = TextEditingController(text: p.accentColorHex);
     _dividerCtrl = TextEditingController(text: p.stitchDivider.toStringAsFixed(0));
     _thresholdCtrl = TextEditingController(text: '${p.lowStitchThreshold}');
+    _rateCtrl = TextEditingController(text: p.defaultRate.toString());
+    _headsCtrl = TextEditingController(text: '${p.defaultHeads}');
   }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _companyCtrl.dispose();
     _hexCtrl.dispose();
     _dividerCtrl.dispose();
     _thresholdCtrl.dispose();
+    _rateCtrl.dispose();
+    _headsCtrl.dispose();
     super.dispose();
+  }
+
+  void _autoSaveCalculationFields(ProductionState state) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted) return;
+      final prefs = state.prefs;
+      final div = double.tryParse(_dividerCtrl.text.trim()) ?? prefs.stitchDivider;
+      final thr = int.tryParse(_thresholdCtrl.text.trim()) ?? prefs.lowStitchThreshold;
+      final rate = double.tryParse(_rateCtrl.text.trim()) ?? prefs.defaultRate;
+      final heads = int.tryParse(_headsCtrl.text.trim()) ?? prefs.defaultHeads;
+      final company = _companyCtrl.text.trim();
+
+      await state.updatePreferences(prefs.copyWith(
+        companyName: company.isEmpty ? AppStrings.appTitle : company,
+        stitchDivider: div <= 0 ? 1000.0 : div,
+        lowStitchThreshold: thr <= 0 ? 300000 : thr,
+        defaultRate: rate <= 0 ? 1.25 : rate,
+        defaultHeads: heads <= 0 ? 12 : heads,
+      ));
+      if (mounted) {
+        setState(() => _justSaved = true);
+        Future.delayed(const Duration(seconds: 2), () {
+          if (mounted) setState(() => _justSaved = false);
+        });
+      }
+    });
   }
 
   @override
@@ -52,180 +90,319 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final state = context.watch<ProductionState>();
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final border = AppTheme.border(context, prefs);
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-              _sectionCard(
-                context,
-                prefs,
-                title: 'Theme, Colors & Live Resizing',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: AppDropdown<String>(
-                            label: 'Theme Mode',
-                            value: prefs.themeMode,
-                            prefs: prefs,
-                            items: const [
-                              DropdownMenuItem(value: 'dark', child: Text('Dark Slate')),
-                              DropdownMenuItem(value: 'midnight', child: Text('Midnight OLED')),
-                              DropdownMenuItem(value: 'light', child: Text('Clean Light')),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) state.updatePreferences(prefs.copyWith(themeMode: v));
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: AppDropdown<String>(
-                            label: 'UI Density (Row & Padding Size)',
-                            value: prefs.uiDensity,
-                            prefs: prefs,
-                            items: const [
-                              DropdownMenuItem(value: 'compact', child: Text('Compact (Dense Excel)')),
-                              DropdownMenuItem(value: 'standard', child: Text('Standard')),
-                              DropdownMenuItem(value: 'comfortable', child: Text('Comfortable (Large)')),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) state.updatePreferences(prefs.copyWith(uiDensity: v));
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Text('Font Scale: ${(prefs.fontScale * 100).round()}%',
-                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: AppTheme.scaled(13, prefs))),
-                    Slider(
-                      value: prefs.fontScale,
-                      min: 0.85,
-                      max: 1.35,
-                      divisions: 10,
-                      onChanged: (v) => state.updatePreferences(prefs.copyWith(fontScale: v)),
-                    ),
-                    Text('Corner Radius: ${prefs.borderRadius.round()} px',
-                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: AppTheme.scaled(13, prefs))),
-                    Slider(
-                      value: prefs.borderRadius,
-                      min: 4,
-                      max: 16,
-                      divisions: 12,
-                      onChanged: (v) => state.updatePreferences(prefs.copyWith(borderRadius: v)),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        for (final hex in _palette)
-                          InkWell(
-                            onTap: () {
-                              _hexCtrl.text = hex;
-                              state.updatePreferences(prefs.copyWith(accentColorHex: hex));
-                            },
-                            child: Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: AppTheme.parseColor(hex),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: prefs.accentColorHex.toUpperCase() == hex ? Colors.white : Colors.transparent,
-                                  width: 2.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                        SizedBox(
-                          width: 140,
-                          child: AppTextField(label: 'Custom Hex', controller: _hexCtrl, prefs: prefs),
-                        ),
-                        ElevatedButton(
-                          onPressed: () {
-                            var h = _hexCtrl.text.trim();
-                            if (!h.startsWith('#')) h = '#$h';
-                            if (RegExp(r'^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$').hasMatch(h)) {
-                              state.updatePreferences(prefs.copyWith(accentColorHex: h.toUpperCase()));
-                            } else {
-                              AppSnackBar.showError(context, message: 'Enter valid 6-digit hex (e.g. #2563EB)');
-                            }
-                          },
-                          child: const Text('Apply Hex'),
-                        ),
-                      ],
-                    ),
-                  ],
+    return Column(
+      children: [
+        // Top Header Bar
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppTheme.cardBg(context, prefs),
+            border: Border(bottom: BorderSide(color: border)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.palette_rounded, color: accent, size: 22),
+              const SizedBox(width: 8),
+              const Text('Theme Studio & Auto-Save Settings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(width: 12),
+              AnimatedOpacity(
+                opacity: _justSaved ? 1.0 : 0.7,
+                duration: const Duration(milliseconds: 200),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppTheme.successGreen.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.check_circle_rounded, size: 13, color: AppTheme.successGreen),
+                      const SizedBox(width: 4),
+                      Text(_justSaved ? 'Saved!' : 'Auto-Save Enabled', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.successGreen)),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 16),
-              _sectionCard(
-                context,
-                prefs,
-                title: 'Calculation & Defaults',
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(child: AppTextField(label: 'Company / Factory Name', controller: _companyCtrl, prefs: prefs)),
-                        const SizedBox(width: 14),
-                        Expanded(child: AppTextField(label: 'Stitch Divider (Default 1000)', controller: _dividerCtrl, prefs: prefs, keyboardType: TextInputType.number)),
-                        const SizedBox(width: 14),
-                        Expanded(child: AppTextField(label: 'Low Stitch Alert', controller: _thresholdCtrl, prefs: prefs, keyboardType: TextInputType.number)),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            const def = AppPreferences();
-                            _companyCtrl.text = def.companyName;
-                            _hexCtrl.text = def.accentColorHex;
-                            _dividerCtrl.text = def.stitchDivider.toStringAsFixed(0);
-                            _thresholdCtrl.text = '${def.lowStitchThreshold}';
-                            await state.updatePreferences(def);
-                            if (context.mounted) AppSnackBar.showSuccess(context, message: AppStrings.msgSettingsSaved);
-                          },
-                          icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                          label: const Text(AppStrings.btnResetDefaults),
-                        ),
-                        const SizedBox(width: 10),
-                        ElevatedButton.icon(
-                          onPressed: () async {
-                            final div = double.tryParse(_dividerCtrl.text.trim()) ?? 1000.0;
-                            final thr = int.tryParse(_thresholdCtrl.text.trim()) ?? 300000;
-                            await state.updatePreferences(prefs.copyWith(
-                              companyName: _companyCtrl.text.trim().isEmpty ? AppStrings.appTitle : _companyCtrl.text.trim(),
-                              stitchDivider: div <= 0 ? 1000.0 : div,
-                              lowStitchThreshold: thr <= 0 ? 300000 : thr,
-                            ));
-                            if (context.mounted) AppSnackBar.showSuccess(context, message: AppStrings.msgSettingsSaved);
-                          },
-                          icon: const Icon(Icons.save_rounded, size: 16),
-                          label: const Text(AppStrings.btnSave),
-                          style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+              const Spacer(),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  const def = AppPreferences();
+                  _companyCtrl.text = def.companyName;
+                  _hexCtrl.text = def.accentColorHex;
+                  _dividerCtrl.text = def.stitchDivider.toStringAsFixed(0);
+                  _thresholdCtrl.text = '${def.lowStitchThreshold}';
+                  _rateCtrl.text = '${def.defaultRate}';
+                  _headsCtrl.text = '${def.defaultHeads}';
+                  await state.updatePreferences(def);
+                  if (context.mounted) AppSnackBar.showSuccess(context, message: 'Defaults restored.');
+                },
+                icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                label: const Text(AppStrings.btnResetDefaults),
               ),
             ],
           ),
-        );
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 1. Multi-Theme Visual Selector
+                _sectionCard(
+                  context,
+                  prefs,
+                  title: '1. Multi-Theme Studio (Instant Apply)',
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: AppTheme.presets.map((preset) {
+                      final selected = prefs.themeMode == preset.id;
+                      return InkWell(
+                        onTap: () {
+                          final hex = '#${preset.defaultAccent.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
+                          _hexCtrl.text = hex;
+                          state.updatePreferences(prefs.copyWith(themeMode: preset.id, accentColorHex: hex));
+                        },
+                        borderRadius: BorderRadius.circular(prefs.borderRadius),
+                        child: Container(
+                          width: 170,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: preset.card,
+                            borderRadius: BorderRadius.circular(prefs.borderRadius),
+                            border: Border.all(
+                              color: selected ? accent : preset.border,
+                              width: selected ? 2.5 : 1.0,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(width: 18, height: 18, decoration: BoxDecoration(color: preset.scaffold, shape: BoxShape.circle, border: Border.all(color: preset.border))),
+                                  const SizedBox(width: 5),
+                                  Container(width: 18, height: 18, decoration: BoxDecoration(color: preset.defaultAccent, shape: BoxShape.circle)),
+                                  const Spacer(),
+                                  if (selected) Icon(Icons.check_circle_rounded, size: 16, color: accent),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Text(preset.name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: preset.textPrimary)),
+                              Text(preset.isDark ? 'Dark Theme' : 'Light Theme', style: TextStyle(fontSize: 10.5, color: preset.textSecondary)),
+                            ],
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                // 2. Live Typography, Density, Radius & Accent
+                _sectionCard(
+                  context,
+                  prefs,
+                  title: '2. Global Font Size, Density & Accent Color',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Global Font Scale: ${(prefs.fontScale * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w600)),
+                                Slider(
+                                  value: prefs.fontScale,
+                                  min: 0.85,
+                                  max: 1.35,
+                                  divisions: 10,
+                                  onChanged: (v) => state.updatePreferences(prefs.copyWith(fontScale: v)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Corner Radius: ${prefs.borderRadius.round()} px', style: const TextStyle(fontWeight: FontWeight.w600)),
+                                Slider(
+                                  value: prefs.borderRadius,
+                                  min: 4,
+                                  max: 16,
+                                  divisions: 12,
+                                  onChanged: (v) => state.updatePreferences(prefs.copyWith(borderRadius: v)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                          Expanded(
+                            child: AppDropdown<String>(
+                              label: 'UI Density (Row & Padding Size)',
+                              value: prefs.uiDensity,
+                              prefs: prefs,
+                              items: const [
+                                DropdownMenuItem(value: 'compact', child: Text('Compact (Dense Excel)')),
+                                DropdownMenuItem(value: 'standard', child: Text('Standard')),
+                                DropdownMenuItem(value: 'comfortable', child: Text('Comfortable (Large)')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) state.updatePreferences(prefs.copyWith(uiDensity: v));
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          for (final hex in _palette)
+                            InkWell(
+                              onTap: () {
+                                _hexCtrl.text = hex;
+                                state.updatePreferences(prefs.copyWith(accentColorHex: hex));
+                              },
+                              child: Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: AppTheme.parseColor(hex),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: prefs.accentColorHex.toUpperCase() == hex ? Colors.white : Colors.transparent,
+                                    width: 2.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          SizedBox(
+                            width: 140,
+                            child: AppTextField(
+                              label: 'Custom Hex',
+                              controller: _hexCtrl,
+                              prefs: prefs,
+                              onChanged: (val) {
+                                var h = val.trim();
+                                if (!h.startsWith('#')) h = '#$h';
+                                if (RegExp(r'^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$').hasMatch(h)) {
+                                  state.updatePreferences(prefs.copyWith(accentColorHex: h.toUpperCase()));
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                // 3. Auto-Saving Calculation & Factory Defaults
+                _sectionCard(
+                  context,
+                  prefs,
+                  title: '3. Factory & Calculation Defaults (Auto-Saved)',
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: AppTextField(
+                              label: 'Company / Factory Name',
+                              controller: _companyCtrl,
+                              prefs: prefs,
+                              onChanged: (_) => _autoSaveCalculationFields(state),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: AppTextField(
+                              label: 'Stitch Divider (Default 1000)',
+                              controller: _dividerCtrl,
+                              prefs: prefs,
+                              keyboardType: TextInputType.number,
+                              onChanged: (_) => _autoSaveCalculationFields(state),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: AppTextField(
+                              label: 'Low Stitch Alert (Red Highlight)',
+                              controller: _thresholdCtrl,
+                              prefs: prefs,
+                              keyboardType: TextInputType.number,
+                              onChanged: (_) => _autoSaveCalculationFields(state),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: AppTextField(
+                              label: 'Default Rate',
+                              controller: _rateCtrl,
+                              prefs: prefs,
+                              keyboardType: TextInputType.number,
+                              onChanged: (_) => _autoSaveCalculationFields(state),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: AppTextField(
+                              label: 'Default Heads',
+                              controller: _headsCtrl,
+                              prefs: prefs,
+                              keyboardType: TextInputType.number,
+                              onChanged: (_) => _autoSaveCalculationFields(state),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            flex: 2,
+                            child: AppDropdown<String>(
+                              label: 'Stitch Formula Mode',
+                              value: prefs.stitchFormulaMode,
+                              prefs: prefs,
+                              items: const [
+                                DropdownMenuItem(value: 'divided_heads_first', child: Text('(Stitch / Divider) × Heads × Rate')),
+                                DropdownMenuItem(value: 'direct_rate', child: Text('(Stitch / Divider) × Rate')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) state.updatePreferences(prefs.copyWith(stitchFormulaMode: v));
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _sectionCard(BuildContext context, AppPreferences prefs, {required String title, required Widget child}) {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: AppTheme.cardBg(context, prefs),
@@ -235,7 +412,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(fontSize: AppTheme.scaled(16, prefs), fontWeight: FontWeight.w800)),
+          Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
           const SizedBox(height: 14),
           child,
         ],
@@ -243,4 +420,3 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 }
-

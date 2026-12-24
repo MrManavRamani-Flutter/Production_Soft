@@ -12,7 +12,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../providers/production_state.dart';
 
-/// Backup, Restore (.json and old .db SQLite), and Soft Trash recovery screen.
+/// Upgraded full-screen Backup, Restore (.json / .db), and Excel-format Trash recovery center.
 class BackupRestoreScreen extends StatefulWidget {
   const BackupRestoreScreen({super.key});
 
@@ -112,130 +112,305 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     final state = context.watch<ProductionState>();
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final border = AppTheme.border(context, prefs);
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      children: [
+        // Top Header & Live Database Stats Strip
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppTheme.cardBg(context, prefs),
+            border: Border(bottom: BorderSide(color: border)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.cloud_sync_rounded, color: accent, size: 22),
+              const SizedBox(width: 8),
+              const Text('Backup, Restore & Trash Recovery', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const Spacer(),
+              Wrap(
+                spacing: 10,
                 children: [
-                  Expanded(
-                    child: _card(
-                      context,
-                      prefs,
-                      title: 'Export Backup (.json)',
-                      subtitle: 'Save all Khatas, Machines, Operators, Production entries & Settings.',
-                      child: ElevatedButton.icon(
-                        onPressed: _busy ? null : () => _exportBackup(state),
-                        icon: const Icon(Icons.download_rounded, size: 18),
-                        label: const Text(AppStrings.btnCreateBackup),
-                        style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: _card(
-                      context,
-                      prefs,
-                      title: 'Restore (.json or Old .db)',
-                      subtitle: 'Supports Production Pulse JSON and legacy emb_cal .json / .db backups.',
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: _busy ? null : () => _pickRestoreFile(state),
-                            icon: const Icon(Icons.upload_file_rounded, size: 18),
-                            label: const Text(AppStrings.btnChooseRestore),
-                          ),
-                          if (_preview != null) ...[
-                            const SizedBox(height: 12),
-                            Text('File: $_selectedName (${_preview!.version})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                            Text(
-                              'Khatas: ${_preview!.khataCount} • Machines: ${_preview!.machineCount} • Operators: ${_preview!.operatorCount} • Entries: ${_preview!.productionCount}',
-                              style: TextStyle(fontSize: AppTheme.scaled(12, prefs)),
-                            ),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                ElevatedButton.icon(
-                                  onPressed: _busy ? null : () => _runRestore(state, merge: true),
-                                  icon: const Icon(Icons.merge_type_rounded, size: 16),
-                                  label: const Text('Smart Merge'),
-                                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.successGreenDark, foregroundColor: Colors.white),
-                                ),
-                                ElevatedButton.icon(
-                                  onPressed: _busy ? null : () => _runRestore(state, merge: false),
-                                  icon: const Icon(Icons.restore_rounded, size: 16),
-                                  label: const Text('Full Overwrite'),
-                                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.dangerRed, foregroundColor: Colors.white),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
+                  _statPill('Khatas: ${state.khatas.length}', accent),
+                  _statPill('Machines: ${state.machines.length}', AppTheme.infoBlue),
+                  _statPill('Operators: ${state.operators.length}', AppTheme.samplePurple),
+                  _statPill('Entries: ${state.entries.length}', AppTheme.successGreen),
+                  _statPill('Trash: ${state.trash.length}', state.trash.isEmpty ? AppTheme.textSecondary(context, prefs) : AppTheme.warningAmber),
                 ],
-              ),
-              const SizedBox(height: 18),
-              _card(
-                context,
-                prefs,
-                title: 'Deleted Entries Trash (${state.trash.length})',
-                subtitle: 'Restore accidentally deleted production entries back to active records.',
-                child: state.trash.isEmpty
-                    ? const Text('Trash is empty.')
-                    : Column(
-                        children: state.trash.map((item) {
-                          return ListTile(
-                            dense: true,
-                            title: Text((item['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
-                            subtitle: Text('Deleted: ${(item['deleted_at'] ?? '').toString()}'),
-                            trailing: TextButton.icon(
-                              onPressed: () async {
-                                final id = (item['id'] as num?)?.toInt();
-                                if (id != null) {
-                                  await state.restoreFromTrash(id);
-                                  if (context.mounted) AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
-                                }
-                              },
-                              icon: const Icon(Icons.restore_from_trash_rounded, size: 16),
-                              label: const Text('Restore'),
-                            ),
-                          );
-                        }).toList(),
-                      ),
               ),
             ],
           ),
-        );
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                // Export & Restore Side-by-Side Cards
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _actionCard(
+                        context,
+                        prefs,
+                        border,
+                        icon: Icons.download_for_offline_rounded,
+                        iconColor: accent,
+                        title: 'Create Full JSON Backup',
+                        subtitle: 'Exports all Khatas, Machines, Operators, Production Entries & Theme Settings in a portable .json file.',
+                        child: Row(
+                          children: [
+                            ElevatedButton.icon(
+                              onPressed: _busy ? null : () => _exportBackup(state),
+                              icon: const Icon(Icons.download_rounded, size: 18),
+                              label: const Text(AppStrings.btnCreateBackup),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: accent,
+                                foregroundColor: AppTheme.contrastText(accent),
+                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                              ),
+                            ),
+                            if (_busy) ...[
+                              const SizedBox(width: 12),
+                              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: _actionCard(
+                        context,
+                        prefs,
+                        border,
+                        icon: Icons.restore_page_rounded,
+                        iconColor: AppTheme.successGreen,
+                        title: 'Restore from .json or Legacy .db',
+                        subtitle: 'Verify backup integrity before restoring. Supports Smart Merge (keeps existing) or Full Overwrite.',
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _busy ? null : () => _pickRestoreFile(state),
+                              icon: const Icon(Icons.folder_open_rounded, size: 18),
+                              label: const Text(AppStrings.btnChooseRestore),
+                              style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
+                            ),
+                            if (_preview != null) ...[
+                              const SizedBox(height: 12),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.successGreen.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(prefs.borderRadius),
+                                  border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.4)),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Verified: $_selectedName (${_preview!.version})', style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.successGreen)),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Khatas: ${_preview!.khataCount}  •  Machines: ${_preview!.machineCount}  •  Operators: ${_preview!.operatorCount}  •  Entries: ${_preview!.productionCount}',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        ElevatedButton.icon(
+                                          onPressed: _busy ? null : () => _runRestore(state, merge: true),
+                                          icon: const Icon(Icons.merge_type_rounded, size: 16),
+                                          label: const Text('Smart Merge'),
+                                          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.successGreenDark, foregroundColor: Colors.white),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        ElevatedButton.icon(
+                                          onPressed: _busy ? null : () => _runRestore(state, merge: false),
+                                          icon: const Icon(Icons.warning_amber_rounded, size: 16),
+                                          label: const Text('Full Overwrite'),
+                                          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.dangerRed, foregroundColor: Colors.white),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                // Full-width Excel-format Deleted Entries Trash Table
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: AppTheme.cardBg(context, prefs),
+                      borderRadius: BorderRadius.circular(prefs.borderRadius),
+                      border: Border.all(color: border),
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceSubtle(context, prefs),
+                            borderRadius: BorderRadius.vertical(top: Radius.circular(prefs.borderRadius)),
+                            border: Border(bottom: BorderSide(color: border)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.delete_sweep_rounded, size: 18, color: AppTheme.warningAmber),
+                              const SizedBox(width: 8),
+                              Text('Deleted Entries Trash (${state.trash.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              const Spacer(),
+                              Text('One-click restore to active Production Sheet', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs))),
+                            ],
+                          ),
+                        ),
+                        if (state.trash.isEmpty)
+                          Expanded(
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.check_circle_outline_rounded, size: 36, color: AppTheme.textSecondary(context, prefs).withValues(alpha: 0.5)),
+                                  const SizedBox(height: 8),
+                                  Text('Trash is empty. Deleted entries will appear here.', style: TextStyle(color: AppTheme.textSecondary(context, prefs))),
+                                ],
+                              ),
+                            ),
+                          )
+                        else ...[
+                          Container(
+                            height: AppTheme.rowHeight(prefs),
+                            color: AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.6),
+                            child: Row(
+                              children: const [
+                                Expanded(flex: 1, child: Center(child: Text('#', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)))),
+                                Expanded(flex: 6, child: Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('Entry Summary', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)))),
+                                Expanded(flex: 3, child: Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('Deleted At', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)))),
+                                Expanded(flex: 2, child: Center(child: Text('Action', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)))),
+                              ],
+                            ),
+                          ),
+                          Expanded(
+                            child: ListView.builder(
+                              itemCount: state.trash.length,
+                              itemBuilder: (_, i) {
+                                final item = state.trash[i];
+                                final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.3);
+                                return Container(
+                                  height: AppTheme.rowHeight(prefs),
+                                  color: bg,
+                                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.4)))),
+                                  child: Row(
+                                    children: [
+                                      Expanded(flex: 1, child: Center(child: Text('${i + 1}', style: TextStyle(color: AppTheme.textSecondary(context, prefs))))),
+                                      Expanded(flex: 6, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text((item['title'] ?? '').toString(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
+                                      Expanded(flex: 3, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text((item['deleted_at'] ?? '').toString(), overflow: TextOverflow.ellipsis))),
+                                      Expanded(
+                                        flex: 2,
+                                        child: Center(
+                                          child: TextButton.icon(
+                                            onPressed: () async {
+                                              final id = (item['id'] as num?)?.toInt();
+                                              if (id != null) {
+                                                await state.restoreFromTrash(id);
+                                                if (context.mounted) AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
+                                              }
+                                            },
+                                            icon: const Icon(Icons.restore_from_trash_rounded, size: 16),
+                                            label: const Text('Restore'),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
-  Widget _card(BuildContext context, dynamic prefs, {required String title, required String subtitle, required Widget child}) {
+  Widget _statPill(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(text, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5, color: color)),
+    );
+  }
+
+  Widget _actionCard(
+    BuildContext context,
+    dynamic prefs,
+    Color border, {
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+    required Widget child,
+  }) {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: AppTheme.cardBg(context, prefs),
         borderRadius: BorderRadius.circular(prefs.borderRadius),
-        border: Border.all(color: AppTheme.border(context, prefs)),
+        border: Border.all(color: border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(fontSize: AppTheme.scaled(16, prefs), fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          Text(subtitle, style: TextStyle(fontSize: AppTheme.scaled(12, prefs), color: AppTheme.textSecondary(context, prefs))),
-          const SizedBox(height: 14),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: iconColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(prefs.borderRadius),
+                ),
+                child: Icon(icon, color: iconColor, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 2),
+                    Text(subtitle, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs))),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
           child,
         ],
       ),
     );
   }
 }
-

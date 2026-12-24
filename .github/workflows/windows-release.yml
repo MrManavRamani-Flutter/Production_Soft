@@ -53,6 +53,8 @@ jobs:
           DefaultGroupName=Production Pulse
           OutputDir=dist
           OutputBaseFilename=ProductionPulse-Setup-Windows-x64
+          SetupIconFile=windows\runner\resources\app_icon.ico
+          UninstallDisplayIcon={app}\production_pulse.exe
           Compression=lzma2
           SolidCompression=yes
           PrivilegesRequired=lowest
@@ -87,3 +89,4 @@ jobs:
           files: |
             dist/ProductionPulse-Setup-Windows-x64.exe
             dist/ProductionPulse-Windows-x64.zip
+

@@ -5,8 +5,10 @@ import 'core/constants/app_strings.dart';
 import 'core/theme/app_theme.dart';
 import 'features/backup_restore/backup_restore_screen.dart';
 import 'features/masters/masters_screen.dart';
+import 'features/pdf_export/pdf_export_screen.dart';
 import 'features/production/batch_matrix_screen.dart';
 import 'features/production/production_sheet_screen.dart';
+import 'features/rankings/rankings_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/splash/splash_screen.dart';
 import 'providers/production_state.dart';
@@ -38,6 +40,13 @@ class _ProductionPulseAppState extends State<ProductionPulseApp> {
       title: AppStrings.appTitle,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.buildTheme(prefs),
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        return MediaQuery(
+          data: mq.copyWith(textScaler: TextScaler.linear(prefs.fontScale)),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: _booted
           ? const _MainShell()
           : SplashScreen(onReady: () => setState(() => _booted = true)),
@@ -61,9 +70,11 @@ class _MainShellState extends State<_MainShell> {
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
 
-    final pages = const [
+    const pages = [
       ProductionSheetScreen(),
       BatchMatrixScreen(),
+      RankingsScreen(),
+      PdfExportScreen(),
       MastersScreen(),
       BackupRestoreScreen(),
       SettingsScreen(),
@@ -93,7 +104,7 @@ class _MainShellState extends State<_MainShell> {
                   const SizedBox(height: 4),
                   Text(
                     AppStrings.versionLabel,
-                    style: TextStyle(fontSize: AppTheme.scaled(9.5, prefs), color: AppTheme.textSecondary(context, prefs)),
+                    style: TextStyle(fontSize: 9.5, color: AppTheme.textSecondary(context, prefs)),
                   ),
                 ],
               ),
@@ -109,6 +120,16 @@ class _MainShellState extends State<_MainShell> {
                 icon: Tooltip(message: AppStrings.navMatrix, child: Icon(Icons.grid_on_outlined)),
                 selectedIcon: Tooltip(message: AppStrings.navMatrix, child: Icon(Icons.grid_on_rounded)),
                 label: Text(AppStrings.navMatrix),
+              ),
+              NavigationRailDestination(
+                icon: Tooltip(message: 'Rankings & Attendance', child: Icon(Icons.emoji_events_outlined)),
+                selectedIcon: Tooltip(message: 'Rankings & Attendance', child: Icon(Icons.emoji_events_rounded)),
+                label: Text('Rankings'),
+              ),
+              NavigationRailDestination(
+                icon: Tooltip(message: 'PDF Export & Preview', child: Icon(Icons.picture_as_pdf_outlined)),
+                selectedIcon: Tooltip(message: 'PDF Export & Preview', child: Icon(Icons.picture_as_pdf_rounded)),
+                label: Text('PDF Export'),
               ),
               NavigationRailDestination(
                 icon: Tooltip(message: AppStrings.navMasters, child: Icon(Icons.precision_manufacturing_outlined)),

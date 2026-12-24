@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../models/app_preferences.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_parse_utils.dart';
+import 'production_calendar_dialog.dart';
 
 /// Date input supporting BOTH manual typing (DD-MM-YYYY, DD/MM/YY, etc.)
 /// and a separate calendar date-picker button.
@@ -11,6 +12,8 @@ class AppDateField extends StatefulWidget {
   final String hint;
   final AppPreferences prefs;
   final bool allowClear;
+  final bool useProductionCalendar;
+  final String shiftFilter;
   final ValueChanged<DateTime?> onChanged;
 
   const AppDateField({
@@ -21,6 +24,8 @@ class AppDateField extends StatefulWidget {
     this.label = '',
     this.hint = 'DD-MM-YYYY',
     this.allowClear = false,
+    this.useProductionCalendar = false,
+    this.shiftFilter = 'All',
   });
 
   @override
@@ -78,12 +83,23 @@ class _AppDateFieldState extends State<AppDateField> {
   }
 
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: widget.value ?? DateTime.now(),
-      firstDate: DateTime(2015),
-      lastDate: DateTime(2050),
-    );
+    final DateTime? picked;
+    if (widget.useProductionCalendar) {
+      picked = await showDialog<DateTime>(
+        context: context,
+        builder: (_) => ProductionCalendarDialog(
+          initialDate: widget.value ?? DateTime.now(),
+          shiftFilter: widget.shiftFilter,
+        ),
+      );
+    } else {
+      picked = await showDatePicker(
+        context: context,
+        initialDate: widget.value ?? DateTime.now(),
+        firstDate: DateTime(2015),
+        lastDate: DateTime(2050),
+      );
+    }
     if (picked != null && mounted) {
       _ctrl.text = DateParseUtils.formatDmy(picked);
       widget.onChanged(picked);

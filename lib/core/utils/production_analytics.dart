@@ -5,6 +5,8 @@ import 'date_parse_utils.dart';
 class OperatorAttendanceRank {
   final int rank;
   final int avgRank;
+  final int dayAvgRank;
+  final int workingDayAvgRank;
   final String operatorName;
   final int presentDays;
   final int dayShifts;
@@ -12,12 +14,19 @@ class OperatorAttendanceRank {
   final int totalShifts;
   final int offCount;
   final int totalStitch;
+  final int dayStitch;
+  final int nightStitch;
   final double avgStitch;
+  final double avgStitchPerDay;
+  final double dayAvgStitch;
+  final double nightAvgStitch;
   final double totalAmount;
 
   const OperatorAttendanceRank({
     required this.rank,
     required this.avgRank,
+    required this.dayAvgRank,
+    required this.workingDayAvgRank,
     required this.operatorName,
     required this.presentDays,
     required this.dayShifts,
@@ -25,7 +34,12 @@ class OperatorAttendanceRank {
     required this.totalShifts,
     required this.offCount,
     required this.totalStitch,
+    required this.dayStitch,
+    required this.nightStitch,
     required this.avgStitch,
+    required this.avgStitchPerDay,
+    required this.dayAvgStitch,
+    required this.nightAvgStitch,
     required this.totalAmount,
   });
 }
@@ -145,8 +159,10 @@ abstract final class ProductionAnalytics {
         acc.dates.add(DateParseUtils.formatIso(e.date));
         if (e.shift.toLowerCase() == 'day') {
           acc.dayShifts++;
+          acc.dayStitch += e.totalStitch;
         } else {
           acc.nightShifts++;
+          acc.nightStitch += e.totalStitch;
         }
         acc.totalStitch += e.totalStitch;
         acc.totalAmount += e.finalAmount;
@@ -157,12 +173,19 @@ abstract final class ProductionAnalytics {
         .where((a) => a.totalShifts > 0 || a.offCount > 0 || knownOperators.isNotEmpty)
         .toList();
 
-    // Compute avgRank first
+    // Compute avgRank, dayAvgRank, workingDayAvgRank
     final byAvg = [...opList]..sort((a, b) => b.avgStitch.compareTo(a.avgStitch));
-    final avgRankMap = <String, int>{};
-    for (var i = 0; i < byAvg.length; i++) {
-      avgRankMap[byAvg[i].name.toUpperCase()] = i + 1;
-    }
+    final avgRankMap = <String, int>{
+      for (var i = 0; i < byAvg.length; i++) byAvg[i].name.toUpperCase(): i + 1,
+    };
+    final byDayAvg = [...opList]..sort((a, b) => b.dayAvgStitch.compareTo(a.dayAvgStitch));
+    final dayAvgRankMap = <String, int>{
+      for (var i = 0; i < byDayAvg.length; i++) byDayAvg[i].name.toUpperCase(): i + 1,
+    };
+    final byWorkDayAvg = [...opList]..sort((a, b) => b.avgStitchPerDay.compareTo(a.avgStitchPerDay));
+    final workDayAvgRankMap = <String, int>{
+      for (var i = 0; i < byWorkDayAvg.length; i++) byWorkDayAvg[i].name.toUpperCase(): i + 1,
+    };
 
     // Sort by totalStitch desc for main rank
     opList.sort((a, b) => b.totalStitch.compareTo(a.totalStitch));
@@ -171,6 +194,8 @@ abstract final class ProductionAnalytics {
         OperatorAttendanceRank(
           rank: i + 1,
           avgRank: avgRankMap[opList[i].name.toUpperCase()] ?? (i + 1),
+          dayAvgRank: dayAvgRankMap[opList[i].name.toUpperCase()] ?? (i + 1),
+          workingDayAvgRank: workDayAvgRankMap[opList[i].name.toUpperCase()] ?? (i + 1),
           operatorName: opList[i].name,
           presentDays: opList[i].dates.length,
           dayShifts: opList[i].dayShifts,
@@ -178,7 +203,12 @@ abstract final class ProductionAnalytics {
           totalShifts: opList[i].totalShifts,
           offCount: opList[i].offCount,
           totalStitch: opList[i].totalStitch,
+          dayStitch: opList[i].dayStitch,
+          nightStitch: opList[i].nightStitch,
           avgStitch: opList[i].avgStitch,
+          avgStitchPerDay: opList[i].avgStitchPerDay,
+          dayAvgStitch: opList[i].dayAvgStitch,
+          nightAvgStitch: opList[i].nightAvgStitch,
           totalAmount: opList[i].totalAmount,
         ),
     ];
@@ -310,11 +340,16 @@ class _OpAcc {
   int nightShifts = 0;
   int offCount = 0;
   int totalStitch = 0;
+  int dayStitch = 0;
+  int nightStitch = 0;
   double totalAmount = 0.0;
 
   _OpAcc(this.name);
   int get totalShifts => dayShifts + nightShifts;
   double get avgStitch => totalShifts == 0 ? 0.0 : totalStitch / totalShifts;
+  double get avgStitchPerDay => dates.isEmpty ? 0.0 : totalStitch / dates.length;
+  double get dayAvgStitch => dayShifts == 0 ? 0.0 : dayStitch / dayShifts;
+  double get nightAvgStitch => nightShifts == 0 ? 0.0 : nightStitch / nightShifts;
 }
 
 class _ShiftAcc {
