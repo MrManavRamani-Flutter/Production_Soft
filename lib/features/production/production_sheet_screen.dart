@@ -36,6 +36,8 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   String _shiftFilter = AppStrings.shiftAll;
   String _operatorFilter = AppStrings.allOperators;
   String _sampleFilter = 'Real'; // 'Real', 'Sample', 'All'
+  bool _singleDateMode = true;
+  DateTime? _singleDate;
   DateTime? _fromDate;
   DateTime? _toDate;
   final TextEditingController _searchCtrl = TextEditingController();
@@ -60,8 +62,12 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
       final d = DateParseUtils.dateOnly(e.date);
-      if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
-      if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
+      if (_singleDateMode) {
+        if (_singleDate != null && !DateParseUtils.isSameDay(d, _singleDate!)) return false;
+      } else {
+        if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
+        if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
+      }
       if (q.isNotEmpty) {
         return e.khataName.toLowerCase().contains(q) ||
             e.machineNo.toLowerCase().contains(q) ||
@@ -81,7 +87,9 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
       'Operator: $_operatorFilter',
       'Type: $_sampleFilter',
     ];
-    if (_fromDate != null || _toDate != null) {
+    if (_singleDateMode && _singleDate != null) {
+      parts.add('Date: ${DateParseUtils.formatDmy(_singleDate!)}');
+    } else if (!_singleDateMode && (_fromDate != null || _toDate != null)) {
       final f = _fromDate != null ? DateParseUtils.formatDmy(_fromDate!) : '...';
       final t = _toDate != null ? DateParseUtils.formatDmy(_toDate!) : '...';
       parts.add('Date: $f to $t');
@@ -569,29 +577,65 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   }),
                 ),
                 const SizedBox(height: 12),
-                Text('From Date (Type or Pick)', style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs), fontWeight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                AppDateField(
-                  value: _fromDate,
-                  prefs: prefs,
-                  allowClear: true,
-                  onChanged: (d) => setState(() {
-                    _fromDate = d;
-                    _page = 1;
-                  }),
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: Text('Single Date', style: TextStyle(fontSize: AppTheme.scaled(11, prefs))),
+                      selected: _singleDateMode,
+                      onSelected: (_) => setState(() {
+                        _singleDateMode = true;
+                        _page = 1;
+                      }),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: Text('Date Range', style: TextStyle(fontSize: AppTheme.scaled(11, prefs))),
+                      selected: !_singleDateMode,
+                      onSelected: (_) => setState(() {
+                        _singleDateMode = false;
+                        _page = 1;
+                      }),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                Text('To Date (Type or Pick)', style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs), fontWeight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                AppDateField(
-                  value: _toDate,
-                  prefs: prefs,
-                  allowClear: true,
-                  onChanged: (d) => setState(() {
-                    _toDate = d;
-                    _page = 1;
-                  }),
-                ),
+                const SizedBox(height: 8),
+                if (_singleDateMode) ...[
+                  Text('Date (Type or Pick)', style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  AppDateField(
+                    value: _singleDate,
+                    prefs: prefs,
+                    allowClear: true,
+                    onChanged: (d) => setState(() {
+                      _singleDate = d;
+                      _page = 1;
+                    }),
+                  ),
+                ] else ...[
+                  Text('From Date (Type or Pick)', style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  AppDateField(
+                    value: _fromDate,
+                    prefs: prefs,
+                    allowClear: true,
+                    onChanged: (d) => setState(() {
+                      _fromDate = d;
+                      _page = 1;
+                    }),
+                  ),
+                  const SizedBox(height: 10),
+                  Text('To Date (Type or Pick)', style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  AppDateField(
+                    value: _toDate,
+                    prefs: prefs,
+                    allowClear: true,
+                    onChanged: (d) => setState(() {
+                      _toDate = d;
+                      _page = 1;
+                    }),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 SizedBox(
                   width: double.infinity,
@@ -602,6 +646,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                       _shiftFilter = AppStrings.shiftAll;
                       _operatorFilter = AppStrings.allOperators;
                       _sampleFilter = 'Real';
+                      _singleDate = null;
                       _fromDate = null;
                       _toDate = null;
                       _searchCtrl.clear();

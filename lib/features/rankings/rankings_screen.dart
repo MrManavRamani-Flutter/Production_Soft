@@ -28,6 +28,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
   String _shiftFilter = AppStrings.shiftAll;
   String _operatorFilter = AppStrings.allOperators;
   String _sampleFilter = 'Real';
+  bool _singleDateMode = true;
+  DateTime? _singleDate;
   DateTime? _fromDate;
   DateTime? _toDate;
   final TextEditingController _searchCtrl = TextEditingController();
@@ -49,8 +51,12 @@ class _RankingsScreenState extends State<RankingsScreen> {
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
       final d = DateParseUtils.dateOnly(e.date);
-      if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
-      if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
+      if (_singleDateMode) {
+        if (_singleDate != null && !DateParseUtils.isSameDay(d, _singleDate!)) return false;
+      } else {
+        if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
+        if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
+      }
       if (q.isNotEmpty) {
         return e.khataName.toLowerCase().contains(q) ||
             e.machineNo.toLowerCase().contains(q) ||
@@ -155,26 +161,49 @@ class _RankingsScreenState extends State<RankingsScreen> {
                   onChanged: (v) => setState(() => _operatorFilter = v ?? AppStrings.allOperators),
                 ),
               ),
-              SizedBox(
-                width: 170,
-                child: AppDateField(
-                  value: _fromDate,
-                  hint: 'From Date',
-                  prefs: prefs,
-                  allowClear: true,
-                  onChanged: (d) => setState(() => _fromDate = d),
-                ),
+              ChoiceChip(
+                label: const Text('Single Date'),
+                selected: _singleDateMode,
+                onSelected: (_) => setState(() => _singleDateMode = true),
               ),
-              SizedBox(
-                width: 170,
-                child: AppDateField(
-                  value: _toDate,
-                  hint: 'To Date',
-                  prefs: prefs,
-                  allowClear: true,
-                  onChanged: (d) => setState(() => _toDate = d),
-                ),
+              ChoiceChip(
+                label: const Text('Range'),
+                selected: !_singleDateMode,
+                onSelected: (_) => setState(() => _singleDateMode = false),
               ),
+              if (_singleDateMode)
+                SizedBox(
+                  width: 170,
+                  child: AppDateField(
+                    value: _singleDate,
+                    hint: 'Single Date',
+                    prefs: prefs,
+                    allowClear: true,
+                    onChanged: (d) => setState(() => _singleDate = d),
+                  ),
+                )
+              else ...[
+                SizedBox(
+                  width: 170,
+                  child: AppDateField(
+                    value: _fromDate,
+                    hint: 'From Date',
+                    prefs: prefs,
+                    allowClear: true,
+                    onChanged: (d) => setState(() => _fromDate = d),
+                  ),
+                ),
+                SizedBox(
+                  width: 170,
+                  child: AppDateField(
+                    value: _toDate,
+                    hint: 'To Date',
+                    prefs: prefs,
+                    allowClear: true,
+                    onChanged: (d) => setState(() => _toDate = d),
+                  ),
+                ),
+              ],
               OutlinedButton.icon(
                 onPressed: () => setState(() {
                   _khataFilter = AppStrings.allKhatas;
@@ -182,6 +211,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                   _shiftFilter = AppStrings.shiftAll;
                   _operatorFilter = AppStrings.allOperators;
                   _sampleFilter = 'Real';
+                  _singleDate = null;
                   _fromDate = null;
                   _toDate = null;
                   _searchCtrl.clear();

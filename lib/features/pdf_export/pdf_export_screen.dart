@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -16,10 +17,10 @@ import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 
 /// Dedicated PDF Export & Live Preview Studio:
-/// - Editable Header & Footer
-/// - Full Production Filters
-/// - Khata-wise separate tables + Light-Red highlight for low stitch rows
-/// - Live interactive PdfPreview before final Save/Export
+/// - Single Date or Date Range + full filters
+/// - Editable Header & Footer (debounced preview update to avoid unnecessary reloads)
+/// - Khata-wise separate tables & per-Khata column visibility customization
+/// - Auto-hide empty Item/Meter option & Light-Red highlight for low stitch rows
 class PdfExportScreen extends StatefulWidget {
   const PdfExportScreen({super.key});
 
@@ -33,6 +34,8 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   String _shiftFilter = AppStrings.shiftAll;
   String _operatorFilter = AppStrings.allOperators;
   String _sampleFilter = 'Real';
+  bool _singleDateMode = true;
+  DateTime? _singleDate;
   DateTime? _fromDate;
   DateTime? _toDate;
   final TextEditingController _searchCtrl = TextEditingController();
@@ -44,6 +47,16 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   bool _khataWiseSeparate = true;
   bool _highlightLowStitch = true;
   bool _showSummaryBar = true;
+  bool _autoHideEmptyItemMeter = true;
+
+  // Column customization (Default + Khata-wise overrides)
+  String _selectedColKhata = AppStrings.allKhatas;
+  PdfColumnConfig _defaultCols = const PdfColumnConfig();
+  final Map<String, PdfColumnConfig> _khataCols = {};
+
+  // Debounced preview trigger so typing doesn't reload the preview on every keystroke
+  Timer? _debounce;
+  int _previewVersion = 0;
 
   @override
   void initState() {
@@ -57,12 +70,38 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchCtrl.dispose();
     _headerTitleCtrl.dispose();
     _headerSubCtrl.dispose();
     _footerLeftCtrl.dispose();
     _footerRightCtrl.dispose();
     super.dispose();
+  }
+
+  void _triggerPreview({bool immediate = false}) {
+    _debounce?.cancel();
+    if (immediate) {
+      setState(() => _previewVersion++);
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 500), () {
+        if (mounted) setState(() => _previewVersion++);
+      });
+    }
+  }
+
+  PdfColumnConfig get _activeEditingCols =>
+      _selectedColKhata == AppStrings.allKhatas ? _defaultCols : (_khataCols[_selectedColKhata] ?? _defaultCols);
+
+  void _updateActiveCols(PdfColumnConfig next) {
+    setState(() {
+      if (_selectedColKhata == AppStrings.allKhatas) {
+        _defaultCols = next;
+      } else {
+        _khataCols[_selectedColKhata] = next;
+      }
+      _previewVersion++;
+    });
   }
 
   List<ProductionEntry> _filtered(ProductionState state) {
@@ -75,8 +114,12 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
       final d = DateParseUtils.dateOnly(e.date);
-      if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
-      if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
+      if (_singleDateMode) {
+        if (_singleDate != null && !DateParseUtils.isSameDay(d, _singleDate!)) return false;
+      } else {
+        if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
+        if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
+      }
       if (q.isNotEmpty) {
         return e.khataName.toLowerCase().contains(q) ||
             e.machineNo.toLowerCase().contains(q) ||
@@ -96,7 +139,9 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       'Operator: $_operatorFilter',
       'Type: $_sampleFilter',
     ];
-    if (_fromDate != null || _toDate != null) {
+    if (_singleDateMode && _singleDate != null) {
+      parts.add('Date: ${DateParseUtils.formatDmy(_singleDate!)}');
+    } else if (!_singleDateMode && (_fromDate != null || _toDate != null)) {
       final f = _fromDate != null ? DateParseUtils.formatDmy(_fromDate!) : '...';
       final t = _toDate != null ? DateParseUtils.formatDmy(_toDate!) : '...';
       parts.add('Date: $f to $t');
@@ -116,6 +161,9 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         khataWiseSeparate: _khataWiseSeparate,
         highlightLowStitch: _highlightLowStitch,
         showSummaryBar: _showSummaryBar,
+        autoHideEmptyItemMeter: _autoHideEmptyItemMeter,
+        defaultColumns: _defaultCols,
+        khataColumns: _khataCols,
       );
 
   Future<void> _saveFinalPdf(List<ProductionEntry> rows, ProductionState state) async {
@@ -141,12 +189,13 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
     final rows = _filtered(state);
+    final colCfg = _activeEditingCols;
 
     return Row(
       children: [
-        // Left Controls: Filters + Header/Footer Customization
+        // Left Controls: Filters, Header/Footer, and Khata-wise Column Selector
         Container(
-          width: 330,
+          width: 345,
           decoration: BoxDecoration(
             color: AppTheme.cardBg(context, prefs),
             border: Border(right: BorderSide(color: border)),
@@ -155,7 +204,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
             children: [
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border))),
                 child: Row(
                   children: [
@@ -163,6 +212,11 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text('PDF Export Studio', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      tooltip: 'Refresh Preview',
+                      onPressed: () => _triggerPreview(immediate: true),
                     ),
                     ElevatedButton.icon(
                       onPressed: rows.isEmpty ? null : () => _saveFinalPdf(rows, state),
@@ -192,10 +246,13 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                           const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
                           ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
                         ],
-                        onChanged: (v) => setState(() {
-                          _khataFilter = v ?? AppStrings.allKhatas;
-                          _machineFilter = AppStrings.allMachines;
-                        }),
+                        onChanged: (v) {
+                          setState(() {
+                            _khataFilter = v ?? AppStrings.allKhatas;
+                            _machineFilter = AppStrings.allMachines;
+                          });
+                          _triggerPreview(immediate: true);
+                        },
                       ),
                       const SizedBox(height: 8),
                       AppDropdown<String>(
@@ -206,7 +263,10 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                           const DropdownMenuItem(value: AppStrings.allMachines, child: Text(AppStrings.allMachines)),
                           ...state.machinesForKhata(_khataFilter).map((m) => DropdownMenuItem(value: m.machineNo, child: Text('${m.machineNo} (${m.khataName})'))),
                         ],
-                        onChanged: (v) => setState(() => _machineFilter = v ?? AppStrings.allMachines),
+                        onChanged: (v) {
+                          setState(() => _machineFilter = v ?? AppStrings.allMachines);
+                          _triggerPreview(immediate: true);
+                        },
                       ),
                       const SizedBox(height: 8),
                       Row(
@@ -221,7 +281,10 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                                 DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
                                 DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
                               ],
-                              onChanged: (v) => setState(() => _shiftFilter = v ?? AppStrings.shiftAll),
+                              onChanged: (v) {
+                                setState(() => _shiftFilter = v ?? AppStrings.shiftAll);
+                                _triggerPreview(immediate: true);
+                              },
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -235,7 +298,10 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                                 DropdownMenuItem(value: 'Sample', child: Text('Sample')),
                                 DropdownMenuItem(value: 'All', child: Text('All')),
                               ],
-                              onChanged: (v) => setState(() => _sampleFilter = v ?? 'Real'),
+                              onChanged: (v) {
+                                setState(() => _sampleFilter = v ?? 'Real');
+                                _triggerPreview(immediate: true);
+                              },
                             ),
                           ),
                         ],
@@ -249,79 +315,175 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                           const DropdownMenuItem(value: AppStrings.allOperators, child: Text(AppStrings.allOperators)),
                           ...state.activeOperators.map((o) => DropdownMenuItem(value: o.name, child: Text(o.name))),
                         ],
-                        onChanged: (v) => setState(() => _operatorFilter = v ?? AppStrings.allOperators),
+                        onChanged: (v) {
+                          setState(() => _operatorFilter = v ?? AppStrings.allOperators);
+                          _triggerPreview(immediate: true);
+                        },
                       ),
-                      const SizedBox(height: 8),
-                      const Text('From Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 3),
-                      AppDateField(
-                        value: _fromDate,
-                        prefs: prefs,
-                        allowClear: true,
-                        onChanged: (d) => setState(() => _fromDate = d),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('Single Date'),
+                            selected: _singleDateMode,
+                            onSelected: (_) => setState(() {
+                              _singleDateMode = true;
+                              _previewVersion++;
+                            }),
+                          ),
+                          const SizedBox(width: 8),
+                          ChoiceChip(
+                            label: const Text('Date Range'),
+                            selected: !_singleDateMode,
+                            onSelected: (_) => setState(() {
+                              _singleDateMode = false;
+                              _previewVersion++;
+                            }),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 8),
-                      const Text('To Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 3),
-                      AppDateField(
-                        value: _toDate,
-                        prefs: prefs,
-                        allowClear: true,
-                        onChanged: (d) => setState(() => _toDate = d),
-                      ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 6),
+                      if (_singleDateMode)
+                        AppDateField(
+                          value: _singleDate,
+                          hint: 'Single Date (DD-MM-YYYY)',
+                          prefs: prefs,
+                          allowClear: true,
+                          onChanged: (d) {
+                            setState(() => _singleDate = d);
+                            _triggerPreview(immediate: true);
+                          },
+                        )
+                      else ...[
+                        const Text('From Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 3),
+                        AppDateField(
+                          value: _fromDate,
+                          prefs: prefs,
+                          allowClear: true,
+                          onChanged: (d) {
+                            setState(() => _fromDate = d);
+                            _triggerPreview(immediate: true);
+                          },
+                        ),
+                        const SizedBox(height: 6),
+                        const Text('To Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 3),
+                        AppDateField(
+                          value: _toDate,
+                          prefs: prefs,
+                          allowClear: true,
+                          onChanged: (d) {
+                            setState(() => _toDate = d);
+                            _triggerPreview(immediate: true);
+                          },
+                        ),
+                      ],
+                      const SizedBox(height: 12),
                       Divider(color: border),
-                      const SizedBox(height: 8),
-                      Text('2. PDF Header & Footer', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
+                      const SizedBox(height: 6),
+                      Text('2. PDF Columns & Khata-wise Fields', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
+                      const SizedBox(height: 6),
+                      AppDropdown<String>(
+                        label: 'Customize Columns For',
+                        value: _selectedColKhata,
+                        prefs: prefs,
+                        items: [
+                          const DropdownMenuItem(value: AppStrings.allKhatas, child: Text('Default (All Khatas)')),
+                          ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text('${k.name} (Custom)'))),
+                        ],
+                        onChanged: (v) => setState(() => _selectedColKhata = v ?? AppStrings.allKhatas),
+                      ),
+                      const SizedBox(height: 6),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Auto-hide Empty Item / Meter'),
+                        value: _autoHideEmptyItemMeter,
+                        onChanged: (v) {
+                          setState(() => _autoHideEmptyItemMeter = v);
+                          _triggerPreview(immediate: true);
+                        },
+                      ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          _colChip('Frame', colCfg.showFrame, (v) => _updateActiveCols(colCfg.copyWith(showFrame: v))),
+                          _colChip('T.Break', colCfg.showTBreak, (v) => _updateActiveCols(colCfg.copyWith(showTBreak: v))),
+                          _colChip('Time', colCfg.showTime, (v) => _updateActiveCols(colCfg.copyWith(showTime: v))),
+                          _colChip('Item', colCfg.showItem, (v) => _updateActiveCols(colCfg.copyWith(showItem: v))),
+                          _colChip('Meter', colCfg.showMeter, (v) => _updateActiveCols(colCfg.copyWith(showMeter: v))),
+                          _colChip('Heads', colCfg.showHeads, (v) => _updateActiveCols(colCfg.copyWith(showHeads: v))),
+                          _colChip('Rate', colCfg.showRate, (v) => _updateActiveCols(colCfg.copyWith(showRate: v))),
+                          _colChip('Off (Break)', colCfg.showOff, (v) => _updateActiveCols(colCfg.copyWith(showOff: v))),
+                          _colChip('Sample', colCfg.showSample, (v) => _updateActiveCols(colCfg.copyWith(showSample: v))),
+                          _colChip('Notes', colCfg.showNotes, (v) => _updateActiveCols(colCfg.copyWith(showNotes: v))),
+                          _colChip('Meter?', colCfg.showMeterSwitch, (v) => _updateActiveCols(colCfg.copyWith(showMeterSwitch: v))),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Divider(color: border),
+                      const SizedBox(height: 6),
+                      Text('3. PDF Header & Footer', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
                       const SizedBox(height: 8),
                       AppTextField(
                         label: 'Header Title',
                         controller: _headerTitleCtrl,
                         prefs: prefs,
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => _triggerPreview(),
                       ),
                       const SizedBox(height: 8),
                       AppTextField(
                         label: 'Header Subtitle',
                         controller: _headerSubCtrl,
                         prefs: prefs,
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => _triggerPreview(),
                       ),
                       const SizedBox(height: 8),
                       AppTextField(
                         label: 'Footer Left',
                         controller: _footerLeftCtrl,
                         prefs: prefs,
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => _triggerPreview(),
                       ),
                       const SizedBox(height: 8),
                       AppTextField(
                         label: 'Footer Right (optional)',
                         controller: _footerRightCtrl,
                         prefs: prefs,
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => _triggerPreview(),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       SwitchListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Khata-wise Separate Tables'),
                         value: _khataWiseSeparate,
-                        onChanged: (v) => setState(() => _khataWiseSeparate = v),
+                        onChanged: (v) {
+                          setState(() => _khataWiseSeparate = v);
+                          _triggerPreview(immediate: true);
+                        },
                       ),
                       SwitchListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Highlight Low Stitch (Light Red)'),
                         value: _highlightLowStitch,
-                        onChanged: (v) => setState(() => _highlightLowStitch = v),
+                        onChanged: (v) {
+                          setState(() => _highlightLowStitch = v);
+                          _triggerPreview(immediate: true);
+                        },
                       ),
                       SwitchListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Show Summary Bar'),
                         value: _showSummaryBar,
-                        onChanged: (v) => setState(() => _showSummaryBar = v),
+                        onChanged: (v) {
+                          setState(() => _showSummaryBar = v);
+                          _triggerPreview(immediate: true);
+                        },
                       ),
                     ],
                   ),
@@ -330,12 +492,10 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
             ],
           ),
         ),
-        // Right Panel: Live PDF Preview
+        // Right Panel: Live PDF Preview (only reloads when _previewVersion increments)
         Expanded(
           child: PdfPreview(
-            key: ValueKey(
-              '${rows.length}_${_khataFilter}_${_machineFilter}_${_shiftFilter}_${_operatorFilter}_${_sampleFilter}_${_fromDate?.millisecondsSinceEpoch}_${_toDate?.millisecondsSinceEpoch}_${_headerTitleCtrl.text}_${_headerSubCtrl.text}_${_footerLeftCtrl.text}_${_footerRightCtrl.text}_${_khataWiseSeparate}_${_highlightLowStitch}_$_showSummaryBar',
-            ),
+            key: ValueKey('pdf_preview_$_previewVersion'),
             canChangeOrientation: false,
             canChangePageFormat: false,
             allowSharing: false,
@@ -349,6 +509,15 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _colChip(String label, bool selected, ValueChanged<bool> onChanged) {
+    return FilterChip(
+      label: Text(label, style: const TextStyle(fontSize: 11)),
+      selected: selected,
+      onSelected: onChanged,
+      visualDensity: VisualDensity.compact,
     );
   }
 }
