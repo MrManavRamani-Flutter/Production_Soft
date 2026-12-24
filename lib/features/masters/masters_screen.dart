@@ -8,10 +8,12 @@ import '../../core/utils/production_analytics.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/app_text_field.dart';
+import '../../core/widgets/confirm_dialog.dart';
 import '../../models/khata_account.dart';
 import '../../models/machine_unit.dart';
 import '../../models/operator_profile.dart';
 import '../../providers/production_state.dart';
+import 'operator_detail_screen.dart';
 
 /// Master setup screen for Khata Accounts, Machines, and Operators.
 class MastersScreen extends StatefulWidget {
@@ -207,7 +209,14 @@ class _MastersScreenState extends State<MastersScreen> {
                       border,
                       onEdit: () => _openKhataDialog(context, state, existing: k),
                       onDelete: () async {
-                        if (k.id != null) await state.deleteKhata(k.id!);
+                        final ok = await showConfirmDialog(
+                          context,
+                          title: 'Delete Khata?',
+                          message: 'Delete "${k.name}"?',
+                          confirmLabel: 'Delete',
+                          confirmColor: AppTheme.dangerRed,
+                        );
+                        if (ok && k.id != null) await state.deleteKhata(k.id!);
                       },
                     ),
                   ],
@@ -257,7 +266,14 @@ class _MastersScreenState extends State<MastersScreen> {
                       border,
                       onEdit: () => _openMachineDialog(context, state, existing: m),
                       onDelete: () async {
-                        if (m.id != null) await state.deleteMachine(m.id!);
+                        final ok = await showConfirmDialog(
+                          context,
+                          title: 'Delete Machine?',
+                          message: 'Delete "${m.khataName} - ${m.machineNo}"?',
+                          confirmLabel: 'Delete',
+                          confirmColor: AppTheme.dangerRed,
+                        );
+                        if (ok && m.id != null) await state.deleteMachine(m.id!);
                       },
                     ),
                   ],
@@ -304,30 +320,42 @@ class _MastersScreenState extends State<MastersScreen> {
               final o = state.operators[i];
               final att = attMap[o.name.trim().toUpperCase()];
               final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
-              return Container(
-                height: AppTheme.rowHeight(prefs),
-                color: bg,
-                child: Row(
-                  children: [
-                    _excelCell(context, '${i + 1}', 2, prefs, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
-                    _excelCell(context, att != null && att.totalShifts > 0 ? '#${att.rank}' : '-', 3, prefs, border, align: TextAlign.center, color: AppTheme.warningAmber, weight: FontWeight.bold),
-                    _excelCell(context, o.name, 7, prefs, border, weight: FontWeight.bold),
-                    _excelCell(context, o.assignedMachines.isEmpty ? 'All' : o.assignedMachines.join(', '), 9, prefs, border),
-                    _excelCell(context, '${att?.presentDays ?? 0}', 4, prefs, border, align: TextAlign.center, color: AppTheme.infoBlue, weight: FontWeight.w600),
-                    _excelCell(context, '${att?.dayShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
-                    _excelCell(context, '${att?.nightShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
-                    _excelCell(context, '${att?.totalShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
-                    _excelCell(context, att != null && att.totalShifts > 0 ? fmt.format(att.avgStitch.round()) : '-', 5, prefs, border, align: TextAlign.right),
-                    _excelCell(context, att != null && att.totalAmount > 0 ? '₹${NumberFormat('#,##,##0.00').format(att.totalAmount)}' : '-', 5, prefs, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
-                    _actionCell(
-                      context,
-                      border,
-                      onEdit: () => _openOperatorDialog(context, state, existing: o),
-                      onDelete: () async {
-                        if (o.id != null) await state.deleteOperator(o.id!);
-                      },
-                    ),
-                  ],
+              return InkWell(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: o.name)),
+                ),
+                child: Container(
+                  height: AppTheme.rowHeight(prefs),
+                  color: bg,
+                  child: Row(
+                    children: [
+                      _excelCell(context, '${i + 1}', 2, prefs, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
+                      _excelCell(context, att != null && att.totalShifts > 0 ? '#${att.rank}' : '-', 3, prefs, border, align: TextAlign.center, color: AppTheme.warningAmber, weight: FontWeight.bold),
+                      _excelCell(context, o.name, 7, prefs, border, weight: FontWeight.bold, color: AppTheme.infoBlue),
+                      _excelCell(context, o.assignedMachines.isEmpty ? 'All' : o.assignedMachines.join(', '), 9, prefs, border),
+                      _excelCell(context, '${att?.presentDays ?? 0}', 4, prefs, border, align: TextAlign.center, color: AppTheme.infoBlue, weight: FontWeight.w600),
+                      _excelCell(context, '${att?.dayShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
+                      _excelCell(context, '${att?.nightShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
+                      _excelCell(context, '${att?.totalShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
+                      _excelCell(context, att != null && att.totalShifts > 0 ? fmt.format(att.avgStitch.round()) : '-', 5, prefs, border, align: TextAlign.right),
+                      _excelCell(context, att != null && att.totalAmount > 0 ? '₹${NumberFormat('#,##,##0.00').format(att.totalAmount)}' : '-', 5, prefs, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
+                      _actionCell(
+                        context,
+                        border,
+                        onEdit: () => _openOperatorDialog(context, state, existing: o),
+                        onDelete: () async {
+                          final ok = await showConfirmDialog(
+                            context,
+                            title: 'Delete Operator?',
+                            message: 'Delete operator "${o.name}"?',
+                            confirmLabel: 'Delete',
+                            confirmColor: AppTheme.dangerRed,
+                          );
+                          if (ok && o.id != null) await state.deleteOperator(o.id!);
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               );
             },
@@ -366,6 +394,15 @@ class _MastersScreenState extends State<MastersScreen> {
           ElevatedButton(
             onPressed: () async {
               if (nameCtrl.text.trim().isEmpty) return;
+              if (existing != null) {
+                final ok = await showConfirmDialog(
+                  ctx,
+                  title: 'Confirm Edit',
+                  message: 'Save changes to Khata "${nameCtrl.text.trim()}"?',
+                  confirmLabel: 'Update',
+                );
+                if (!ok) return;
+              }
               await state.saveKhata(KhataAccount(
                 id: existing?.id,
                 name: nameCtrl.text.trim(),
@@ -423,6 +460,15 @@ class _MastersScreenState extends State<MastersScreen> {
             ElevatedButton(
               onPressed: () async {
                 if (noCtrl.text.trim().isEmpty) return;
+                if (existing != null) {
+                  final ok = await showConfirmDialog(
+                    ctx,
+                    title: 'Confirm Edit',
+                    message: 'Save changes to Machine "${noCtrl.text.trim().toUpperCase()}"?',
+                    confirmLabel: 'Update',
+                  );
+                  if (!ok) return;
+                }
                 await state.saveMachine(MachineUnit(
                   id: existing?.id,
                   machineNo: noCtrl.text.trim().toUpperCase(),
@@ -486,6 +532,15 @@ class _MastersScreenState extends State<MastersScreen> {
             ElevatedButton(
               onPressed: () async {
                 if (nameCtrl.text.trim().isEmpty) return;
+                if (existing != null) {
+                  final ok = await showConfirmDialog(
+                    ctx,
+                    title: 'Confirm Edit',
+                    message: 'Save changes to Operator "${nameCtrl.text.trim().toUpperCase()}"?',
+                    confirmLabel: 'Update',
+                  );
+                  if (!ok) return;
+                }
                 await state.saveOperator(OperatorProfile(
                   id: existing?.id,
                   name: nameCtrl.text.trim().toUpperCase(),

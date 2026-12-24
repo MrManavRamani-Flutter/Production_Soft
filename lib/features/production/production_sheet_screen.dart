@@ -1,4 +1,3 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -8,17 +7,16 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/calculation_engine.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/production_analytics.dart';
-import '../../core/utils/production_pdf_builder.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_pagination_bar.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/confirm_dialog.dart';
 import '../../models/app_preferences.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 import 'batch_matrix_screen.dart';
 import 'production_entry_dialog.dart';
-import 'rankings_attendance_panel.dart';
 
 /// Full-width Excel-format production sheet with zero horizontal scroll,
 /// index column (#), live rankings & operator attendance, filter-aware PDF export,
@@ -42,7 +40,6 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   DateTime? _toDate;
   final TextEditingController _searchCtrl = TextEditingController();
   bool _showFilters = false;
-  bool _showRankings = false;
   int _page = 1;
   int _rowsPerPage = 25;
 
@@ -77,51 +74,6 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
       }
       return true;
     }).toList();
-  }
-
-  String _activeFilterSummary() {
-    final parts = <String>[
-      'Khata: $_khataFilter',
-      'Machine: $_machineFilter',
-      'Shift: $_shiftFilter',
-      'Operator: $_operatorFilter',
-      'Type: $_sampleFilter',
-    ];
-    if (_singleDateMode && _singleDate != null) {
-      parts.add('Date: ${DateParseUtils.formatDmy(_singleDate!)}');
-    } else if (!_singleDateMode && (_fromDate != null || _toDate != null)) {
-      final f = _fromDate != null ? DateParseUtils.formatDmy(_fromDate!) : '...';
-      final t = _toDate != null ? DateParseUtils.formatDmy(_toDate!) : '...';
-      parts.add('Date: $f to $t');
-    }
-    if (_searchCtrl.text.trim().isNotEmpty) {
-      parts.add('Search: "${_searchCtrl.text.trim()}"');
-    }
-    return parts.join('  |  ');
-  }
-
-  Future<void> _exportPdf(List<ProductionEntry> rows, ProductionState state) async {
-    final prefs = state.prefs;
-    final bytes = await ProductionPdfBuilder.build(
-      rows: rows,
-      prefs: prefs,
-      config: PdfReportConfig(
-        headerTitle: prefs.companyName,
-        headerSubtitle: 'Production Pulse | Khata-wise Production Report',
-        filterSummary: _activeFilterSummary(),
-        khataWiseSeparate: true,
-        highlightLowStitch: true,
-        showSummaryBar: true,
-      ),
-    );
-    final savedPath = await FilePicker.saveFile(
-      dialogTitle: 'Export Filtered Production PDF',
-      fileName: 'Production_Report_${DateFormat('dd-MM-yyyy').format(DateTime.now())}.pdf',
-      bytes: bytes,
-    );
-    if (savedPath != null && mounted) {
-      AppSnackBar.showSuccess(context, message: 'PDF exported: $savedPath');
-    }
   }
 
   @override
@@ -217,21 +169,6 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                     ),
                   ),
                   const Spacer(),
-                  OutlinedButton.icon(
-                    onPressed: () => setState(() => _showRankings = !_showRankings),
-                    icon: Icon(Icons.emoji_events_outlined, size: 16, color: _showRankings ? accent : null),
-                    label: Text('Rankings & Attendance', style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
-                    style: OutlinedButton.styleFrom(
-                      side: _showRankings ? BorderSide(color: accent, width: 1.5) : null,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: rows.isEmpty ? null : () => _exportPdf(rows, state),
-                    icon: const Icon(Icons.picture_as_pdf_rounded, size: 16, color: AppTheme.dangerRed),
-                    label: Text(AppStrings.btnExportPdf, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
-                  ),
-                  const SizedBox(width: 8),
                   ElevatedButton.icon(
                     onPressed: () => setState(() => _showFilters = !_showFilters),
                     icon: Icon(_showFilters ? Icons.chevron_right_rounded : Icons.tune_rounded, size: 16),
@@ -266,12 +203,6 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                 ],
               ),
             ),
-            if (_showRankings)
-              RankingsAttendancePanel(
-                report: report,
-                prefs: prefs,
-                onClose: () => setState(() => _showRankings = false),
-              ),
             // Full-width Excel-format Table (Zero Horizontal Scroll)
             Expanded(
               child: paged.isEmpty
@@ -329,8 +260,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     (AppStrings.colStitch, 6, TextAlign.right),
     (AppStrings.colDesignNo, 5, TextAlign.center),
     (AppStrings.colTime, 4, TextAlign.center),
-    (AppStrings.colMeterSwitch, 3, TextAlign.center),
-    (AppStrings.colItem, 4, TextAlign.center),
+    (AppStrings.colItem, 5, TextAlign.center),
     (AppStrings.colMeter, 4, TextAlign.right),
     (AppStrings.colHeads, 3, TextAlign.center),
     (AppStrings.colRate, 4, TextAlign.right),
@@ -437,8 +367,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
           ),
           cell(e.designNo.isEmpty ? '-' : e.designNo, 5, align: TextAlign.center),
           cell(e.embTime, 4, align: TextAlign.center),
-          cell(e.isMeterMode ? 'M' : 'S', 3, align: TextAlign.center),
-          cell(e.itemType.isEmpty ? 'None' : e.itemType, 4, align: TextAlign.center),
+          cell(e.itemType.isEmpty ? 'None' : e.itemType, 5, align: TextAlign.center),
           cell(e.meter > 0 ? e.meter.toStringAsFixed(1) : '-', 4, align: TextAlign.right),
           cell('${e.heads}', 3, align: TextAlign.center),
           cell(CalculationEngine.formatRate(e.rate), 4, align: TextAlign.right),
@@ -467,6 +396,14 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
                     onPressed: () async {
+                      final ok = await showConfirmDialog(
+                        context,
+                        title: 'Delete Entry?',
+                        message: 'Move ${e.machineNo} (${e.shift}) - ${DateParseUtils.formatDmy(e.date)} to Trash?',
+                        confirmLabel: 'Delete',
+                        confirmColor: AppTheme.dangerRed,
+                      );
+                      if (!ok) return;
                       await state.deleteEntry(e);
                       if (context.mounted) AppSnackBar.showInfo(context, message: AppStrings.msgDeleted);
                     },

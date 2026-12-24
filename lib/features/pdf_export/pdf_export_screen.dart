@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_parse_utils.dart';
+import '../../core/utils/production_analytics.dart';
 import '../../core/utils/production_pdf_builder.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
@@ -48,6 +49,8 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   bool _highlightLowStitch = true;
   bool _showSummaryBar = true;
   bool _autoHideEmptyItemMeter = true;
+  bool _includeAmount = true;
+  String _reportType = 'production'; // 'production' | 'operator_ranking'
 
   // Column customization (Default + Khata-wise overrides)
   String _selectedColKhata = AppStrings.allKhatas;
@@ -162,19 +165,32 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         highlightLowStitch: _highlightLowStitch,
         showSummaryBar: _showSummaryBar,
         autoHideEmptyItemMeter: _autoHideEmptyItemMeter,
+        includeAmount: _includeAmount,
         defaultColumns: _defaultCols,
         khataColumns: _khataCols,
       );
 
   Future<void> _saveFinalPdf(List<ProductionEntry> rows, ProductionState state) async {
-    final bytes = await ProductionPdfBuilder.build(
-      rows: rows,
-      prefs: state.prefs,
-      config: _config(),
-    );
+    final bytes = _reportType == 'operator_ranking'
+        ? await ProductionPdfBuilder.buildOperatorRanking(
+            report: ProductionAnalytics.analyze(
+              rows,
+              knownOperators: _operatorFilter == AppStrings.allOperators
+                  ? state.activeOperators.map((o) => o.name).toList()
+                  : [_operatorFilter],
+            ),
+            prefs: state.prefs,
+            config: _config(),
+          )
+        : await ProductionPdfBuilder.build(
+            rows: rows,
+            prefs: state.prefs,
+            config: _config(),
+          );
+    final prefix = _reportType == 'operator_ranking' ? 'Operator_Ranking' : 'Production_Report';
     final saved = await FilePicker.saveFile(
       dialogTitle: 'Export Final Production PDF',
-      fileName: 'Production_Report_${DateFormat('dd-MM-yyyy').format(DateTime.now())}.pdf',
+      fileName: '${prefix}_${DateFormat('dd-MM-yyyy').format(DateTime.now())}.pdf',
       bytes: bytes,
     );
     if (saved != null && mounted) {
@@ -236,7 +252,42 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Text('Report Mode & Amount', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
+                      const SizedBox(height: 8),
+                      AppDropdown<String>(
+                        label: 'PDF Report Type',
+                        value: _reportType,
+                        prefs: prefs,
+                        items: const [
+                          DropdownMenuItem(value: 'production', child: Text('Production Sheet (Khata-wise)')),
+                          DropdownMenuItem(value: 'operator_ranking', child: Text('Operator Ranking & Attendance')),
+                        ],
+                        onChanged: (v) {
+                          setState(() => _reportType = v ?? 'production');
+                          _triggerPreview(immediate: true);
+                        },
+                      ),
+                      const SizedBox(height: 4),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('With Amount (Include Amount Column)'),
+                        value: _includeAmount,
+                        onChanged: (v) {
+                          setState(() => _includeAmount = v);
+                          _triggerPreview(immediate: true);
+                        },
+                      ),
+                      Divider(color: border),
+                      const SizedBox(height: 6),
                       Text('1. Data Filters (${rows.length} entries)', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
+                      const SizedBox(height: 8),
+                      AppTextField(
+                        label: 'Search M.No, Operator, D.No',
+                        controller: _searchCtrl,
+                        prefs: prefs,
+                        onChanged: (_) => _triggerPreview(),
+                      ),
                       const SizedBox(height: 8),
                       AppDropdown<String>(
                         label: AppStrings.colKhata,
@@ -501,11 +552,22 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
             allowSharing: false,
             allowPrinting: true,
             useActions: true,
-            build: (_) => ProductionPdfBuilder.build(
-              rows: rows,
-              prefs: prefs,
-              config: _config(),
-            ),
+            build: (_) => _reportType == 'operator_ranking'
+                ? ProductionPdfBuilder.buildOperatorRanking(
+                    report: ProductionAnalytics.analyze(
+                      rows,
+                      knownOperators: _operatorFilter == AppStrings.allOperators
+                          ? state.activeOperators.map((o) => o.name).toList()
+                          : [_operatorFilter],
+                    ),
+                    prefs: prefs,
+                    config: _config(),
+                  )
+                : ProductionPdfBuilder.build(
+                    rows: rows,
+                    prefs: prefs,
+                    config: _config(),
+                  ),
           ),
         ),
       ],

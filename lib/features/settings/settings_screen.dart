@@ -47,6 +47,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final p = context.read<ProductionState>().prefs;
+    if (_debounce?.isActive ?? false) return;
+    if (_companyCtrl.text != p.companyName && !FocusScope.of(context).hasFocus) {
+      _companyCtrl.text = p.companyName;
+      _hexCtrl.text = p.accentColorHex;
+      _dividerCtrl.text = p.stitchDivider.toStringAsFixed(0);
+      _thresholdCtrl.text = '${p.lowStitchThreshold}';
+      _rateCtrl.text = p.defaultRate.toString();
+      _headsCtrl.text = '${p.defaultHeads}';
+    }
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
     _companyCtrl.dispose();

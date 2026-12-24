@@ -8,12 +8,13 @@ import '../../models/production_entry.dart';
 import '../constants/app_strings.dart';
 import 'calculation_engine.dart';
 import 'date_parse_utils.dart';
+import 'production_analytics.dart';
 
 class PdfColumnConfig {
   final bool showFrame;
   final bool showTBreak;
   final bool showTime;
-  final bool showMeterSwitch; // Off by default
+  final bool showMeterSwitch;
   final bool showItem;
   final bool showMeter;
   final bool showHeads;
@@ -75,6 +76,7 @@ class PdfReportConfig {
   final bool highlightLowStitch;
   final bool showSummaryBar;
   final bool autoHideEmptyItemMeter;
+  final bool includeAmount;
   final PdfColumnConfig defaultColumns;
   final Map<String, PdfColumnConfig> khataColumns;
 
@@ -88,6 +90,7 @@ class PdfReportConfig {
     this.highlightLowStitch = true,
     this.showSummaryBar = true,
     this.autoHideEmptyItemMeter = true,
+    this.includeAmount = true,
     this.defaultColumns = const PdfColumnConfig(),
     this.khataColumns = const {},
   });
@@ -117,6 +120,72 @@ enum _PdfColId {
 }
 
 abstract final class ProductionPdfBuilder {
+  static PdfColor _accentColor(AppPreferences prefs) {
+    return PdfColor.fromInt(
+      int.tryParse('FF${prefs.accentColorHex.replaceFirst('#', '')}', radix: 16) ?? 0xFF2563EB,
+    );
+  }
+
+  static pw.Widget _buildHeader(PdfReportConfig config, AppPreferences prefs, PdfColor accentPdf, pw.Widget? summaryWidget) {
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Container(
+          padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: pw.BoxDecoration(color: accentPdf, borderRadius: pw.BorderRadius.circular(3)),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    config.headerTitle.isEmpty ? prefs.companyName : config.headerTitle,
+                    style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
+                  ),
+                  if (config.headerSubtitle.isNotEmpty)
+                    pw.Text(config.headerSubtitle, style: const pw.TextStyle(fontSize: 8, color: PdfColors.white)),
+                ],
+              ),
+              pw.Text(
+                'Generated: ${DateFormat('dd-MM-yyyy HH:mm').format(DateTime.now())}',
+                style: const pw.TextStyle(fontSize: 8, color: PdfColors.white),
+              ),
+            ],
+          ),
+        ),
+        if (config.filterSummary.isNotEmpty) ...[
+          pw.SizedBox(height: 3),
+          pw.Text('Filters: ${config.filterSummary}', style: const pw.TextStyle(fontSize: 7.2, color: PdfColors.grey700)),
+        ],
+        if (summaryWidget != null) ...[
+          pw.SizedBox(height: 4),
+          summaryWidget,
+        ],
+        pw.SizedBox(height: 6),
+      ],
+    );
+  }
+
+  static pw.Widget _buildFooter(PdfReportConfig config, pw.Context ctx) {
+    return pw.Container(
+      padding: const pw.EdgeInsets.only(top: 4),
+      decoration: const pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: PdfColors.grey300, width: 0.5))),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Text(config.footerLeft, style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700)),
+          pw.Text(
+            config.footerRight.isEmpty
+                ? 'Page ${ctx.pageNumber} of ${ctx.pagesCount}'
+                : '${config.footerRight}  |  Page ${ctx.pageNumber} of ${ctx.pagesCount}',
+            style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700),
+          ),
+        ],
+      ),
+    );
+  }
+
   static Future<Uint8List> build({
     required List<ProductionEntry> rows,
     required AppPreferences prefs,
@@ -125,14 +194,11 @@ abstract final class ProductionPdfBuilder {
     final doc = pw.Document();
     final numFmt = NumberFormat.decimalPattern('en_IN');
     final amtFmt = NumberFormat('#,##,##0.00');
+    final accentPdf = _accentColor(prefs);
 
     final realRows = rows.where((r) => !r.isSample).toList();
     final totalStitches = realRows.fold<int>(0, (s, r) => s + r.totalStitch);
     final totalAmount = realRows.fold<double>(0.0, (s, r) => s + r.finalAmount);
-
-    final accentPdf = PdfColor.fromInt(
-      int.tryParse('FF${prefs.accentColorHex.replaceFirst('#', '')}', radix: 16) ?? 0xFF2563EB,
-    );
 
     final Map<String, List<ProductionEntry>> groups;
     if (config.khataWiseSeparate) {
@@ -144,94 +210,38 @@ abstract final class ProductionPdfBuilder {
       groups = {'All Entries': rows};
     }
 
+    final summaryBar = config.showSummaryBar
+        ? pw.Container(
+            padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: pw.BoxDecoration(
+              color: PdfColors.grey100,
+              border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
+              borderRadius: pw.BorderRadius.circular(2),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text('Total Entries: ${rows.length} (Real: ${realRows.length})',
+                    style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+                pw.Text('Total Stitch: ${numFmt.format(totalStitches)}',
+                    style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+                if (config.includeAmount)
+                  pw.Text('Total Amount: Rs. ${amtFmt.format(totalAmount)}',
+                      style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                if (config.highlightLowStitch)
+                  pw.Text('Low Stitch (< ${numFmt.format(prefs.lowStitchThreshold)}): Highlighted Red',
+                      style: const pw.TextStyle(fontSize: 7.2, color: PdfColors.red700)),
+              ],
+            ),
+          )
+        : null;
+
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4.landscape,
         margin: const pw.EdgeInsets.fromLTRB(18, 16, 18, 18),
-        header: (ctx) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: pw.BoxDecoration(
-                color: accentPdf,
-                borderRadius: pw.BorderRadius.circular(3),
-              ),
-              child: pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      pw.Text(
-                        config.headerTitle.isEmpty ? prefs.companyName : config.headerTitle,
-                        style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
-                      ),
-                      if (config.headerSubtitle.isNotEmpty)
-                        pw.Text(
-                          config.headerSubtitle,
-                          style: const pw.TextStyle(fontSize: 8, color: PdfColors.white),
-                        ),
-                    ],
-                  ),
-                  pw.Text(
-                    'Generated: ${DateFormat('dd-MM-yyyy HH:mm').format(DateTime.now())}',
-                    style: const pw.TextStyle(fontSize: 8, color: PdfColors.white),
-                  ),
-                ],
-              ),
-            ),
-            if (config.filterSummary.isNotEmpty) ...[
-              pw.SizedBox(height: 3),
-              pw.Text(
-                'Filters: ${config.filterSummary}',
-                style: const pw.TextStyle(fontSize: 7.2, color: PdfColors.grey700),
-              ),
-            ],
-            if (config.showSummaryBar) ...[
-              pw.SizedBox(height: 4),
-              pw.Container(
-                padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: pw.BoxDecoration(
-                  color: PdfColors.grey100,
-                  border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
-                  borderRadius: pw.BorderRadius.circular(2),
-                ),
-                child: pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('Total Entries: ${rows.length} (Real: ${realRows.length})',
-                        style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                    pw.Text('Total Stitch: ${numFmt.format(totalStitches)}',
-                        style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                    pw.Text('Total Amount: Rs. ${amtFmt.format(totalAmount)}',
-                        style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
-                    if (config.highlightLowStitch)
-                      pw.Text('Low Stitch (< ${numFmt.format(prefs.lowStitchThreshold)}): Highlighted Red',
-                          style: const pw.TextStyle(fontSize: 7.2, color: PdfColors.red700)),
-                  ],
-                ),
-              ),
-            ],
-            pw.SizedBox(height: 6),
-          ],
-        ),
-        footer: (ctx) => pw.Container(
-          padding: const pw.EdgeInsets.only(top: 4),
-          decoration: const pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: PdfColors.grey300, width: 0.5))),
-          child: pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-            children: [
-              pw.Text(config.footerLeft, style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700)),
-              pw.Text(
-                config.footerRight.isEmpty
-                    ? 'Page ${ctx.pageNumber} of ${ctx.pagesCount}'
-                    : '${config.footerRight}  |  Page ${ctx.pageNumber} of ${ctx.pagesCount}',
-                style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700),
-              ),
-            ],
-          ),
-        ),
+        header: (ctx) => _buildHeader(config, prefs, accentPdf, summaryBar),
+        footer: (ctx) => _buildFooter(config, ctx),
         build: (ctx) {
           if (rows.isEmpty) {
             return [
@@ -250,37 +260,130 @@ abstract final class ProductionPdfBuilder {
             final kReal = kRows.where((r) => !r.isSample).toList();
             final kStitch = kReal.fold<int>(0, (s, r) => s + r.totalStitch);
             final kAmount = kReal.fold<double>(0.0, (s, r) => s + r.finalAmount);
-
             final colCfg = config.khataColumns[entry.key] ?? config.defaultColumns;
 
-            if (config.khataWiseSeparate) {
-              widgets.add(
-                pw.Container(
-                  margin: const pw.EdgeInsets.only(top: 6, bottom: 3),
-                  padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                  color: PdfColors.blueGrey50,
-                  child: pw.Row(
-                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                    children: [
-                      pw.Text(
-                        '${entry.key} (${kRows.length} entries)',
-                        style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: accentPdf),
-                      ),
-                      pw.Text(
-                        'Stitch: ${numFmt.format(kStitch)}   |   Amount: Rs. ${amtFmt.format(kAmount)}',
-                        style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }
-
-            widgets.add(_buildTable(kRows, prefs, config, colCfg, numFmt));
-            widgets.add(pw.SizedBox(height: 6));
+            widgets.add(
+              _buildTable(
+                kRows,
+                prefs,
+                config,
+                colCfg,
+                numFmt,
+                amtFmt,
+                accentPdf,
+                khataTitle: config.khataWiseSeparate ? entry.key : null,
+                khataStitch: kStitch,
+                khataAmount: kAmount,
+              ),
+            );
+            widgets.add(pw.SizedBox(height: 8));
           }
           return widgets;
         },
+      ),
+    );
+
+    return doc.save();
+  }
+
+  /// Generates an Operator Ranking & Attendance PDF matching active filters and With/Without Amount toggle.
+  static Future<Uint8List> buildOperatorRanking({
+    required ProductionAnalyticsReport report,
+    required AppPreferences prefs,
+    required PdfReportConfig config,
+  }) async {
+    final doc = pw.Document();
+    final numFmt = NumberFormat.decimalPattern('en_IN');
+    final amtFmt = NumberFormat('#,##,##0.00');
+    final accentPdf = _accentColor(prefs);
+    final rows = report.operatorRanks;
+
+    final totalShifts = rows.fold<int>(0, (s, r) => s + r.totalShifts);
+    final totalStitch = rows.fold<int>(0, (s, r) => s + r.totalStitch);
+    final totalAmount = rows.fold<double>(0.0, (s, r) => s + r.totalAmount);
+
+    final summaryBar = config.showSummaryBar
+        ? pw.Container(
+            padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: pw.BoxDecoration(
+              color: PdfColors.grey100,
+              border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
+              borderRadius: pw.BorderRadius.circular(2),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text('Period: ${report.periodLabel}', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+                pw.Text('Operators: ${rows.length} | Total Shifts: $totalShifts', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+                pw.Text('Total Stitch: ${numFmt.format(totalStitch)}', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+                if (config.includeAmount)
+                  pw.Text('Total Amount: Rs. ${amtFmt.format(totalAmount)}',
+                      style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+              ],
+            ),
+          )
+        : null;
+
+    final headers = [
+      '#',
+      'Rank',
+      'Day Rank',
+      'WorkDay Rank',
+      'Operator',
+      'Working Days',
+      'Day',
+      'Night',
+      'Shifts',
+      'Off',
+      'Total Stitch',
+      'Stitch / Day',
+      'Day Avg',
+      'Night Avg',
+      if (config.includeAmount) 'Total Amount',
+    ];
+
+    final dataRows = <List<String>>[
+      for (var i = 0; i < rows.length; i++)
+        [
+          '${i + 1}',
+          '#${rows[i].rank}',
+          '#${rows[i].dayAvgRank}',
+          '#${rows[i].workingDayAvgRank}',
+          rows[i].operatorName,
+          '${rows[i].presentDays}',
+          '${rows[i].dayShifts}',
+          '${rows[i].nightShifts}',
+          '${rows[i].totalShifts}',
+          '${rows[i].offCount}',
+          numFmt.format(rows[i].totalStitch),
+          numFmt.format(rows[i].avgStitchPerDay.round()),
+          numFmt.format(rows[i].dayAvgStitch.round()),
+          numFmt.format(rows[i].nightAvgStitch.round()),
+          if (config.includeAmount) 'Rs. ${amtFmt.format(rows[i].totalAmount)}',
+        ],
+    ];
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.fromLTRB(18, 16, 18, 18),
+        header: (ctx) => _buildHeader(config, prefs, accentPdf, summaryBar),
+        footer: (ctx) => _buildFooter(config, ctx),
+        build: (ctx) => [
+          if (rows.isEmpty)
+            pw.Center(child: pw.Padding(padding: const pw.EdgeInsets.all(24), child: pw.Text('No operator data matches the active filters.')))
+          else
+            pw.TableHelper.fromTextArray(
+              headers: headers,
+              data: dataRows,
+              headerStyle: pw.TextStyle(fontSize: 7.0, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
+              headerDecoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
+              cellStyle: const pw.TextStyle(fontSize: 6.8),
+              cellPadding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 3),
+              border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+              oddRowDecoration: const pw.BoxDecoration(color: PdfColors.grey100),
+            ),
+        ],
       ),
     );
 
@@ -315,7 +418,7 @@ abstract final class ProductionPdfBuilder {
       if (showMeter) (_PdfColId.meter, AppStrings.colMeter, 1.1),
       if (colCfg.showHeads) (_PdfColId.heads, AppStrings.colHeads, 0.9),
       if (colCfg.showRate) (_PdfColId.rate, AppStrings.colRate, 1.0),
-      (_PdfColId.amount, AppStrings.colAmount, 1.7),
+      if (config.includeAmount) (_PdfColId.amount, AppStrings.colAmount, 1.7),
       if (colCfg.showOff) (_PdfColId.off, AppStrings.colOff, 0.8),
       if (colCfg.showSample) (_PdfColId.sample, AppStrings.colSample, 0.8),
       if (colCfg.showNotes) (_PdfColId.notes, AppStrings.colNotes, 2.0),
@@ -328,7 +431,12 @@ abstract final class ProductionPdfBuilder {
     PdfReportConfig config,
     PdfColumnConfig colCfg,
     NumberFormat numFmt,
-  ) {
+    NumberFormat amtFmt,
+    PdfColor accentPdf, {
+    String? khataTitle,
+    int khataStitch = 0,
+    double khataAmount = 0,
+  }) {
     final cols = _resolveColumns(rows, config, colCfg);
 
     pw.Widget cellText(String t, {pw.Alignment align = pw.Alignment.centerLeft, PdfColor? color, bool bold = false}) {
@@ -383,12 +491,40 @@ abstract final class ProductionPdfBuilder {
       };
     }
 
+    // Build repeating Khata Banner row inside the table so multi-page Khata tables always show Khata name on every page
+    pw.TableRow? khataBannerRow;
+    if (khataTitle != null) {
+      khataBannerRow = pw.TableRow(
+        decoration: const pw.BoxDecoration(color: PdfColors.blueGrey50),
+        repeat: true,
+        children: [
+          for (var cIdx = 0; cIdx < cols.length; cIdx++)
+            pw.Container(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+              alignment: cIdx == cols.length - 1 ? pw.Alignment.centerRight : pw.Alignment.centerLeft,
+              child: switch (cIdx) {
+                0 => pw.Text('KHATA:', style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: accentPdf)),
+                1 => pw.Text('$khataTitle (${rows.length})', style: pw.TextStyle(fontSize: 7.0, fontWeight: pw.FontWeight.bold, color: accentPdf)),
+                var last when last == cols.length - 1 => pw.Text(
+                    config.includeAmount
+                        ? 'Stitch: ${numFmt.format(khataStitch)} | Rs. ${amtFmt.format(khataAmount)}'
+                        : 'Stitch: ${numFmt.format(khataStitch)}',
+                    style: pw.TextStyle(fontSize: 6.4, fontWeight: pw.FontWeight.bold),
+                  ),
+                _ => pw.SizedBox(),
+              },
+            ),
+        ],
+      );
+    }
+
     return pw.Table(
       border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
       columnWidths: {
         for (var i = 0; i < cols.length; i++) i: pw.FlexColumnWidth(cols[i].$3),
       },
       children: [
+        if (khataBannerRow != null) khataBannerRow,
         pw.TableRow(
           decoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
           repeat: true,

@@ -1,0 +1,296 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/date_parse_utils.dart';
+import '../../core/utils/production_analytics.dart';
+import '../../core/widgets/app_date_field.dart';
+import '../../models/app_preferences.dart';
+import '../../models/production_entry.dart';
+import '../../providers/production_state.dart';
+
+/// Detailed Operator Attendance & Work History screen:
+/// - Total work done (Total Stitch, Working-Day Avg, Day/Night Avg, Total Amount)
+/// - Attendance across all factory working days (Present Days, Absent Days, Day/Night Shifts)
+/// - Date-wise Excel-format work & attendance log
+class OperatorDetailScreen extends StatefulWidget {
+  final String operatorName;
+
+  const OperatorDetailScreen({super.key, required this.operatorName});
+
+  @override
+  State<OperatorDetailScreen> createState() => _OperatorDetailScreenState();
+}
+
+class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
+  DateTime? _fromDate;
+  DateTime? _toDate;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<ProductionState>();
+    final prefs = state.prefs;
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final border = AppTheme.border(context, prefs);
+    final fmt = NumberFormat.decimalPattern('en_IN');
+
+    // All real entries in date range (to determine factory working days)
+    final allInPeriod = state.entries.where((e) {
+      if (e.isSample) return false;
+      final d = DateParseUtils.dateOnly(e.date);
+      if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
+      if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
+      return true;
+    }).toList();
+
+    final opEntries = allInPeriod
+        .where((e) => e.operatorName.trim().toUpperCase() == widget.operatorName.trim().toUpperCase())
+        .toList();
+
+    final factoryDates = allInPeriod.map((e) => DateParseUtils.dateOnly(e.date)).toSet().toList()
+      ..sort((a, b) => b.compareTo(a));
+
+    final opReport = ProductionAnalytics.analyze(opEntries, knownOperators: [widget.operatorName]);
+    final stats = opReport.operatorRanks.firstOrNull;
+    final presentDays = stats?.presentDays ?? 0;
+    final absentDays = (factoryDates.length - presentDays).clamp(0, factoryDates.length);
+
+    // Build date-wise rows (each entry, plus 'ABSENT' row for factory dates where operator has 0 entries)
+    final entriesByIso = <String, List<ProductionEntry>>{};
+    for (final e in opEntries) {
+      entriesByIso.putIfAbsent(DateParseUtils.formatIso(e.date), () => []).add(e);
+    }
+
+    final timelineRows = <_TimelineRow>[];
+    for (final dt in factoryDates) {
+      final iso = DateParseUtils.formatIso(dt);
+      final dayList = entriesByIso[iso];
+      if (dayList == null || dayList.isEmpty) {
+        timelineRows.add(_TimelineRow(date: dt, status: 'ABSENT', entry: null));
+      } else {
+        for (final e in dayList) {
+          timelineRows.add(_TimelineRow(
+            date: dt,
+            status: e.isBreakdown ? 'OFF' : 'PRESENT',
+            entry: e,
+          ));
+        }
+      }
+    }
+
+    return Scaffold(
+      backgroundColor: AppTheme.scaffoldBg(context, prefs),
+      appBar: AppBar(
+        backgroundColor: AppTheme.cardBg(context, prefs),
+        title: Row(
+          children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: accent,
+              child: Text(widget.operatorName.isNotEmpty ? widget.operatorName[0] : '?',
+                  style: TextStyle(color: AppTheme.contrastText(accent), fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 10),
+            Text('${widget.operatorName} — Attendance & Work Details', style: const TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
+        actions: [
+          SizedBox(
+            width: 165,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: AppDateField(
+                value: _fromDate,
+                hint: 'From Date',
+                prefs: prefs,
+                allowClear: true,
+                onChanged: (d) => setState(() => _fromDate = d),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 165,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: AppDateField(
+                value: _toDate,
+                hint: 'To Date',
+                prefs: prefs,
+                allowClear: true,
+                onChanged: (d) => setState(() => _toDate = d),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Summary KPI Cards
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceSubtle(context, prefs),
+              border: Border(bottom: BorderSide(color: border)),
+            ),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              children: [
+                _statCard('Present Days', '$presentDays / ${factoryDates.length}', AppTheme.successGreen, prefs, border, context),
+                _statCard('Absent Days', '$absentDays', absentDays > 0 ? AppTheme.dangerRed : AppTheme.textSecondary(context, prefs), prefs, border, context),
+                _statCard('Day / Night Shifts', '${stats?.dayShifts ?? 0} D  /  ${stats?.nightShifts ?? 0} N', AppTheme.infoBlue, prefs, border, context),
+                _statCard('Total Stitch', fmt.format(stats?.totalStitch ?? 0), accent, prefs, border, context),
+                _statCard('Stitch / Working Day', fmt.format((stats?.avgStitchPerDay ?? 0).round()), AppTheme.warningAmber, prefs, border, context),
+                _statCard('Day Avg / Night Avg', '${fmt.format((stats?.dayAvgStitch ?? 0).round())} / ${fmt.format((stats?.nightAvgStitch ?? 0).round())}', AppTheme.samplePurple, prefs, border, context),
+                _statCard('Total Amount', '₹${NumberFormat('#,##,##0.00').format(stats?.totalAmount ?? 0)}', AppTheme.successGreen, prefs, border, context),
+              ],
+            ),
+          ),
+          // Excel-format Date-wise Attendance & Work Table
+          Expanded(
+            child: Container(
+              margin: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.cardBg(context, prefs),
+                border: Border.all(color: border),
+                borderRadius: BorderRadius.circular(prefs.borderRadius),
+              ),
+              child: Column(
+                children: [
+                  _headerRow(context, prefs, border),
+                  Expanded(
+                    child: timelineRows.isEmpty
+                        ? const Center(child: Text('No attendance or production data in selected period.'))
+                        : ListView.builder(
+                            itemCount: timelineRows.length,
+                            itemBuilder: (_, i) {
+                              final row = timelineRows[i];
+                              final e = row.entry;
+                              final isAbsent = row.status == 'ABSENT';
+                              final isOff = row.status == 'OFF';
+                              final statusColor = isAbsent
+                                  ? AppTheme.dangerRed
+                                  : (isOff ? AppTheme.warningAmber : AppTheme.successGreen);
+                              final bg = isAbsent
+                                  ? AppTheme.dangerRed.withValues(alpha: 0.08)
+                                  : (i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35));
+
+                              return Container(
+                                height: AppTheme.rowHeight(prefs),
+                                color: bg,
+                                child: Row(
+                                  children: [
+                                    _cell(context, '${i + 1}', 2, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
+                                    _cell(context, DateParseUtils.formatDmy(row.date), 4, border),
+                                    _cell(context, row.status, 4, border, align: TextAlign.center, color: statusColor, weight: FontWeight.bold),
+                                    _cell(context, e?.khataName ?? '-', 4, border),
+                                    _cell(context, e?.machineNo ?? '-', 3, border, align: TextAlign.center, color: accent, weight: FontWeight.bold),
+                                    _cell(context, e?.shift ?? '-', 3, border, align: TextAlign.center),
+                                    _cell(context, (e?.designNo ?? '').isEmpty ? '-' : e!.designNo, 4, border, align: TextAlign.center),
+                                    _cell(context, e != null && e.totalStitch > 0 ? fmt.format(e.totalStitch) : '-', 4, border, align: TextAlign.right),
+                                    _cell(context, e != null ? '₹${e.finalAmount.toStringAsFixed(2)}' : '-', 4, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
+                                    _cell(context, (e?.notes ?? '').isEmpty ? '-' : e!.notes, 6, border),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statCard(String label, String value, Color color, AppPreferences prefs, Color border, BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.cardBg(context, prefs),
+        borderRadius: BorderRadius.circular(prefs.borderRadius),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, prefs))),
+          const SizedBox(height: 3),
+          Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: color)),
+        ],
+      ),
+    );
+  }
+
+  Widget _headerRow(BuildContext context, AppPreferences prefs, Color border) {
+    const cols = [
+      ('#', 2, TextAlign.center),
+      ('Date', 4, TextAlign.left),
+      ('Attendance', 4, TextAlign.center),
+      ('Khata', 4, TextAlign.left),
+      ('M.No', 3, TextAlign.center),
+      ('Shift', 3, TextAlign.center),
+      ('D.No', 4, TextAlign.center),
+      ('Stitch', 4, TextAlign.right),
+      ('Amount', 4, TextAlign.right),
+      ('Notes', 6, TextAlign.left),
+    ];
+    return Container(
+      height: AppTheme.rowHeight(prefs),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceSubtle(context, prefs),
+        border: Border(bottom: BorderSide(color: border, width: 1.2)),
+      ),
+      child: Row(
+        children: cols
+            .map((c) => Expanded(
+                  flex: c.$2,
+                  child: Container(
+                    alignment: c.$3 == TextAlign.right
+                        ? Alignment.centerRight
+                        : (c.$3 == TextAlign.center ? Alignment.center : Alignment.centerLeft),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(border: Border(right: BorderSide(color: border.withValues(alpha: 0.45), width: 0.6))),
+                    child: Text(c.$1, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                  ),
+                ))
+            .toList(),
+      ),
+    );
+  }
+
+  Widget _cell(BuildContext context, String text, int flex, Color border, {TextAlign align = TextAlign.left, Color? color, FontWeight? weight}) {
+    return Expanded(
+      flex: flex,
+      child: Container(
+        height: double.infinity,
+        alignment: align == TextAlign.right
+            ? Alignment.centerRight
+            : (align == TextAlign.center ? Alignment.center : Alignment.centerLeft),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(
+          border: Border(
+            right: BorderSide(color: border.withValues(alpha: 0.4), width: 0.6),
+            bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6),
+          ),
+        ),
+        child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: color, fontWeight: weight)),
+      ),
+    );
+  }
+}
+
+class _TimelineRow {
+  final DateTime date;
+  final String status;
+  final ProductionEntry? entry;
+
+  _TimelineRow({required this.date, required this.status, required this.entry});
+}

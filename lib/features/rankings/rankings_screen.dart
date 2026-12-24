@@ -11,6 +11,7 @@ import '../../core/widgets/app_dropdown.dart';
 import '../../models/app_preferences.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
+import '../masters/operator_detail_screen.dart';
 
 /// Dedicated Rankings & Operator Attendance screen with full Production filters,
 /// Day Avg Ranking, Working-Day Avg Stitch (Total Stitch / Working Days),
@@ -159,6 +160,32 @@ class _RankingsScreenState extends State<RankingsScreen> {
                     ...state.activeOperators.map((o) => DropdownMenuItem(value: o.name, child: Text(o.name))),
                   ],
                   onChanged: (v) => setState(() => _operatorFilter = v ?? AppStrings.allOperators),
+                ),
+              ),
+              SizedBox(
+                width: 120,
+                child: AppDropdown<String>(
+                  label: '',
+                  value: _sampleFilter,
+                  prefs: prefs,
+                  items: const [
+                    DropdownMenuItem(value: 'Real', child: Text('Real Only')),
+                    DropdownMenuItem(value: 'Sample', child: Text('Sample Only')),
+                    DropdownMenuItem(value: 'All', child: Text('All')),
+                  ],
+                  onChanged: (v) => setState(() => _sampleFilter = v ?? 'Real'),
+                ),
+              ),
+              SizedBox(
+                width: 180,
+                child: TextField(
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    hintText: 'Search M.No, Op, D.No...',
+                    prefixIcon: Icon(Icons.search_rounded, size: 16),
+                    isDense: true,
+                  ),
                 ),
               ),
               ChoiceChip(
@@ -366,22 +393,27 @@ class _RankingsScreenState extends State<RankingsScreen> {
                   itemCount: rows.length,
                   itemBuilder: (_, i) {
                     final r = rows[i];
-                    return _excelRow(context, [
-                      ('#${r.rank}', 2, TextAlign.center, r.rank <= 3 ? AppTheme.warningAmber : null),
-                      ('#${r.dayAvgRank}', 2, TextAlign.center, AppTheme.infoBlue),
-                      ('#${r.workingDayAvgRank}', 3, TextAlign.center, accent),
-                      (r.operatorName, 5, TextAlign.left, null),
-                      ('${r.presentDays}', 3, TextAlign.center, AppTheme.infoBlue),
-                      ('${r.dayShifts}', 2, TextAlign.center, null),
-                      ('${r.nightShifts}', 2, TextAlign.center, null),
-                      ('${r.totalShifts}', 2, TextAlign.center, null),
-                      ('${r.offCount}', 2, TextAlign.center, r.offCount > 0 ? AppTheme.dangerRed : null),
-                      (fmt.format(r.totalStitch), 4, TextAlign.right, null),
-                      (fmt.format(r.avgStitchPerDay.round()), 4, TextAlign.right, accent),
-                      (fmt.format(r.dayAvgStitch.round()), 4, TextAlign.right, null),
-                      (fmt.format(r.nightAvgStitch.round()), 4, TextAlign.right, null),
-                      ('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, TextAlign.right, AppTheme.successGreen),
-                    ], i, prefs, border);
+                    return InkWell(
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: r.operatorName)),
+                      ),
+                      child: _excelRow(context, [
+                        ('#${r.rank}', 2, TextAlign.center, r.rank <= 3 ? AppTheme.warningAmber : null),
+                        ('#${r.dayAvgRank}', 2, TextAlign.center, AppTheme.infoBlue),
+                        ('#${r.workingDayAvgRank}', 3, TextAlign.center, accent),
+                        (r.operatorName, 5, TextAlign.left, AppTheme.infoBlue),
+                        ('${r.presentDays}', 3, TextAlign.center, AppTheme.infoBlue),
+                        ('${r.dayShifts}', 2, TextAlign.center, null),
+                        ('${r.nightShifts}', 2, TextAlign.center, null),
+                        ('${r.totalShifts}', 2, TextAlign.center, null),
+                        ('${r.offCount}', 2, TextAlign.center, r.offCount > 0 ? AppTheme.dangerRed : null),
+                        (fmt.format(r.totalStitch), 4, TextAlign.right, null),
+                        (fmt.format(r.avgStitchPerDay.round()), 4, TextAlign.right, accent),
+                        (fmt.format(r.dayAvgStitch.round()), 4, TextAlign.right, null),
+                        (fmt.format(r.nightAvgStitch.round()), 4, TextAlign.right, null),
+                        ('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, TextAlign.right, AppTheme.successGreen),
+                      ], i, prefs, border),
+                    );
                   },
                 ),
         ),

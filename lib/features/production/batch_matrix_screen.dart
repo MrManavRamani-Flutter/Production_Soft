@@ -162,12 +162,24 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   final List<_MatrixSlot> _slots = [];
   final ValueNotifier<int> _totalsTick = ValueNotifier<int>(0);
   bool _savingAll = false;
+  String _mastersSignature = '';
 
   @override
   void initState() {
     super.initState();
     _selectedDate = widget.initialDate ?? DateTime.now();
     _buildSlots();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final state = context.watch<ProductionState>();
+    final sig = '${state.activeKhatas.map((k) => k.name).join(",")}|${state.activeMachines.map((m) => "${m.khataName}:${m.machineNo}").join(",")}';
+    if (_mastersSignature.isNotEmpty && sig != _mastersSignature) {
+      _buildSlots();
+    }
+    _mastersSignature = sig;
   }
 
   @override

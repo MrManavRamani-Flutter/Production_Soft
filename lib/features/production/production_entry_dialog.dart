@@ -8,6 +8,7 @@ import '../../core/utils/calculation_engine.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/app_text_field.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
@@ -202,6 +203,16 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
       isSample: _isSample,
       notes: _isBreakdown && _notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : _notesCtrl.text.trim(),
     );
+
+    if (widget.existing != null) {
+      final ok = await showConfirmDialog(
+        context,
+        title: 'Confirm Edit',
+        message: 'Save updated changes for $_machineNo ($_shift)?',
+        confirmLabel: 'Update',
+      );
+      if (!ok || !mounted) return;
+    }
 
     await state.saveEntry(entry);
     if (!mounted) return;

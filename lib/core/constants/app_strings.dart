@@ -61,9 +61,7 @@ abstract final class AppStrings {
   static const String btnResetFilters = 'Reset Filters';
   static const String btnFilters = 'Filters';
   static const String btnHideFilters = 'Hide Filters';
-  static const String btnExportExcel = 'Export Excel';
   static const String btnExportPdf = 'Export PDF';
-  static const String btnCopyDayToNight = 'Copy Day → Night';
   static const String btnCreateBackup = 'Create JSON Backup';
   static const String btnChooseRestore = 'Choose .json or .db File';
   static const String btnRestoreNow = 'Restore Database';

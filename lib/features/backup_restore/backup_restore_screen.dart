@@ -10,6 +10,7 @@ import '../../core/constants/app_strings.dart';
 import '../../core/database/backup_restore_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/confirm_dialog.dart';
 import '../../providers/production_state.dart';
 
 /// Upgraded full-screen Backup, Restore (.json / .db), and Excel-format Trash recovery center.
@@ -273,6 +274,28 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                               Text('Deleted Entries Trash (${state.trash.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
                               const Spacer(),
                               Text('One-click restore to active Production Sheet', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs))),
+                              if (state.trash.isNotEmpty) ...[
+                                const SizedBox(width: 10),
+                                TextButton.icon(
+                                  onPressed: () async {
+                                    final ok = await showConfirmDialog(
+                                      context,
+                                      title: 'Restore All Trash?',
+                                      message: 'Restore all ${state.trash.length} deleted entries back to Production Sheet?',
+                                      confirmLabel: 'Restore All',
+                                      confirmColor: AppTheme.successGreenDark,
+                                    );
+                                    if (!ok) return;
+                                    for (final item in [...state.trash]) {
+                                      final id = (item['id'] as num?)?.toInt();
+                                      if (id != null) await state.restoreFromTrash(id);
+                                    }
+                                    if (context.mounted) AppSnackBar.showSuccess(context, message: 'All trash entries restored.');
+                                  },
+                                  icon: const Icon(Icons.restore_rounded, size: 15),
+                                  label: const Text('Restore All'),
+                                ),
+                              ],
                             ],
                           ),
                         ),
