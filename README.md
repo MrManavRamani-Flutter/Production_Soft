@@ -1,17 +1,14 @@
-# production_pulse
+# Production Pulse
 
-A new Flutter project.
+Precision Embroidery Production Calculation & Matrix Management (macOS & Windows).
 
-## Getting Started
+## Windows Direct Install (from GitHub)
 
-This project is a starting point for a Flutter application.
+### Option 1: One-Line PowerShell CLI Install
+Open **PowerShell** on Windows and run:
+```powershell
+irm https://raw.githubusercontent.com/MrManavRamani-Flutter/Production_Soft/main/scripts/install-windows.ps1 | iex
+```
 
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+### Option 2: Direct Installer Download
+Download `ProductionPulse-Setup-Windows-x64.exe` (or portable `ProductionPulse-Windows-x64.zip`) from the [GitHub Releases](https://github.com/MrManavRamani-Flutter/Production_Soft/releases/latest) page and run it.
