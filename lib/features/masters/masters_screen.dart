@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/production_analytics.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/app_text_field.dart';
@@ -139,16 +141,44 @@ class _MastersScreenState extends State<MastersScreen> {
 
   Widget _buildOperatorsList(BuildContext context, ProductionState state) {
     final prefs = state.prefs;
+    final report = ProductionAnalytics.analyze(
+      state.entries,
+      knownOperators: state.operators.map((o) => o.name).toList(),
+    );
+    final attMap = {
+      for (final r in report.operatorRanks) r.operatorName.toUpperCase(): r,
+    };
+    final fmt = NumberFormat.decimalPattern('en_IN');
+
     return ListView.separated(
       padding: const EdgeInsets.all(16),
       itemCount: state.operators.length,
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (_, i) {
         final o = state.operators[i];
+        final att = attMap[o.name.trim().toUpperCase()];
         return Card(
           child: ListTile(
-            leading: CircleAvatar(child: Text(o.name.isNotEmpty ? o.name[0] : '?')),
-            title: Text(o.name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(14, prefs))),
+            leading: CircleAvatar(child: Text('${i + 1}')),
+            title: Row(
+              children: [
+                Text(o.name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(14, prefs))),
+                if (att != null && att.totalShifts > 0) ...[
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppTheme.infoBlue.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      'Rank #${att.rank} • Present: ${att.presentDays}d (D:${att.dayShifts} / N:${att.nightShifts}) • Avg: ${fmt.format(att.avgStitch.round())}',
+                      style: TextStyle(fontSize: AppTheme.scaled(11, prefs), color: AppTheme.infoBlue, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ],
+            ),
             subtitle: Text('Machines: ${o.assignedMachines.isEmpty ? "All" : o.assignedMachines.join(", ")}'),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,

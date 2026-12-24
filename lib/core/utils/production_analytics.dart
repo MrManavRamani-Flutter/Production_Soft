@@ -355,3 +355,4 @@ class _MachineAcc {
   _MachineAcc(this.khata, this.machine);
   double get avgStitch => entries == 0 ? 0.0 : totalStitch / entries;
 }
+

@@ -5,7 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/calculation_engine.dart';
-import '../../core/utils/date_parse_utils.dart';
+import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/app_text_field.dart';
@@ -238,18 +238,13 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: _date,
-                          firstDate: DateTime(2015),
-                          lastDate: DateTime(2050),
-                        );
+                    child: AppDateField(
+                      label: AppStrings.colDate,
+                      value: _date,
+                      prefs: prefs,
+                      onChanged: (picked) {
                         if (picked != null && mounted) setState(() => _date = picked);
                       },
-                      icon: const Icon(Icons.calendar_today_rounded, size: 16),
-                      label: Text(DateParseUtils.formatDmy(_date)),
                     ),
                   ),
                   const SizedBox(width: 10),

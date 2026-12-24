@@ -6,6 +6,7 @@ import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/calculation_engine.dart';
 import '../../core/utils/date_parse_utils.dart';
+import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
@@ -489,21 +490,18 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: _selectedDate,
-                        firstDate: DateTime(2015),
-                        lastDate: DateTime(2050),
-                      );
-                      if (picked != null && mounted) {
-                        setState(() => _selectedDate = picked);
-                        _syncFromProvider();
-                      }
-                    },
-                    icon: const Icon(Icons.calendar_month_rounded, size: 16),
-                    label: Text(DateParseUtils.formatDmy(_selectedDate)),
+                  SizedBox(
+                    width: 175,
+                    child: AppDateField(
+                      value: _selectedDate,
+                      prefs: prefs,
+                      onChanged: (picked) {
+                        if (picked != null && mounted) {
+                          setState(() => _selectedDate = picked);
+                          _syncFromProvider();
+                        }
+                      },
+                    ),
                   ),
                   DropdownButton<String>(
                     value: _selectedKhata,
@@ -548,18 +546,12 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                             style: TextStyle(fontWeight: FontWeight.bold, color: accent, fontSize: AppTheme.scaled(14, prefs)),
                           ),
                         ),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: SizedBox(
-                            width: 1320,
-                            child: Column(
-                              children: [
-                                _headerRow(prefs),
-                                for (int i = 0; i < entry.value.length; i++)
-                                  _buildSlotRow(context, state, visible, entry.value[i]),
-                              ],
-                            ),
-                          ),
+                        Column(
+                          children: [
+                            _headerRow(prefs),
+                            for (int i = 0; i < entry.value.length; i++)
+                              _buildSlotRow(context, state, visible, entry.value[i], i + 1),
+                          ],
                         ),
                       ],
                     ),
@@ -575,40 +567,49 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
 
   Widget _headerRow(dynamic prefs) {
     const cols = [
-      (AppStrings.colMachine, 64.0),
-      (AppStrings.colShift, 56.0),
-      (AppStrings.colOperator, 118.0),
-      (AppStrings.colFrame, 60.0),
-      (AppStrings.colTBreak, 58.0),
-      (AppStrings.colStitch, 90.0),
-      (AppStrings.colDesignNo, 78.0),
-      (AppStrings.colTime, 62.0),
-      (AppStrings.colMeterSwitch, 56.0),
-      (AppStrings.colItem, 84.0),
-      (AppStrings.colMeter, 70.0),
-      (AppStrings.colHeads, 56.0),
-      (AppStrings.colRate, 62.0),
-      (AppStrings.colAmount, 96.0),
-      (AppStrings.colOff, 42.0),
-      (AppStrings.colSample, 42.0),
-      (AppStrings.colNotes, 120.0),
-      (AppStrings.colAction, 146.0),
+      (AppStrings.colIndex, 3),
+      (AppStrings.colMachine, 5),
+      (AppStrings.colShift, 4),
+      (AppStrings.colOperator, 9),
+      (AppStrings.colFrame, 5),
+      (AppStrings.colTBreak, 5),
+      (AppStrings.colStitch, 7),
+      (AppStrings.colDesignNo, 6),
+      (AppStrings.colTime, 5),
+      (AppStrings.colMeterSwitch, 4),
+      (AppStrings.colItem, 6),
+      (AppStrings.colMeter, 5),
+      (AppStrings.colHeads, 4),
+      (AppStrings.colRate, 5),
+      (AppStrings.colAmount, 7),
+      (AppStrings.colOff, 3),
+      (AppStrings.colSample, 3),
+      (AppStrings.colNotes, 8),
+      (AppStrings.colAction, 8),
     ];
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border(context, prefs)))),
       child: Row(
         children: cols
-            .map((c) => SizedBox(
-                  width: c.$2,
-                  child: Text(c.$1, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(11, prefs))),
+            .map((c) => Expanded(
+                  flex: c.$2,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: Text(
+                      c.$1,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(11, prefs)),
+                    ),
+                  ),
                 ))
             .toList(),
       ),
     );
   }
 
-  Widget _buildSlotRow(BuildContext context, ProductionState state, List<_MatrixSlot> visible, _MatrixSlot slot) {
+  Widget _buildSlotRow(BuildContext context, ProductionState state, List<_MatrixSlot> visible, _MatrixSlot slot, int indexNo) {
     final prefs = state.prefs;
     final rowIdx = visible.indexOf(slot);
     return ValueListenableBuilder<int>(
@@ -624,16 +625,17 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
           ),
           child: Row(
             children: [
-              SizedBox(width: 64, child: Text(slot.machineNo, style: const TextStyle(fontWeight: FontWeight.bold))),
-              SizedBox(width: 56, child: Text(slot.shift)),
-              _gridField(visible, rowIdx, 0, slot.operatorCtrl, slot.focusNodes[0], 118, enabled: !locked, prefs: prefs),
-              _gridField(visible, rowIdx, 1, slot.frameCtrl, slot.focusNodes[1], 60, enabled: !locked && !slot.isBreakdown, prefs: prefs),
-              _gridField(visible, rowIdx, 2, slot.tBreakCtrl, slot.focusNodes[2], 58, enabled: !locked && !slot.isBreakdown, digitsOnly: true, prefs: prefs),
-              _gridField(visible, rowIdx, 3, slot.stitchCtrl, slot.focusNodes[3], 90, enabled: !locked && !slot.isBreakdown && !slot.isMeter, digitsOnly: true, prefs: prefs),
-              _gridField(visible, rowIdx, 4, slot.designCtrl, slot.focusNodes[4], 78, enabled: !locked && !slot.isBreakdown, prefs: prefs),
-              _gridField(visible, rowIdx, 5, slot.timeCtrl, slot.focusNodes[5], 62, enabled: !locked && !slot.isBreakdown, prefs: prefs),
-              SizedBox(
-                width: 56,
+              Expanded(flex: 3, child: Text('$indexNo', textAlign: TextAlign.center, style: TextStyle(fontSize: AppTheme.scaled(11, prefs), color: AppTheme.textSecondary(context, prefs)))),
+              Expanded(flex: 5, child: Text(slot.machineNo, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(12, prefs)))),
+              Expanded(flex: 4, child: Text(slot.shift, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: AppTheme.scaled(12, prefs)))),
+              _gridField(visible, rowIdx, 0, slot.operatorCtrl, slot.focusNodes[0], 9, enabled: !locked, prefs: prefs),
+              _gridField(visible, rowIdx, 1, slot.frameCtrl, slot.focusNodes[1], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs),
+              _gridField(visible, rowIdx, 2, slot.tBreakCtrl, slot.focusNodes[2], 5, enabled: !locked && !slot.isBreakdown, digitsOnly: true, prefs: prefs),
+              _gridField(visible, rowIdx, 3, slot.stitchCtrl, slot.focusNodes[3], 7, enabled: !locked && !slot.isBreakdown && !slot.isMeter, digitsOnly: true, prefs: prefs),
+              _gridField(visible, rowIdx, 4, slot.designCtrl, slot.focusNodes[4], 6, enabled: !locked && !slot.isBreakdown, prefs: prefs),
+              _gridField(visible, rowIdx, 5, slot.timeCtrl, slot.focusNodes[5], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs),
+              Expanded(
+                flex: 4,
                 child: Transform.scale(
                   scale: 0.72,
                   child: Switch(
@@ -649,22 +651,24 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                   ),
                 ),
               ),
-              _gridField(visible, rowIdx, 6, slot.itemCtrl, slot.focusNodes[6], 84, enabled: !locked, prefs: prefs),
-              _gridField(visible, rowIdx, 7, slot.meterCtrl, slot.focusNodes[7], 70, enabled: !locked && !slot.isBreakdown && slot.isMeter, prefs: prefs),
-              _gridField(visible, rowIdx, 8, slot.headsCtrl, slot.focusNodes[8], 56, enabled: !locked, digitsOnly: true, prefs: prefs),
-              _gridField(visible, rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 62, enabled: !locked, prefs: prefs),
-              SizedBox(
-                width: 96,
+              _gridField(visible, rowIdx, 6, slot.itemCtrl, slot.focusNodes[6], 6, enabled: !locked, prefs: prefs),
+              _gridField(visible, rowIdx, 7, slot.meterCtrl, slot.focusNodes[7], 5, enabled: !locked && !slot.isBreakdown && slot.isMeter, prefs: prefs),
+              _gridField(visible, rowIdx, 8, slot.headsCtrl, slot.focusNodes[8], 4, enabled: !locked, digitsOnly: true, prefs: prefs),
+              _gridField(visible, rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 5, enabled: !locked, prefs: prefs),
+              Expanded(
+                flex: 7,
                 child: ValueListenableBuilder<double>(
                   valueListenable: slot.liveAmount,
                   builder: (_, val, __) => Text(
                     '₹${val.toStringAsFixed(2)}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.successGreen),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.successGreen, fontSize: AppTheme.scaled(11.5, prefs)),
                   ),
                 ),
               ),
-              SizedBox(
-                width: 42,
+              Expanded(
+                flex: 3,
                 child: Checkbox(
                   value: slot.isBreakdown,
                   onChanged: locked
@@ -677,8 +681,8 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                         },
                 ),
               ),
-              SizedBox(
-                width: 42,
+              Expanded(
+                flex: 3,
                 child: Checkbox(
                   value: slot.isSample,
                   onChanged: locked
@@ -690,10 +694,11 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                         },
                 ),
               ),
-              _gridField(visible, rowIdx, 10, slot.notesCtrl, slot.focusNodes[10], 120, enabled: !locked, prefs: prefs),
-              SizedBox(
-                width: 146,
+              _gridField(visible, rowIdx, 10, slot.notesCtrl, slot.focusNodes[10], 8, enabled: !locked, prefs: prefs),
+              Expanded(
+                flex: 8,
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     if (locked)
                       TextButton(
@@ -701,7 +706,8 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                           slot.isEditingSaved = true;
                           slot.tick.value++;
                         },
-                        child: const Text(AppStrings.btnEdit),
+                        style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6)),
+                        child: Text(AppStrings.btnEdit, style: TextStyle(fontSize: AppTheme.scaled(11, prefs))),
                       )
                     else
                       ElevatedButton(
@@ -709,14 +715,17 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppTheme.successGreenDark,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: const Size(0, 30),
                         ),
-                        child: Text(slot.saved == null ? AppStrings.btnSave : AppStrings.btnUpdate),
+                        child: Text(slot.saved == null ? AppStrings.btnSave : AppStrings.btnUpdate, style: TextStyle(fontSize: AppTheme.scaled(11, prefs))),
                       ),
                     if (!locked)
                       IconButton(
                         tooltip: AppStrings.btnSwap,
-                        icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                         onPressed: () => _handleSwap(slot, state),
                       ),
                   ],
@@ -735,15 +744,15 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     int colIdx,
     TextEditingController ctrl,
     FocusNode node,
-    double width, {
+    int flex, {
     required bool enabled,
     required dynamic prefs,
     bool digitsOnly = false,
   }) {
-    return SizedBox(
-      width: width,
+    return Expanded(
+      flex: flex,
       child: Padding(
-        padding: const EdgeInsets.only(right: 4),
+        padding: const EdgeInsets.only(right: 3),
         child: Focus(
           onKeyEvent: (_, ev) {
             if (ev is! KeyDownEvent) return KeyEventResult.ignored;
@@ -766,8 +775,8 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
             focusNode: node,
             enabled: enabled,
             inputFormatters: digitsOnly ? [FilteringTextInputFormatter.digitsOnly] : null,
-            style: TextStyle(fontSize: AppTheme.scaled(12, prefs)),
-            decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6)),
+            style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
+            decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 6)),
           ),
         ),
       ),

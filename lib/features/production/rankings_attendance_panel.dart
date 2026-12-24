@@ -318,3 +318,4 @@ class _RankingsAttendancePanelState extends State<RankingsAttendancePanel> {
     );
   }
 }
+
