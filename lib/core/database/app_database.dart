@@ -1,0 +1,358 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../../models/app_preferences.dart';
+import '../../models/khata_account.dart';
+import '../../models/machine_unit.dart';
+import '../../models/operator_profile.dart';
+import '../../models/production_entry.dart';
+import '../utils/date_parse_utils.dart';
+import 'schema/db_schema.dart';
+
+/// Singleton SQLite database manager for Production Pulse.
+/// Every SQL statement strictly references [DbTables] and typed column classes.
+class AppDatabase {
+  AppDatabase._();
+  static final AppDatabase instance = AppDatabase._();
+
+  Database? _db;
+  String? _overridePath;
+
+  /// Allows unit tests to isolate database storage into a temporary directory.
+  void configureTestPath(String? path) {
+    _overridePath = path;
+  }
+
+  Future<void> closeForTest() async {
+    await _db?.close();
+    _db = null;
+  }
+
+  Future<Database> get database async {
+    if (_db != null && _db!.isOpen) return _db!;
+    _db = await _openDatabase();
+    return _db!;
+  }
+
+  Future<Database> _openDatabase() async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+
+    final String dbPath;
+    if (_overridePath != null) {
+      dbPath = _overridePath!;
+    } else {
+      final dir = await getApplicationSupportDirectory();
+      if (!await dir.exists()) await dir.create(recursive: true);
+      dbPath = p.join(dir.path, DbSchema.databaseFileName);
+    }
+
+    return openDatabase(
+      dbPath,
+      version: DbSchema.databaseVersion,
+      onCreate: (db, _) => _createTables(db),
+      onOpen: (db) => _createTables(db),
+    );
+  }
+
+  Future<void> _createTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DbTables.khatas} (
+        ${KhataCols.id} INTEGER PRIMARY KEY AUTOINCREMENT,
+        ${KhataCols.name} TEXT NOT NULL UNIQUE,
+        ${KhataCols.area} TEXT DEFAULT '',
+        ${KhataCols.displayOrder} INTEGER NOT NULL DEFAULT 0,
+        ${KhataCols.colorHex} TEXT NOT NULL DEFAULT '#2563EB',
+        ${KhataCols.isActive} INTEGER NOT NULL DEFAULT 1,
+        ${KhataCols.notes} TEXT DEFAULT ''
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DbTables.machines} (
+        ${MachineCols.id} INTEGER PRIMARY KEY AUTOINCREMENT,
+        ${MachineCols.machineNo} TEXT NOT NULL,
+        ${MachineCols.name} TEXT DEFAULT '',
+        ${MachineCols.khataName} TEXT NOT NULL,
+        ${MachineCols.headCapacity} INTEGER NOT NULL DEFAULT 12,
+        ${MachineCols.defaultOperator} TEXT DEFAULT '',
+        ${MachineCols.isActive} INTEGER NOT NULL DEFAULT 1,
+        ${MachineCols.notes} TEXT DEFAULT '',
+        UNIQUE(${MachineCols.khataName}, ${MachineCols.machineNo})
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DbTables.operators} (
+        ${OperatorCols.id} INTEGER PRIMARY KEY AUTOINCREMENT,
+        ${OperatorCols.name} TEXT NOT NULL UNIQUE,
+        ${OperatorCols.phone} TEXT DEFAULT '',
+        ${OperatorCols.gender} TEXT DEFAULT 'Male',
+        ${OperatorCols.assignedMachines} TEXT DEFAULT '[]',
+        ${OperatorCols.isActive} INTEGER NOT NULL DEFAULT 1,
+        ${OperatorCols.notes} TEXT DEFAULT ''
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DbTables.production} (
+        ${ProductionCols.id} INTEGER PRIMARY KEY AUTOINCREMENT,
+        ${ProductionCols.date} TEXT NOT NULL,
+        ${ProductionCols.createdAt} TEXT NOT NULL,
+        ${ProductionCols.khataName} TEXT NOT NULL,
+        ${ProductionCols.machineNo} TEXT NOT NULL,
+        ${ProductionCols.shift} TEXT NOT NULL,
+        ${ProductionCols.operatorName} TEXT DEFAULT '',
+        ${ProductionCols.frame} TEXT DEFAULT '',
+        ${ProductionCols.threadBreak} INTEGER NOT NULL DEFAULT 0,
+        ${ProductionCols.totalStitch} INTEGER NOT NULL DEFAULT 0,
+        ${ProductionCols.finalStitch} REAL NOT NULL DEFAULT 0.0,
+        ${ProductionCols.designNo} TEXT DEFAULT '',
+        ${ProductionCols.embTime} TEXT DEFAULT '00:00',
+        ${ProductionCols.calcMethod} TEXT NOT NULL DEFAULT 'Stitch',
+        ${ProductionCols.meter} REAL NOT NULL DEFAULT 0.0,
+        ${ProductionCols.itemType} TEXT DEFAULT '',
+        ${ProductionCols.heads} INTEGER NOT NULL DEFAULT 12,
+        ${ProductionCols.rate} REAL NOT NULL DEFAULT 1.25,
+        ${ProductionCols.amount} REAL NOT NULL DEFAULT 0.0,
+        ${ProductionCols.finalAmount} REAL NOT NULL DEFAULT 0.0,
+        ${ProductionCols.isBreakdown} INTEGER NOT NULL DEFAULT 0,
+        ${ProductionCols.isSample} INTEGER NOT NULL DEFAULT 0,
+        ${ProductionCols.notes} TEXT DEFAULT ''
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DbTables.settings} (
+        ${SettingsCols.id} INTEGER PRIMARY KEY,
+        ${SettingsCols.companyName} TEXT NOT NULL DEFAULT 'Production Pulse',
+        ${SettingsCols.currencySymbol} TEXT NOT NULL DEFAULT '₹',
+        ${SettingsCols.stitchDivider} REAL NOT NULL DEFAULT 1000.0,
+        ${SettingsCols.stitchFormulaMode} TEXT NOT NULL DEFAULT 'DIVIDE_THEN_MULTIPLY',
+        ${SettingsCols.defaultRate} REAL NOT NULL DEFAULT 1.25,
+        ${SettingsCols.defaultHeads} INTEGER NOT NULL DEFAULT 12,
+        ${SettingsCols.availableRates} TEXT DEFAULT '[]',
+        ${SettingsCols.availableHeads} TEXT DEFAULT '[]',
+        ${SettingsCols.designItems} TEXT DEFAULT '[]',
+        ${SettingsCols.lowStitchThreshold} INTEGER NOT NULL DEFAULT 300000,
+        ${SettingsCols.themeMode} TEXT NOT NULL DEFAULT 'dark',
+        ${SettingsCols.accentColorHex} TEXT NOT NULL DEFAULT '#2563EB',
+        ${SettingsCols.fontScale} REAL NOT NULL DEFAULT 1.0,
+        ${SettingsCols.uiDensity} TEXT NOT NULL DEFAULT 'standard',
+        ${SettingsCols.borderRadius} REAL NOT NULL DEFAULT 8.0,
+        ${SettingsCols.dateFormat} TEXT NOT NULL DEFAULT 'dd-MM-yyyy',
+        ${SettingsCols.numberFormat} TEXT NOT NULL DEFAULT 'en_IN',
+        ${SettingsCols.editPin} TEXT NOT NULL DEFAULT '1234'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DbTables.trash} (
+        ${TrashCols.id} INTEGER PRIMARY KEY AUTOINCREMENT,
+        ${TrashCols.entryType} TEXT NOT NULL,
+        ${TrashCols.title} TEXT NOT NULL,
+        ${TrashCols.payload} TEXT NOT NULL,
+        ${TrashCols.deletedAt} TEXT NOT NULL
+      )
+    ''');
+  }
+
+  /// Seeds real production data from bundled asset on first launch when DB is empty.
+  Future<bool> seedInitialRealDataIfEmpty(
+    Future<void> Function(String json) restoreFn,
+  ) async {
+    final db = await database;
+    final khataRows = await db.rawQuery('SELECT COUNT(*) as c FROM ${DbTables.khatas}');
+    final prodRows = await db.rawQuery('SELECT COUNT(*) as c FROM ${DbTables.production}');
+    final kCount = (khataRows.first['c'] as num?)?.toInt() ?? 0;
+    final pCount = (prodRows.first['c'] as num?)?.toInt() ?? 0;
+    if (kCount > 0 || pCount > 0) return false;
+
+    try {
+      final seedJson = await rootBundle.loadString('assets/data/real_production_seed.json');
+      if (seedJson.trim().isNotEmpty) {
+        await restoreFn(seedJson);
+        return true;
+      }
+    } catch (_) {
+      // Fallback if running in unit tests without Flutter asset bundle
+      final file = File('assets/data/real_production_seed.json');
+      if (await file.exists()) {
+        await restoreFn(await file.readAsString());
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // --- Khatas ---
+  Future<List<KhataAccount>> getKhatas() async {
+    final db = await database;
+    final rows = await db.query(
+      DbTables.khatas,
+      orderBy: '${KhataCols.displayOrder} ASC, ${KhataCols.name} ASC',
+    );
+    return rows.map(KhataAccount.fromMap).toList();
+  }
+
+  Future<int> saveKhata(KhataAccount khata) async {
+    final db = await database;
+    final map = khata.toMap();
+    if (khata.id == null) {
+      return db.insert(DbTables.khatas, map, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    final oldRows = await db.query(
+      DbTables.khatas,
+      where: '${KhataCols.id} = ?',
+      whereArgs: [khata.id],
+      limit: 1,
+    );
+    await db.transaction((txn) async {
+      await txn.update(DbTables.khatas, map, where: '${KhataCols.id} = ?', whereArgs: [khata.id]);
+      if (oldRows.isNotEmpty) {
+        final oldName = (oldRows.first[KhataCols.name] ?? '').toString().trim();
+        if (oldName.isNotEmpty && oldName != khata.name.trim()) {
+          await txn.update(
+            DbTables.machines,
+            {MachineCols.khataName: khata.name.trim()},
+            where: '${MachineCols.khataName} = ?',
+            whereArgs: [oldName],
+          );
+          await txn.update(
+            DbTables.production,
+            {ProductionCols.khataName: khata.name.trim()},
+            where: '${ProductionCols.khataName} = ?',
+            whereArgs: [oldName],
+          );
+        }
+      }
+    });
+    return khata.id!;
+  }
+
+  Future<void> deleteKhata(int id) async {
+    final db = await database;
+    await db.delete(DbTables.khatas, where: '${KhataCols.id} = ?', whereArgs: [id]);
+  }
+
+  // --- Machines ---
+  Future<List<MachineUnit>> getMachines() async {
+    final db = await database;
+    final rows = await db.query(
+      DbTables.machines,
+      orderBy: '${MachineCols.khataName} ASC, ${MachineCols.machineNo} ASC',
+    );
+    return rows.map(MachineUnit.fromMap).toList();
+  }
+
+  Future<int> saveMachine(MachineUnit machine) async {
+    final db = await database;
+    final map = machine.toMap();
+    if (machine.id == null) {
+      return db.insert(DbTables.machines, map, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    await db.update(DbTables.machines, map, where: '${MachineCols.id} = ?', whereArgs: [machine.id]);
+    return machine.id!;
+  }
+
+  Future<void> deleteMachine(int id) async {
+    final db = await database;
+    await db.delete(DbTables.machines, where: '${MachineCols.id} = ?', whereArgs: [id]);
+  }
+
+  // --- Operators ---
+  Future<List<OperatorProfile>> getOperators() async {
+    final db = await database;
+    final rows = await db.query(DbTables.operators, orderBy: '${OperatorCols.name} ASC');
+    return rows.map(OperatorProfile.fromMap).toList();
+  }
+
+  Future<int> saveOperator(OperatorProfile op) async {
+    final db = await database;
+    final map = op.toMap();
+    if (op.id == null) {
+      return db.insert(DbTables.operators, map, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    await db.update(DbTables.operators, map, where: '${OperatorCols.id} = ?', whereArgs: [op.id]);
+    return op.id!;
+  }
+
+  Future<void> deleteOperator(int id) async {
+    final db = await database;
+    await db.delete(DbTables.operators, where: '${OperatorCols.id} = ?', whereArgs: [id]);
+  }
+
+  // --- Production Entries ---
+  Future<List<ProductionEntry>> getProductionEntries() async {
+    final db = await database;
+    final rows = await db.query(
+      DbTables.production,
+      orderBy: '${ProductionCols.date} DESC, ${ProductionCols.khataName} ASC, ${ProductionCols.machineNo} ASC, ${ProductionCols.id} DESC',
+    );
+    return rows.map(ProductionEntry.fromMap).toList();
+  }
+
+  Future<int> saveProductionEntry(ProductionEntry entry) async {
+    final db = await database;
+    final map = entry.toMap();
+    if (entry.id == null) {
+      return db.insert(DbTables.production, map);
+    }
+    await db.update(DbTables.production, map, where: '${ProductionCols.id} = ?', whereArgs: [entry.id]);
+    return entry.id!;
+  }
+
+  Future<void> deleteProductionEntry(ProductionEntry entry) async {
+    if (entry.id == null) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.insert(DbTables.trash, {
+        TrashCols.entryType: DbTables.production,
+        TrashCols.title:
+            '${DateParseUtils.formatDmy(entry.date)} • ${entry.khataName} • ${entry.machineNo} (${entry.shift})',
+        TrashCols.payload: jsonEncode(entry.toMap()),
+        TrashCols.deletedAt: DateTime.now().toIso8601String(),
+      });
+      await txn.delete(DbTables.production, where: '${ProductionCols.id} = ?', whereArgs: [entry.id]);
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> getTrashItems() async {
+    final db = await database;
+    return db.query(DbTables.trash, orderBy: '${TrashCols.id} DESC');
+  }
+
+  Future<void> restoreTrashItem(int trashId) async {
+    final db = await database;
+    final rows = await db.query(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId], limit: 1);
+    if (rows.isEmpty) return;
+    final payload = jsonDecode((rows.first[TrashCols.payload] ?? '{}').toString()) as Map<String, dynamic>;
+    final entry = ProductionEntry.fromMap(payload).copyWith(id: null);
+    await db.transaction((txn) async {
+      await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
+      await txn.delete(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId]);
+    });
+  }
+
+  // --- Settings ---
+  Future<AppPreferences> getPreferences() async {
+    final db = await database;
+    final rows = await db.query(DbTables.settings, where: '${SettingsCols.id} = 1', limit: 1);
+    if (rows.isEmpty) {
+      const defaults = AppPreferences();
+      await db.insert(DbTables.settings, defaults.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+      return defaults;
+    }
+    return AppPreferences.fromMap(rows.first);
+  }
+
+  Future<void> savePreferences(AppPreferences prefs) async {
+    final db = await database;
+    await db.insert(DbTables.settings, prefs.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+}
+

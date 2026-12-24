@@ -1,0 +1,379 @@
+import 'dart:convert';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../../models/app_preferences.dart';
+import '../../models/khata_account.dart';
+import '../../models/machine_unit.dart';
+import '../../models/operator_profile.dart';
+import '../../models/production_entry.dart';
+import '../utils/calculation_engine.dart';
+import '../utils/date_parse_utils.dart';
+import 'app_database.dart';
+import 'schema/db_schema.dart';
+
+/// Backup verification summary returned before any destructive restore runs.
+class BackupPreview {
+  final bool isValid;
+  final String error;
+  final String version;
+  final String exportedAt;
+  final int khataCount;
+  final int machineCount;
+  final int operatorCount;
+  final int productionCount;
+  final bool hasSettings;
+
+  const BackupPreview({
+    required this.isValid,
+    this.error = '',
+    this.version = '',
+    this.exportedAt = '',
+    this.khataCount = 0,
+    this.machineCount = 0,
+    this.operatorCount = 0,
+    this.productionCount = 0,
+    this.hasSettings = false,
+  });
+}
+
+/// Handles JSON export, legacy .json/.db conversion, integrity verification,
+/// Smart Merge, and Full Overwrite restores using typed [DbSchema] keys.
+class BackupRestoreService {
+  final AppDatabase _appDb;
+
+  BackupRestoreService(this._appDb);
+
+  Future<String> exportBackupJson() async {
+    final khatas = await _appDb.getKhatas();
+    final machines = await _appDb.getMachines();
+    final operators = await _appDb.getOperators();
+    final entries = await _appDb.getProductionEntries();
+    final prefs = await _appDb.getPreferences();
+
+    final payload = {
+      BackupKeys.app: 'Production Pulse',
+      BackupKeys.version: '1.0.0',
+      BackupKeys.exportedAt: DateTime.now().toIso8601String(),
+      BackupKeys.khatas: khatas.map((k) => k.toMap()).toList(),
+      BackupKeys.machines: machines.map((m) => m.toMap()).toList(),
+      BackupKeys.operators: operators.map((o) => o.toMap()).toList(),
+      BackupKeys.production: entries.map((e) => e.toMap()).toList(),
+      BackupKeys.settings: prefs.toMap(),
+    };
+    return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  /// Reads an old or current SQLite `.db` file read-only and converts it to backup JSON.
+  Future<String> convertSqliteFileToJson(String dbPath) async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    final db = await openDatabase(dbPath, options: OpenDatabaseOptions(readOnly: true));
+    try {
+      final tblRows = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+      );
+      final present = tblRows.map((r) => (r['name'] ?? '').toString()).toSet();
+
+      Future<List<Map<String, dynamic>>> readFirst(List<String> names) async {
+        for (final name in names) {
+          if (present.contains(name)) {
+            final rows = await db.query(name);
+            return rows.map((e) => Map<String, dynamic>.from(e)).toList();
+          }
+        }
+        return const [];
+      }
+
+      final khatas = await readFirst([DbTables.khatas, BackupKeys.legacyAccounts]);
+      final machines = await readFirst([DbTables.machines]);
+      final operators = await readFirst([DbTables.operators, BackupKeys.legacyEmployees]);
+      final production = await readFirst([
+        DbTables.production,
+        BackupKeys.legacyProduction,
+        BackupKeys.legacyRecords,
+      ]);
+      final settingsRows = await readFirst([DbTables.settings, BackupKeys.legacySettings]);
+
+      final payload = {
+        BackupKeys.app: 'Production Pulse',
+        BackupKeys.version: 'Legacy SQLite (.db)',
+        BackupKeys.exportedAt: DateTime.now().toIso8601String(),
+        BackupKeys.khatas: khatas,
+        BackupKeys.machines: machines,
+        BackupKeys.operators: operators,
+        BackupKeys.production: production,
+        if (settingsRows.isNotEmpty) BackupKeys.settings: settingsRows.first,
+      };
+      return const JsonEncoder.withIndent('  ').convert(payload);
+    } finally {
+      await db.close();
+    }
+  }
+
+  Map<String, dynamic>? _unwrapRoot(String jsonString) {
+    final decoded = jsonDecode(jsonString);
+    if (decoded is List) {
+      return {BackupKeys.production: decoded};
+    }
+    if (decoded is Map) {
+      final raw = Map<String, dynamic>.from(decoded);
+      if (raw['data'] is Map &&
+          !raw.containsKey(BackupKeys.production) &&
+          !raw.containsKey(BackupKeys.legacyProduction) &&
+          !raw.containsKey(BackupKeys.legacyRecords)) {
+        return Map<String, dynamic>.from(raw['data'] as Map);
+      }
+      return raw;
+    }
+    return null;
+  }
+
+  List _pickList(Map<String, dynamic> data, List<String> keys) {
+    for (final k in keys) {
+      final val = data[k];
+      if (val is List) return val;
+    }
+    return const [];
+  }
+
+  BackupPreview verifyIntegrity(String jsonString) {
+    try {
+      final data = _unwrapRoot(jsonString);
+      if (data == null) {
+        return const BackupPreview(isValid: false, error: 'Root must be a JSON object or array.');
+      }
+      final khatas = _pickList(data, [BackupKeys.khatas, BackupKeys.legacyAccounts]);
+      final machines = _pickList(data, [BackupKeys.machines]);
+      final operators = _pickList(data, [BackupKeys.operators, BackupKeys.legacyEmployees]);
+      final production = _pickList(data, [
+        BackupKeys.production,
+        BackupKeys.legacyProduction,
+        BackupKeys.legacyRecords,
+      ]);
+      final hasSettings = data[BackupKeys.settings] is Map || data[BackupKeys.legacySettings] is Map;
+      final total = khatas.length + machines.length + operators.length + production.length;
+      if (total == 0 && !hasSettings) {
+        return const BackupPreview(
+          isValid: false,
+          error: 'No Khata, Machine, Operator, or Production data found in file.',
+        );
+      }
+      return BackupPreview(
+        isValid: true,
+        version: (data[BackupKeys.version] ?? 'Legacy').toString(),
+        exportedAt: (data[BackupKeys.exportedAt] ?? data['backup_timestamp'] ?? '').toString(),
+        khataCount: khatas.length,
+        machineCount: machines.length,
+        operatorCount: operators.length,
+        productionCount: production.length,
+        hasSettings: hasSettings,
+      );
+    } catch (e) {
+      return BackupPreview(isValid: false, error: 'Invalid backup JSON: $e');
+    }
+  }
+
+  Future<void> restoreFromJson(String jsonString, {bool merge = false}) async {
+    final data = _unwrapRoot(jsonString);
+    if (data == null) {
+      throw const FormatException('Invalid backup JSON root.');
+    }
+
+    final db = await _appDb.database;
+    final currentProdCountRows = await db.rawQuery('SELECT COUNT(*) as c FROM ${DbTables.production}');
+    final currentProdCount = (currentProdCountRows.first['c'] as num?)?.toInt() ?? 0;
+    final effectiveMerge = merge && currentProdCount > 0;
+
+    await db.transaction((txn) async {
+      if (!effectiveMerge) {
+        await txn.delete(DbTables.khatas);
+        await txn.delete(DbTables.machines);
+        await txn.delete(DbTables.operators);
+        await txn.delete(DbTables.production);
+        await txn.delete(DbTables.settings);
+      }
+
+      // 1. Khatas
+      for (final raw in _pickList(data, [BackupKeys.khatas, BackupKeys.legacyAccounts])) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw);
+        var name = (m[KhataCols.name] ?? m['account_name'] ?? '').toString().trim();
+        if (name.isEmpty) continue;
+        if (name == '250 Area Khatu') name = '250 Area';
+        if (name == '400 Area Khatu') name = '400 Area';
+        if (name == 'Beads Khatu') name = 'Beads';
+        final khata = KhataAccount(
+          name: name,
+          area: (m[KhataCols.area] ?? '').toString().trim(),
+          displayOrder: (m[KhataCols.displayOrder] as num?)?.toInt() ?? 0,
+          colorHex: (m[KhataCols.colorHex] ?? '#2563EB').toString().trim(),
+          isActive: ((m[KhataCols.isActive] as num?)?.toInt() ?? 1) == 1,
+          notes: (m[KhataCols.notes] ?? '').toString().trim(),
+        );
+        if (effectiveMerge) {
+          final ex = await txn.query(DbTables.khatas, where: 'LOWER(${KhataCols.name}) = LOWER(?)', whereArgs: [name]);
+          if (ex.isNotEmpty) {
+            await txn.update(DbTables.khatas, khata.toMap()..remove(KhataCols.id), where: '${KhataCols.id} = ?', whereArgs: [ex.first[KhataCols.id]]);
+            continue;
+          }
+        }
+        await txn.insert(DbTables.khatas, khata.toMap()..remove(KhataCols.id), conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+
+      // 2. Machines
+      for (final raw in _pickList(data, [BackupKeys.machines])) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw);
+        final mNo = (m[MachineCols.machineNo] ?? m['machineNo'] ?? '').toString().trim().toUpperCase();
+        if (mNo.isEmpty) continue;
+        final khata = (m[MachineCols.khataName] ?? m['account_name'] ?? m['accountName'] ?? '').toString().trim();
+        final machine = MachineUnit(
+          machineNo: mNo,
+          name: (m[MachineCols.name] ?? mNo).toString().trim(),
+          khataName: khata,
+          headCapacity: (m[MachineCols.headCapacity] as num?)?.toInt() ?? 12,
+          defaultOperator: (m[MachineCols.defaultOperator] ?? '').toString().trim(),
+          isActive: ((m[MachineCols.isActive] as num?)?.toInt() ?? 1) == 1,
+          notes: (m[MachineCols.notes] ?? '').toString().trim(),
+        );
+        if (effectiveMerge) {
+          final ex = await txn.query(
+            DbTables.machines,
+            where: 'LOWER(${MachineCols.khataName}) = LOWER(?) AND UPPER(${MachineCols.machineNo}) = ?',
+            whereArgs: [khata, mNo],
+          );
+          if (ex.isNotEmpty) {
+            await txn.update(DbTables.machines, machine.toMap()..remove(MachineCols.id), where: '${MachineCols.id} = ?', whereArgs: [ex.first[MachineCols.id]]);
+            continue;
+          }
+        }
+        await txn.insert(DbTables.machines, machine.toMap()..remove(MachineCols.id), conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+
+      // 3. Operators (filter out non-operator legacy staff if role is present and not operator)
+      for (final raw in _pickList(data, [BackupKeys.operators, BackupKeys.legacyEmployees])) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw);
+        final role = (m['role'] ?? 'Operator').toString().trim().toLowerCase();
+        if (role.isNotEmpty && role != 'operator' && role != 'machine operator') {
+          continue;
+        }
+        final name = (m[OperatorCols.name] ?? m['employee_name'] ?? '').toString().trim().toUpperCase();
+        if (name.isEmpty) continue;
+        final op = OperatorProfile.fromMap({
+          ...m,
+          OperatorCols.name: name,
+        });
+        if (effectiveMerge) {
+          final ex = await txn.query(DbTables.operators, where: 'UPPER(${OperatorCols.name}) = ?', whereArgs: [name]);
+          if (ex.isNotEmpty) {
+            await txn.update(DbTables.operators, op.toMap()..remove(OperatorCols.id), where: '${OperatorCols.id} = ?', whereArgs: [ex.first[OperatorCols.id]]);
+            continue;
+          }
+        }
+        await txn.insert(DbTables.operators, op.toMap()..remove(OperatorCols.id), conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+
+      // 4. Settings
+      final rawSettings = data[BackupKeys.settings] ?? data[BackupKeys.legacySettings];
+      if (rawSettings is Map && !effectiveMerge) {
+        final sMap = Map<String, dynamic>.from(rawSettings);
+        final prefs = AppPreferences.fromMap({
+          ...sMap,
+          SettingsCols.accentColorHex: sMap[SettingsCols.accentColorHex] ?? sMap['theme_color_hex'] ?? '#2563EB',
+          SettingsCols.themeMode: sMap[SettingsCols.themeMode] ??
+              (((sMap['is_dark_mode'] as num?)?.toInt() ?? 1) == 1 ? 'dark' : 'light'),
+          SettingsCols.lowStitchThreshold:
+              sMap[SettingsCols.lowStitchThreshold] ?? sMap['low_production_stitch_threshold'] ?? 300000,
+          SettingsCols.editPin: sMap[SettingsCols.editPin] ?? sMap['edit_password'] ?? '1234',
+        });
+        await txn.insert(DbTables.settings, prefs.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+
+      // 5. Production Entries (normalize legacy emb_cal keys & slot deduplication)
+      final seenSlots = <String>{};
+      if (effectiveMerge) {
+        final curRows = await txn.query(DbTables.production);
+        for (final r in curRows) {
+          seenSlots.add(ProductionEntry.fromMap(r).slotKey);
+        }
+      }
+
+      for (final raw in _pickList(data, [
+        BackupKeys.production,
+        BackupKeys.legacyProduction,
+        BackupKeys.legacyRecords,
+      ])) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw);
+        final khata = (m[ProductionCols.khataName] ?? m['account_name'] ?? m['accountName'] ?? '').toString().trim();
+        final mNo = (m[ProductionCols.machineNo] ?? m['machineNo'] ?? '').toString().trim().toUpperCase();
+        if (khata.isEmpty || mNo.isEmpty) continue;
+
+        final parsedDate = DateParseUtils.parseFlexible((m[ProductionCols.date] ?? '').toString()) ?? DateTime.now();
+        final rawShift = (m[ProductionCols.shift] ?? 'Day').toString().trim().toLowerCase();
+        final shift = rawShift == 'night' ? 'Night' : 'Day';
+        final rawStitch = (m[ProductionCols.totalStitch] ?? m['totalStitch'] ?? 0);
+        final stitch = rawStitch is num ? rawStitch.toInt() : (int.tryParse(rawStitch.toString()) ?? 0);
+        final notes = (m[ProductionCols.notes] ?? '').toString().trim();
+        final isBreakdown = ((m[ProductionCols.isBreakdown] as num?)?.toInt() ?? 0) == 1 ||
+            (stitch == 0 && (notes.toUpperCase().contains('OFF') || notes.toUpperCase().contains('BANDH')));
+        final isSample = ((m[ProductionCols.isSample] ?? m['isSample'] ?? 0) as num?)?.toInt() == 1;
+        final rawMethod = (m[ProductionCols.calcMethod] ?? m['calculationMethod'] ?? ProductionEntry.methodStitch).toString().trim();
+        final calcMethod = rawMethod.toLowerCase().contains('meter')
+            ? ProductionEntry.methodMeter
+            : ProductionEntry.methodStitch;
+        final meter = ((m[ProductionCols.meter] ?? 0) as num?)?.toDouble() ?? 0.0;
+        final heads = ((m[ProductionCols.heads] ?? 12) as num?)?.toInt() ?? 12;
+        final rate = ((m[ProductionCols.rate] ?? 1.25) as num?)?.toDouble() ?? 1.25;
+        final calc = CalculationEngine.calculate(
+          totalStitch: stitch,
+          rate: rate,
+          heads: heads,
+          stitchDivider: 1000.0,
+          formulaMode: CalculationEngine.modeDividedHeadsFirst,
+          calculationMethod: calcMethod,
+          meter: meter,
+          isBreakdown: isBreakdown,
+        );
+
+        final entry = ProductionEntry(
+          date: parsedDate,
+          createdAt: DateTime.tryParse((m[ProductionCols.createdAt] ?? m['createdAt'] ?? '').toString()) ?? parsedDate,
+          khataName: khata,
+          machineNo: mNo,
+          shift: shift,
+          operatorName: (m[ProductionCols.operatorName] ?? m['operatorName'] ?? '').toString().trim().toUpperCase(),
+          frame: (m[ProductionCols.frame] ?? '').toString().trim(),
+          threadBreakCount: ((m[ProductionCols.threadBreak] ?? m['threadBreakingCount'] ?? 0) as num?)?.toInt() ?? 0,
+          totalStitch: isBreakdown ? 0 : stitch,
+          finalStitch: ((m[ProductionCols.finalStitch] as num?)?.toDouble() ?? 0.0) > 0
+              ? (m[ProductionCols.finalStitch] as num).toDouble()
+              : calc.finalStitch,
+          designNo: (m[ProductionCols.designNo] ?? m['designNo'] ?? '').toString().trim(),
+          embTime: (m[ProductionCols.embTime] ?? m['embDesignTime'] ?? '00:00').toString().trim(),
+          calculationMethod: calcMethod,
+          meter: meter,
+          itemType: (m[ProductionCols.itemType] ?? m['itemType'] ?? '').toString().trim(),
+          heads: heads,
+          rate: rate,
+          amount: ((m[ProductionCols.amount] as num?)?.toDouble() ?? 0.0) > 0
+              ? (m[ProductionCols.amount] as num).toDouble()
+              : calc.baseAmount,
+          finalAmount: ((m[ProductionCols.finalAmount] as num?)?.toDouble() ?? 0.0) > 0
+              ? (m[ProductionCols.finalAmount] as num).toDouble()
+              : calc.finalAmount,
+          isBreakdown: isBreakdown,
+          isSample: isSample,
+          notes: notes,
+        );
+
+        if (!isSample && !seenSlots.add(entry.slotKey)) {
+          continue;
+        }
+        await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
+      }
+    });
+  }
+}
+

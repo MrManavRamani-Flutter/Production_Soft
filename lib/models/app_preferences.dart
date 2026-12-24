@@ -1,0 +1,169 @@
+import 'dart:convert';
+import '../core/database/schema/db_schema.dart';
+import '../core/utils/calculation_engine.dart';
+
+/// Immutable OOP preferences model controlling calculation, theme, typography, and layout sizing.
+class AppPreferences {
+  final String companyName;
+  final String currencySymbol;
+  final double stitchDivider;
+  final String stitchFormulaMode;
+  final double defaultRate;
+  final int defaultHeads;
+  final List<double> availableRates;
+  final List<int> availableHeads;
+  final List<String> designItems;
+  final int lowStitchThreshold;
+  final String themeMode; // 'dark', 'light', 'midnight'
+  final String accentColorHex;
+  final double fontScale; // 0.85 .. 1.35
+  final String uiDensity; // 'compact', 'standard', 'comfortable'
+  final double borderRadius; // 4 .. 16
+  final String dateFormat;
+  final String numberFormat;
+  final String editPin;
+
+  const AppPreferences({
+    this.companyName = 'Production Pulse',
+    this.currencySymbol = '₹',
+    this.stitchDivider = 1000.0,
+    this.stitchFormulaMode = CalculationEngine.modeDividedHeadsFirst,
+    this.defaultRate = 1.25,
+    this.defaultHeads = 12,
+    this.availableRates = const [0.60, 0.80, 1.00, 1.25, 1.40, 1.50, 1.60, 1.75, 2.00, 2.50, 3.00],
+    this.availableHeads = const [12, 18, 22, 23, 24, 26, 28, 30, 32, 38],
+    this.designItems = const ['None', 'Sequins', 'Beads', 'Cording', 'Zari', 'Multi'],
+    this.lowStitchThreshold = 300000,
+    this.themeMode = 'dark',
+    this.accentColorHex = '#2563EB',
+    this.fontScale = 1.0,
+    this.uiDensity = 'standard',
+    this.borderRadius = 8.0,
+    this.dateFormat = 'dd-MM-yyyy',
+    this.numberFormat = 'en_IN',
+    this.editPin = '1234',
+  });
+
+  bool get isDark => themeMode != 'light';
+
+  AppPreferences copyWith({
+    String? companyName,
+    String? currencySymbol,
+    double? stitchDivider,
+    String? stitchFormulaMode,
+    double? defaultRate,
+    int? defaultHeads,
+    List<double>? availableRates,
+    List<int>? availableHeads,
+    List<String>? designItems,
+    int? lowStitchThreshold,
+    String? themeMode,
+    String? accentColorHex,
+    double? fontScale,
+    String? uiDensity,
+    double? borderRadius,
+    String? dateFormat,
+    String? numberFormat,
+    String? editPin,
+  }) {
+    return AppPreferences(
+      companyName: companyName ?? this.companyName,
+      currencySymbol: currencySymbol ?? this.currencySymbol,
+      stitchDivider: stitchDivider ?? this.stitchDivider,
+      stitchFormulaMode: stitchFormulaMode ?? this.stitchFormulaMode,
+      defaultRate: defaultRate ?? this.defaultRate,
+      defaultHeads: defaultHeads ?? this.defaultHeads,
+      availableRates: availableRates ?? this.availableRates,
+      availableHeads: availableHeads ?? this.availableHeads,
+      designItems: designItems ?? this.designItems,
+      lowStitchThreshold: lowStitchThreshold ?? this.lowStitchThreshold,
+      themeMode: themeMode ?? this.themeMode,
+      accentColorHex: accentColorHex ?? this.accentColorHex,
+      fontScale: fontScale ?? this.fontScale,
+      uiDensity: uiDensity ?? this.uiDensity,
+      borderRadius: borderRadius ?? this.borderRadius,
+      dateFormat: dateFormat ?? this.dateFormat,
+      numberFormat: numberFormat ?? this.numberFormat,
+      editPin: editPin ?? this.editPin,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      SettingsCols.id: 1,
+      SettingsCols.companyName: companyName,
+      SettingsCols.currencySymbol: currencySymbol,
+      SettingsCols.stitchDivider: stitchDivider,
+      SettingsCols.stitchFormulaMode: stitchFormulaMode,
+      SettingsCols.defaultRate: defaultRate,
+      SettingsCols.defaultHeads: defaultHeads,
+      SettingsCols.availableRates: jsonEncode(availableRates),
+      SettingsCols.availableHeads: jsonEncode(availableHeads),
+      SettingsCols.designItems: jsonEncode(designItems),
+      SettingsCols.lowStitchThreshold: lowStitchThreshold,
+      SettingsCols.themeMode: themeMode,
+      SettingsCols.accentColorHex: accentColorHex,
+      SettingsCols.fontScale: fontScale,
+      SettingsCols.uiDensity: uiDensity,
+      SettingsCols.borderRadius: borderRadius,
+      SettingsCols.dateFormat: dateFormat,
+      SettingsCols.numberFormat: numberFormat,
+      SettingsCols.editPin: editPin,
+    };
+  }
+
+  factory AppPreferences.fromMap(Map<String, dynamic> map) {
+    List<double> parseDoubles(dynamic raw, List<double> fallback) {
+      if (raw is List) return raw.map((e) => (e as num).toDouble()).toList();
+      if (raw is String && raw.trim().isNotEmpty) {
+        try {
+          return (jsonDecode(raw) as List).map((e) => (e as num).toDouble()).toList();
+        } catch (_) {}
+      }
+      return fallback;
+    }
+
+    List<int> parseInts(dynamic raw, List<int> fallback) {
+      if (raw is List) return raw.map((e) => (e as num).toInt()).toList();
+      if (raw is String && raw.trim().isNotEmpty) {
+        try {
+          return (jsonDecode(raw) as List).map((e) => (e as num).toInt()).toList();
+        } catch (_) {}
+      }
+      return fallback;
+    }
+
+    List<String> parseStrings(dynamic raw, List<String> fallback) {
+      if (raw is List) return raw.map((e) => e.toString()).toList();
+      if (raw is String && raw.trim().isNotEmpty) {
+        try {
+          return (jsonDecode(raw) as List).map((e) => e.toString()).toList();
+        } catch (_) {}
+      }
+      return fallback;
+    }
+
+    const defaults = AppPreferences();
+    return AppPreferences(
+      companyName: (map[SettingsCols.companyName] ?? defaults.companyName).toString(),
+      currencySymbol: (map[SettingsCols.currencySymbol] ?? defaults.currencySymbol).toString(),
+      stitchDivider: (map[SettingsCols.stitchDivider] as num?)?.toDouble() ?? defaults.stitchDivider,
+      stitchFormulaMode: (map[SettingsCols.stitchFormulaMode] ?? defaults.stitchFormulaMode).toString(),
+      defaultRate: (map[SettingsCols.defaultRate] as num?)?.toDouble() ?? defaults.defaultRate,
+      defaultHeads: (map[SettingsCols.defaultHeads] as num?)?.toInt() ?? defaults.defaultHeads,
+      availableRates: parseDoubles(map[SettingsCols.availableRates], defaults.availableRates),
+      availableHeads: parseInts(map[SettingsCols.availableHeads], defaults.availableHeads),
+      designItems: parseStrings(map[SettingsCols.designItems], defaults.designItems),
+      lowStitchThreshold: (map[SettingsCols.lowStitchThreshold] as num?)?.toInt() ?? defaults.lowStitchThreshold,
+      themeMode: (map[SettingsCols.themeMode] ?? defaults.themeMode).toString(),
+      accentColorHex: (map[SettingsCols.accentColorHex] ?? defaults.accentColorHex).toString(),
+      fontScale: ((map[SettingsCols.fontScale] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.35),
+      uiDensity: (map[SettingsCols.uiDensity] ?? defaults.uiDensity).toString(),
+      borderRadius: ((map[SettingsCols.borderRadius] as num?)?.toDouble() ?? 8.0).clamp(4.0, 16.0),
+      dateFormat: (map[SettingsCols.dateFormat] ?? defaults.dateFormat).toString(),
+      numberFormat: (map[SettingsCols.numberFormat] ?? defaults.numberFormat).toString(),
+      editPin: (map[SettingsCols.editPin] ?? defaults.editPin).toString(),
+    );
+  }
+}
+

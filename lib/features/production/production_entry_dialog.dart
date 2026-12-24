@@ -1,0 +1,470 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/constants/app_strings.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/calculation_engine.dart';
+import '../../core/utils/date_parse_utils.dart';
+import '../../core/widgets/app_dropdown.dart';
+import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/app_text_field.dart';
+import '../../models/production_entry.dart';
+import '../../providers/production_state.dart';
+
+/// Full-featured Add/Edit Production Entry dialog with live calculation preview and duplicate guards.
+class ProductionEntryDialog extends StatefulWidget {
+  final ProductionEntry? existing;
+  final DateTime? initialDate;
+  final String? initialKhata;
+  final String? initialMachine;
+  final String? initialShift;
+
+  const ProductionEntryDialog({
+    super.key,
+    this.existing,
+    this.initialDate,
+    this.initialKhata,
+    this.initialMachine,
+    this.initialShift,
+  });
+
+  @override
+  State<ProductionEntryDialog> createState() => _ProductionEntryDialogState();
+}
+
+class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
+  late DateTime _date;
+  late String _khata;
+  late String _machineNo;
+  late String _shift;
+  late String _operator;
+  late String _itemType;
+  late bool _isMeter;
+  late bool _isBreakdown;
+  late bool _isSample;
+
+  late final TextEditingController _frameCtrl;
+  late final TextEditingController _tBreakCtrl;
+  late final TextEditingController _stitchCtrl;
+  late final TextEditingController _designCtrl;
+  late final TextEditingController _timeCtrl;
+  late final TextEditingController _meterCtrl;
+  late final TextEditingController _headsCtrl;
+  late final TextEditingController _rateCtrl;
+  late final TextEditingController _notesCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<ProductionState>();
+    final e = widget.existing;
+    _date = e?.date ?? widget.initialDate ?? DateTime.now();
+    _khata = e?.khataName ?? widget.initialKhata ?? (state.activeKhatas.firstOrNull?.name ?? 'Beads');
+    final machines = state.machinesForKhata(_khata);
+    _machineNo = e?.machineNo ?? widget.initialMachine ?? (machines.firstOrNull?.machineNo ?? 'M-01');
+    _shift = e?.shift ?? widget.initialShift ?? AppStrings.shiftDay;
+    _operator = e?.operatorName ?? state.autoOperatorFor(_khata, _machineNo);
+    _itemType = (e?.itemType ?? '').isEmpty ? 'None' : e!.itemType;
+    _isMeter = e?.isMeterMode ?? false;
+    _isBreakdown = e?.isBreakdown ?? false;
+    _isSample = e?.isSample ?? false;
+
+    final matchedM = machines.where((m) => m.machineNo == _machineNo).firstOrNull;
+    _frameCtrl = TextEditingController(text: e?.frame ?? '');
+    _tBreakCtrl = TextEditingController(text: '${e?.threadBreakCount ?? 0}');
+    _stitchCtrl = TextEditingController(text: e != null && e.totalStitch > 0 ? '${e.totalStitch}' : '');
+    _designCtrl = TextEditingController(text: e?.designNo ?? '');
+    _timeCtrl = TextEditingController(text: e?.embTime ?? '00:00');
+    _meterCtrl = TextEditingController(text: e != null && e.meter > 0 ? e.meter.toString() : '');
+    _headsCtrl = TextEditingController(text: '${e?.heads ?? matchedM?.headCapacity ?? state.prefs.defaultHeads}');
+    _rateCtrl = TextEditingController(text: CalculationEngine.formatRate(e?.rate ?? state.prefs.defaultRate));
+    _notesCtrl = TextEditingController(text: e?.notes ?? '');
+  }
+
+  @override
+  void dispose() {
+    _frameCtrl.dispose();
+    _tBreakCtrl.dispose();
+    _stitchCtrl.dispose();
+    _designCtrl.dispose();
+    _timeCtrl.dispose();
+    _meterCtrl.dispose();
+    _headsCtrl.dispose();
+    _rateCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  CalculationResult _preview(ProductionState state) {
+    return CalculationEngine.calculate(
+      totalStitch: int.tryParse(_stitchCtrl.text.trim()) ?? 0,
+      rate: double.tryParse(_rateCtrl.text.trim()) ?? 0.0,
+      heads: int.tryParse(_headsCtrl.text.trim()) ?? 0,
+      stitchDivider: state.prefs.stitchDivider,
+      formulaMode: state.prefs.stitchFormulaMode,
+      calculationMethod: _isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
+      meter: double.tryParse(_meterCtrl.text.trim()) ?? 0.0,
+      isBreakdown: _isBreakdown,
+    );
+  }
+
+  Future<void> _submit(ProductionState state) async {
+    final stitch = _isBreakdown || _isMeter ? 0 : (int.tryParse(_stitchCtrl.text.trim()) ?? 0);
+    final meter = _isBreakdown || !_isMeter ? 0.0 : (double.tryParse(_meterCtrl.text.trim()) ?? 0.0);
+    final heads = int.tryParse(_headsCtrl.text.trim()) ?? 0;
+    final rate = double.tryParse(_rateCtrl.text.trim()) ?? 0.0;
+    final tBreak = int.tryParse(_tBreakCtrl.text.trim()) ?? 0;
+
+    if (!_isBreakdown) {
+      if (_operator.trim().isEmpty) {
+        AppSnackBar.showWarning(context, message: AppStrings.errRequiredOperator);
+        return;
+      }
+      if (_designCtrl.text.trim().isEmpty) {
+        AppSnackBar.showWarning(context, message: AppStrings.errRequiredDesign);
+        return;
+      }
+      if (_isMeter && meter <= 0) {
+        AppSnackBar.showWarning(context, message: AppStrings.errRequiredMeter);
+        return;
+      }
+      if (!_isMeter && stitch <= 0) {
+        AppSnackBar.showWarning(context, message: AppStrings.errRequiredStitch);
+        return;
+      }
+      if (heads <= 0) {
+        AppSnackBar.showWarning(context, message: AppStrings.errRequiredHeads);
+        return;
+      }
+      if (rate <= 0) {
+        AppSnackBar.showWarning(context, message: AppStrings.errRequiredRate);
+        return;
+      }
+    }
+
+    final dupSlot = state.findDuplicateSlot(
+      excludeId: widget.existing?.id,
+      date: _date,
+      khata: _khata,
+      machineNo: _machineNo,
+      shift: _shift,
+      isSample: _isSample,
+    );
+    if (dupSlot != null) {
+      AppSnackBar.showError(context, message: AppStrings.errDuplicateSlot);
+      return;
+    }
+
+    if (!_isBreakdown) {
+      final dupOp = state.findDuplicateOpDesign(
+        excludeId: widget.existing?.id,
+        date: _date,
+        shift: _shift,
+        operatorName: _operator,
+        designNo: _designCtrl.text.trim(),
+      );
+      if (dupOp != null) {
+        AppSnackBar.showError(context, message: AppStrings.errDuplicateOpDesign);
+        return;
+      }
+      final dupWork = state.findDuplicateWork(
+        excludeId: widget.existing?.id,
+        threadBreak: tBreak,
+        totalStitch: stitch,
+        frame: _frameCtrl.text.trim(),
+      );
+      if (dupWork != null) {
+        AppSnackBar.showError(context, message: AppStrings.errDuplicateWork);
+        return;
+      }
+    }
+
+    final entry = ProductionEntry(
+      id: widget.existing?.id,
+      date: _date,
+      createdAt: widget.existing?.createdAt ?? DateTime.now(),
+      khataName: _khata,
+      machineNo: _machineNo,
+      shift: _shift,
+      operatorName: _isBreakdown && _operator.isEmpty ? 'NONE' : _operator,
+      frame: _isBreakdown ? '' : _frameCtrl.text.trim(),
+      threadBreakCount: _isBreakdown ? 0 : tBreak,
+      totalStitch: stitch,
+      designNo: _isBreakdown ? '' : _designCtrl.text.trim(),
+      embTime: _timeCtrl.text.trim().isEmpty ? '00:00' : _timeCtrl.text.trim(),
+      calculationMethod: _isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
+      meter: meter,
+      itemType: _itemType == 'None' ? '' : _itemType,
+      heads: heads,
+      rate: rate,
+      isBreakdown: _isBreakdown,
+      isSample: _isSample,
+      notes: _isBreakdown && _notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : _notesCtrl.text.trim(),
+    );
+
+    await state.saveEntry(entry);
+    if (!mounted) return;
+    Navigator.of(context).pop(true);
+    AppSnackBar.showSuccess(
+      context,
+      message: widget.existing == null ? AppStrings.msgSaved : AppStrings.msgUpdated,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<ProductionState>();
+    final prefs = state.prefs;
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final khataList = state.activeKhatas.map((k) => k.name).toList();
+    if (!khataList.contains(_khata)) khataList.add(_khata);
+    final machineObjs = state.machinesForKhata(_khata);
+    final machineNos = machineObjs.map((m) => m.machineNo).toList();
+    if (!machineNos.contains(_machineNo)) machineNos.add(_machineNo);
+    final opList = state.operatorsForMachine(_khata, _machineNo).map((o) => o.name).toList();
+    if (_operator.isNotEmpty && !opList.contains(_operator)) opList.insert(0, _operator);
+    final items = {...prefs.designItems, 'None'}.toList()..sort();
+    final preview = _preview(state);
+
+    return AlertDialog(
+      title: Text(widget.existing == null ? 'Add Production Entry' : 'Edit Production Entry'),
+      content: SizedBox(
+        width: 720,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _date,
+                          firstDate: DateTime(2015),
+                          lastDate: DateTime(2050),
+                        );
+                        if (picked != null && mounted) setState(() => _date = picked);
+                      },
+                      icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                      label: Text(DateParseUtils.formatDmy(_date)),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppDropdown<String>(
+                      label: AppStrings.colKhata,
+                      value: _khata,
+                      prefs: prefs,
+                      items: khataList.map((k) => DropdownMenuItem(value: k, child: Text(k))).toList(),
+                      onChanged: (v) {
+                        if (v == null) return;
+                        final ms = state.machinesForKhata(v);
+                        setState(() {
+                          _khata = v;
+                          if (ms.isNotEmpty && !ms.any((m) => m.machineNo == _machineNo)) {
+                            _machineNo = ms.first.machineNo;
+                            _headsCtrl.text = '${ms.first.headCapacity}';
+                            _operator = state.autoOperatorFor(v, _machineNo);
+                          }
+                        });
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppDropdown<String>(
+                      label: AppStrings.colMachine,
+                      value: _machineNo,
+                      prefs: prefs,
+                      items: machineNos.map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
+                      onChanged: (v) {
+                        if (v == null) return;
+                        final mObj = machineObjs.where((m) => m.machineNo == v).firstOrNull;
+                        setState(() {
+                          _machineNo = v;
+                          if (mObj != null) _headsCtrl.text = '${mObj.headCapacity}';
+                          _operator = state.autoOperatorFor(_khata, v);
+                        });
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppDropdown<String>(
+                      label: AppStrings.colShift,
+                      value: _shift,
+                      prefs: prefs,
+                      items: const [
+                        DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
+                        DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
+                      ],
+                      onChanged: (v) => setState(() => _shift = v ?? _shift),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: AppDropdown<String>(
+                      label: AppStrings.colOperator,
+                      value: _operator.isEmpty ? '' : _operator,
+                      prefs: prefs,
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('Select Operator')),
+                        ...opList.map((o) => DropdownMenuItem(value: o, child: Text(o))),
+                      ],
+                      onChanged: (v) => setState(() => _operator = v ?? ''),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppTextField(
+                      label: AppStrings.colDesignNo,
+                      controller: _designCtrl,
+                      prefs: prefs,
+                      onChanged: (val) {
+                        final match = state.latestForDesign(val, khata: _khata, machineNo: _machineNo);
+                        if (match != null && widget.existing == null) {
+                          _rateCtrl.text = CalculationEngine.formatRate(match.rate);
+                          if (match.itemType.isNotEmpty) _itemType = match.itemType;
+                        }
+                        setState(() {});
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: AppTextField(label: AppStrings.colFrame, controller: _frameCtrl, prefs: prefs)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppTextField(
+                      label: AppStrings.colTBreak,
+                      controller: _tBreakCtrl,
+                      prefs: prefs,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: AppTextField(
+                      label: AppStrings.colStitch,
+                      controller: _stitchCtrl,
+                      prefs: prefs,
+                      readOnly: _isBreakdown || _isMeter,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppTextField(
+                      label: AppStrings.colMeter,
+                      controller: _meterCtrl,
+                      prefs: prefs,
+                      readOnly: _isBreakdown || !_isMeter,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppTextField(
+                      label: AppStrings.colHeads,
+                      controller: _headsCtrl,
+                      prefs: prefs,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppTextField(
+                      label: AppStrings.colRate,
+                      controller: _rateCtrl,
+                      prefs: prefs,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(child: AppTextField(label: AppStrings.colTime, controller: _timeCtrl, prefs: prefs)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppDropdown<String>(
+                      label: AppStrings.colItem,
+                      value: items.contains(_itemType) ? _itemType : 'None',
+                      prefs: prefs,
+                      items: items.map((i) => DropdownMenuItem(value: i, child: Text(i))).toList(),
+                      onChanged: (v) => setState(() => _itemType = v ?? 'None'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(flex: 2, child: AppTextField(label: AppStrings.colNotes, controller: _notesCtrl, prefs: prefs)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 16,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Switch(value: _isMeter, onChanged: _isBreakdown ? null : (v) => setState(() => _isMeter = v)),
+                    const Text('Meter Mode'),
+                  ]),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Checkbox(value: _isBreakdown, onChanged: (v) => setState(() => _isBreakdown = v ?? false)),
+                    const Text('Machine Off (Breakdown)'),
+                  ]),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Checkbox(value: _isSample, onChanged: (v) => setState(() => _isSample = v ?? false)),
+                    const Text('Sample (Exclude from Real Prod.)'),
+                  ]),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(prefs.borderRadius),
+                  border: Border.all(color: accent.withValues(alpha: 0.35)),
+                ),
+                child: Text(
+                  preview.formulaBreakdown,
+                  style: TextStyle(fontWeight: FontWeight.bold, color: accent, fontSize: AppTheme.scaled(13, prefs)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(AppStrings.btnCancel)),
+        ElevatedButton.icon(
+          onPressed: () => _submit(state),
+          icon: const Icon(Icons.save_rounded, size: 16),
+          label: Text(widget.existing == null ? AppStrings.btnSave : AppStrings.btnUpdate),
+          style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
+        ),
+      ],
+    );
+  }
+}
+
