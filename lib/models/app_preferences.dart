@@ -147,21 +147,53 @@ class AppPreferences {
   }
 
   factory AppPreferences.fromMap(Map<String, dynamic> map) {
+    double toDouble(dynamic v, double fallback) {
+      if (v is num) return v.toDouble();
+      if (v is String) {
+        return double.tryParse(v.replaceAll(',', '').trim()) ?? fallback;
+      }
+      return fallback;
+    }
+
+    int toInt(dynamic v, int fallback) {
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+      if (v is String) {
+        final cleaned = v.replaceAll(',', '').trim();
+        return int.tryParse(cleaned) ?? double.tryParse(cleaned)?.toInt() ?? fallback;
+      }
+      return fallback;
+    }
+
     List<double> parseDoubles(dynamic raw, List<double> fallback) {
-      if (raw is List) return raw.map((e) => (e as num).toDouble()).toList();
+      if (raw is List) {
+        final list = raw.map((e) => toDouble(e, double.nan)).where((e) => !e.isNaN).toList();
+        return list.isEmpty ? fallback : list;
+      }
       if (raw is String && raw.trim().isNotEmpty) {
         try {
-          return (jsonDecode(raw) as List).map((e) => (e as num).toDouble()).toList();
+          final decoded = jsonDecode(raw);
+          if (decoded is List) {
+            final list = decoded.map((e) => toDouble(e, double.nan)).where((e) => !e.isNaN).toList();
+            return list.isEmpty ? fallback : list;
+          }
         } catch (_) {}
       }
       return fallback;
     }
 
     List<int> parseInts(dynamic raw, List<int> fallback) {
-      if (raw is List) return raw.map((e) => (e as num).toInt()).toList();
+      if (raw is List) {
+        final list = raw.map((e) => toInt(e, -1)).where((e) => e >= 0).toList();
+        return list.isEmpty ? fallback : list;
+      }
       if (raw is String && raw.trim().isNotEmpty) {
         try {
-          return (jsonDecode(raw) as List).map((e) => (e as num).toInt()).toList();
+          final decoded = jsonDecode(raw);
+          if (decoded is List) {
+            final list = decoded.map((e) => toInt(e, -1)).where((e) => e >= 0).toList();
+            return list.isEmpty ? fallback : list;
+          }
         } catch (_) {}
       }
       return fallback;
@@ -181,19 +213,19 @@ class AppPreferences {
     return AppPreferences(
       companyName: (map[SettingsCols.companyName] ?? defaults.companyName).toString(),
       currencySymbol: (map[SettingsCols.currencySymbol] ?? defaults.currencySymbol).toString(),
-      stitchDivider: (map[SettingsCols.stitchDivider] as num?)?.toDouble() ?? defaults.stitchDivider,
+      stitchDivider: toDouble(map[SettingsCols.stitchDivider], defaults.stitchDivider),
       stitchFormulaMode: (map[SettingsCols.stitchFormulaMode] ?? defaults.stitchFormulaMode).toString(),
-      defaultRate: (map[SettingsCols.defaultRate] as num?)?.toDouble() ?? defaults.defaultRate,
-      defaultHeads: (map[SettingsCols.defaultHeads] as num?)?.toInt() ?? defaults.defaultHeads,
+      defaultRate: toDouble(map[SettingsCols.defaultRate], defaults.defaultRate),
+      defaultHeads: toInt(map[SettingsCols.defaultHeads], defaults.defaultHeads),
       availableRates: parseDoubles(map[SettingsCols.availableRates], defaults.availableRates),
       availableHeads: parseInts(map[SettingsCols.availableHeads], defaults.availableHeads),
       designItems: parseStrings(map[SettingsCols.designItems], defaults.designItems),
-      lowStitchThreshold: (map[SettingsCols.lowStitchThreshold] as num?)?.toInt() ?? defaults.lowStitchThreshold,
+      lowStitchThreshold: toInt(map[SettingsCols.lowStitchThreshold], defaults.lowStitchThreshold),
       themeMode: (map[SettingsCols.themeMode] ?? defaults.themeMode).toString(),
       accentColorHex: (map[SettingsCols.accentColorHex] ?? defaults.accentColorHex).toString(),
-      fontScale: ((map[SettingsCols.fontScale] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.35),
+      fontScale: toDouble(map[SettingsCols.fontScale], defaults.fontScale).clamp(0.85, 1.35),
       uiDensity: (map[SettingsCols.uiDensity] ?? defaults.uiDensity).toString(),
-      borderRadius: ((map[SettingsCols.borderRadius] as num?)?.toDouble() ?? 8.0).clamp(4.0, 16.0),
+      borderRadius: toDouble(map[SettingsCols.borderRadius], defaults.borderRadius).clamp(4.0, 16.0),
       dateFormat: (map[SettingsCols.dateFormat] ?? defaults.dateFormat).toString(),
       numberFormat: (map[SettingsCols.numberFormat] ?? defaults.numberFormat).toString(),
       editPin: (map[SettingsCols.editPin] ?? defaults.editPin).toString(),

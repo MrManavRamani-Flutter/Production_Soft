@@ -550,5 +550,100 @@ void main() {
     final afterOffset = tester.state<ScrollableState>(listScrollable).position.pixels;
     expect(afterOffset, greaterThan(0.0), reason: 'Navigating to lower rows must auto-scroll the list');
   });
+
+  test('BackupRestoreService parses string-typed numbers, deduplicates Sample merge, and saveKhata cascades to operators', () async {
+    final state = ProductionState();
+    await state.initialize();
+
+    const backupJson = '''
+{
+  "app": "Production Pulse",
+  "version": 5,
+  "khata_accounts": [
+    {"name": "Beads", "area": "Main", "display_order": "2", "is_active": 1}
+  ],
+  "machines": [
+    {"machine_no": "M-01", "name": "Machine 01", "khata_name": "Beads", "head_capacity": "23", "is_active": 1}
+  ],
+  "operators": [
+    {"name": "TEST OP", "assigned_machines": ["Beads::M-01"], "is_active": 1}
+  ],
+  "production_entries": [
+    {
+      "date": "25-12-2026",
+      "khata_name": "Beads",
+      "machine_no": "M-01",
+      "shift": "Day",
+      "operator_name": "TEST OP",
+      "thread_break_count": "4",
+      "total_stitch": "100000",
+      "final_stitch": "99999",
+      "design_no": "d-101",
+      "item_type": "saree",
+      "heads": "23",
+      "rate": "1.25",
+      "amount": "125.5",
+      "final_amount": "125.5",
+      "is_sample": 0,
+      "is_breakdown": 0
+    },
+    {
+      "date": "25-12-2026",
+      "khata_name": "Beads",
+      "machine_no": "M-01",
+      "shift": "Day",
+      "operator_name": "TEST OP",
+      "thread_break_count": "1",
+      "total_stitch": "50000",
+      "final_stitch": "50000",
+      "design_no": "smp-1",
+      "item_type": "dupatta",
+      "heads": "23",
+      "rate": "1.25",
+      "amount": "62.5",
+      "final_amount": "62.5",
+      "is_sample": 1,
+      "is_breakdown": 0
+    }
+  ],
+  "app_settings": {
+    "is_dark_mode": "1",
+    "stitch_divider": "1000",
+    "default_rate": "1.25"
+  }
+}
+''';
+
+    await state.restoreBackupJson(backupJson, merge: false);
+
+    final beads = state.khatas.firstWhere((k) => k.name == 'Beads');
+    expect(beads.displayOrder, 2);
+
+    final m01 = state.machines.firstWhere((m) => m.machineNo == 'M-01');
+    expect(m01.headCapacity, 23);
+
+    expect(state.entries.length, 2);
+    final realEntry = state.entries.firstWhere((e) => !e.isSample);
+    expect(realEntry.threadBreakCount, 4);
+    expect(realEntry.finalStitch, 99999);
+    expect(realEntry.amount, 125.5);
+    expect(realEntry.finalAmount, 125.5);
+    expect(realEntry.designNo, 'D-101');
+    expect(realEntry.itemType, 'SAREE');
+
+    final sampleEntry = state.entries.firstWhere((e) => e.isSample);
+    expect(sampleEntry.designNo, 'SMP-1');
+    expect(sampleEntry.itemType, 'DUPATTA');
+
+    // Re-running Smart Merge must not duplicate either Real or Sample entries.
+    await state.restoreBackupJson(backupJson, merge: true);
+    expect(state.entries.length, 2);
+
+    // Renaming Khata must cascade into operator assignedMachines.
+    await state.saveKhata(beads.copyWith(name: 'Beads Plus'));
+    final op = state.operators.firstWhere((o) => o.name == 'TEST OP');
+    expect(op.assignedMachines, contains('Beads Plus::M-01'));
+    expect(op.assignedMachines, isNot(contains('Beads::M-01')));
+  });
 }
 

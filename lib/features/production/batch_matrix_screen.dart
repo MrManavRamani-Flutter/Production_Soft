@@ -56,7 +56,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final state = context.watch<ProductionState>();
-    final sig = '${state.activeKhatas.map((k) => k.name).join(",")}|${state.activeMachines.map((m) => "${m.khataName}:${m.machineNo}").join(",")}';
+    final sig = '${state.activeKhatas.map((k) => k.name).join(",")}|${state.activeMachines.map((m) => "${m.khataName}:${m.machineNo}:${m.headCapacity}:${m.defaultOperator}").join(",")}';
     if (_mastersSignature.isNotEmpty && sig != _mastersSignature) {
       _buildSlots();
     }
@@ -134,7 +134,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         if (match != null) {
           slot.suppressListeners = true;
           slot.rateCtrl.text = CalculationEngine.formatRate(match.rate);
-          if (match.itemType.isNotEmpty) slot.itemCtrl.text = match.itemType;
+          if (match.itemType.isNotEmpty) slot.itemCtrl.text = match.itemType.toUpperCase();
           if (match.embTime.isNotEmpty && match.embTime != '00:00') slot.timeCtrl.text = match.embTime;
           slot.suppressListeners = false;
         }

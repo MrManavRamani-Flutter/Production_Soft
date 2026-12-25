@@ -372,23 +372,45 @@ class AppDatabase {
       whereArgs: [khata.id],
       limit: 1,
     );
+    final opRows = await db.query(DbTables.operators);
     await db.transaction((txn) async {
       await txn.update(DbTables.khatas, map, where: '${KhataCols.id} = ?', whereArgs: [khata.id]);
       if (oldRows.isNotEmpty) {
         final oldName = (oldRows.first[KhataCols.name] ?? '').toString().trim();
-        if (oldName.isNotEmpty && oldName != khata.name.trim()) {
+        final newName = khata.name.trim();
+        if (oldName.isNotEmpty && oldName != newName) {
           await txn.update(
             DbTables.machines,
-            {MachineCols.khataName: khata.name.trim()},
-            where: '${MachineCols.khataName} = ?',
+            {MachineCols.khataName: newName},
+            where: 'LOWER(${MachineCols.khataName}) = LOWER(?)',
             whereArgs: [oldName],
           );
           await txn.update(
             DbTables.production,
-            {ProductionCols.khataName: khata.name.trim()},
-            where: '${ProductionCols.khataName} = ?',
+            {ProductionCols.khataName: newName},
+            where: 'LOWER(${ProductionCols.khataName}) = LOWER(?)',
             whereArgs: [oldName],
           );
+          final oldPrefix = '${oldName.toLowerCase()}::';
+          for (final r in opRows) {
+            final op = OperatorProfile.fromMap(r);
+            if (op.assignedMachines.any((k) => k.trim().toLowerCase().startsWith(oldPrefix))) {
+              final updated = op.assignedMachines.map((k) {
+                final parts = k.split('::');
+                if (parts.length == 2 && parts[0].trim().toLowerCase() == oldName.toLowerCase()) {
+                  return OperatorProfile.machineKey(newName, parts[1]);
+                }
+                return k;
+              }).toSet().toList()
+                ..sort();
+              await txn.update(
+                DbTables.operators,
+                {OperatorCols.assignedMachines: jsonEncode(updated)},
+                where: '${OperatorCols.id} = ?',
+                whereArgs: [op.id],
+              );
+            }
+          }
         }
       }
     });

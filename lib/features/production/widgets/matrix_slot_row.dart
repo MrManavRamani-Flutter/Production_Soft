@@ -69,7 +69,11 @@ class MatrixHeaderRow extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(10.5, prefs)),
                                 ),
-                                ShortcutBadge(c.$3, prefs: prefs),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: ShortcutBadge(c.$3, prefs: prefs),
+                                ),
                               ],
                             ),
                           ),

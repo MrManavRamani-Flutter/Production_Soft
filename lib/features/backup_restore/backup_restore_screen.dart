@@ -344,6 +344,12 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                               const Icon(Icons.delete_sweep_rounded, size: 18, color: AppTheme.warningAmber),
                               const SizedBox(width: 8),
                               Text('Deleted Entries Trash (${state.trash.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              const SizedBox(width: 12),
+                              ShortcutHintItem(keys: '↑/↓', label: 'Select', prefs: prefs),
+                              const SizedBox(width: 8),
+                              ShortcutHintItem(keys: '↵', label: 'Restore', prefs: prefs),
+                              const SizedBox(width: 8),
+                              ShortcutHintItem(keys: 'Del', label: 'Delete', prefs: prefs),
                               const Spacer(),
                               Text('One-click restore to active Production Sheet', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs))),
                               if (state.trash.isNotEmpty) ...[

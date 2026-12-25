@@ -226,7 +226,7 @@ class BackupRestoreService {
         final khata = KhataAccount(
           name: name,
           area: (m[KhataCols.area] ?? '').toString().trim(),
-          displayOrder: (m[KhataCols.displayOrder] as num?)?.toInt() ?? 0,
+          displayOrder: _toInt(m[KhataCols.displayOrder], 0),
           colorHex: (m[KhataCols.colorHex] ?? '#2563EB').toString().trim(),
           isActive: _toInt(m[KhataCols.isActive], 1) == 1,
           notes: (m[KhataCols.notes] ?? '').toString().trim(),
@@ -254,7 +254,7 @@ class BackupRestoreService {
           machineNo: mNo,
           name: (m[MachineCols.name] ?? mNo).toString().trim(),
           khataName: khata,
-          headCapacity: (m[MachineCols.headCapacity] as num?)?.toInt() ?? 12,
+          headCapacity: _toInt(m[MachineCols.headCapacity], 12),
           defaultOperator: (m[MachineCols.defaultOperator] ?? '').toString().trim(),
           isActive: _toInt(m[MachineCols.isActive], 1) == 1,
           notes: (m[MachineCols.notes] ?? '').toString().trim(),
@@ -314,7 +314,7 @@ class BackupRestoreService {
           ...sMap,
           SettingsCols.accentColorHex: sMap[SettingsCols.accentColorHex] ?? sMap['theme_color_hex'] ?? '#2563EB',
           SettingsCols.themeMode: sMap[SettingsCols.themeMode] ??
-              (((sMap['is_dark_mode'] as num?)?.toInt() ?? 1) == 1 ? 'dark' : 'light'),
+              (_toInt(sMap['is_dark_mode'], 1) == 1 ? 'dark' : 'light'),
           SettingsCols.lowStitchThreshold:
               sMap[SettingsCols.lowStitchThreshold] ?? sMap['low_production_stitch_threshold'] ?? 300000,
           SettingsCols.editPin: sMap[SettingsCols.editPin] ?? sMap['edit_password'] ?? '1234',
@@ -324,10 +324,16 @@ class BackupRestoreService {
 
       // 5. Production Entries (normalize legacy emb_cal keys & slot deduplication)
       final seenSlots = <String>{};
+      final seenSamples = <String>{};
       if (effectiveMerge) {
         final curRows = await txn.query(DbTables.production);
         for (final r in curRows) {
-          seenSlots.add(ProductionEntry.fromMap(r).slotKey);
+          final existing = ProductionEntry.fromMap(r);
+          if (existing.isSample) {
+            seenSamples.add('${existing.slotKey}|${existing.designNo.toUpperCase()}|${existing.totalStitch}|${existing.operatorName.toUpperCase()}');
+          } else {
+            seenSlots.add(existing.slotKey);
+          }
         }
       }
 
@@ -378,30 +384,33 @@ class BackupRestoreService {
           shift: shift,
           operatorName: (m[ProductionCols.operatorName] ?? m['operatorName'] ?? '').toString().trim().toUpperCase(),
           frame: (m[ProductionCols.frame] ?? '').toString().trim(),
-          threadBreakCount: ((m[ProductionCols.threadBreak] ?? m['threadBreakingCount'] ?? 0) as num?)?.toInt() ?? 0,
+          threadBreakCount: _toInt(m[ProductionCols.threadBreak] ?? m['threadBreakingCount'], 0),
           totalStitch: isBreakdown ? 0 : stitch,
-          finalStitch: ((m[ProductionCols.finalStitch] as num?)?.toDouble() ?? 0.0) > 0
-              ? (m[ProductionCols.finalStitch] as num).toDouble()
+          finalStitch: _toDouble(m[ProductionCols.finalStitch], 0.0) > 0
+              ? _toDouble(m[ProductionCols.finalStitch], 0.0)
               : calc.finalStitch,
-          designNo: (m[ProductionCols.designNo] ?? m['designNo'] ?? '').toString().trim(),
+          designNo: (m[ProductionCols.designNo] ?? m['designNo'] ?? '').toString().trim().toUpperCase(),
           embTime: (m[ProductionCols.embTime] ?? m['embDesignTime'] ?? '00:00').toString().trim(),
           calculationMethod: calcMethod,
           meter: meter,
-          itemType: (m[ProductionCols.itemType] ?? m['itemType'] ?? '').toString().trim(),
+          itemType: (m[ProductionCols.itemType] ?? m['itemType'] ?? '').toString().trim().toUpperCase(),
           heads: heads,
           rate: rate,
-          amount: ((m[ProductionCols.amount] as num?)?.toDouble() ?? 0.0) > 0
-              ? (m[ProductionCols.amount] as num).toDouble()
+          amount: _toDouble(m[ProductionCols.amount], 0.0) > 0
+              ? _toDouble(m[ProductionCols.amount], 0.0)
               : calc.baseAmount,
-          finalAmount: ((m[ProductionCols.finalAmount] as num?)?.toDouble() ?? 0.0) > 0
-              ? (m[ProductionCols.finalAmount] as num).toDouble()
+          finalAmount: _toDouble(m[ProductionCols.finalAmount], 0.0) > 0
+              ? _toDouble(m[ProductionCols.finalAmount], 0.0)
               : calc.finalAmount,
           isBreakdown: isBreakdown,
           isSample: isSample,
           notes: notes,
         );
 
-        if (!isSample && !seenSlots.add(entry.slotKey)) {
+        if (isSample) {
+          final smpKey = '${entry.slotKey}|${entry.designNo.toUpperCase()}|${entry.totalStitch}|${entry.operatorName.toUpperCase()}';
+          if (!seenSamples.add(smpKey)) continue;
+        } else if (!seenSlots.add(entry.slotKey)) {
           continue;
         }
         await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
