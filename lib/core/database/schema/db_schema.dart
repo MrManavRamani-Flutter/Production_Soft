@@ -159,6 +159,7 @@ abstract final class BackupKeys {
   static const String production = 'production_entries';
   static const String settings = 'app_settings';
   static const String trash = 'deleted_entries';
+  static const String auth = 'auth_store';
   // Legacy emb_cal keys for seamless import
   static const String legacyAccounts = 'accounts';
   static const String legacyEmployees = 'employees';

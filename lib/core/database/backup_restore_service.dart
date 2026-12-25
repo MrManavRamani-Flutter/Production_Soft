@@ -53,6 +53,8 @@ class BackupRestoreService {
     final entries = await _appDb.getProductionEntries();
     final prefs = await _appDb.getPreferences();
     final trash = await _appDb.getTrashItems();
+    final db = await _appDb.database;
+    final authRows = await db.query(DbTables.auth);
 
     final payload = {
       BackupKeys.app: AppStrings.appTitle,
@@ -64,6 +66,10 @@ class BackupRestoreService {
       BackupKeys.production: entries.map((e) => e.toMap()).toList(),
       BackupKeys.settings: prefs.toMap(),
       BackupKeys.trash: trash,
+      BackupKeys.auth: authRows
+          .where((r) => r[AuthCols.key] != 'auth_session_v1')
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList(),
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
@@ -421,6 +427,19 @@ class BackupRestoreService {
           final m = Map<String, dynamic>.from(raw)..remove(TrashCols.id);
           await txn.insert(DbTables.trash, m);
         }
+      }
+
+      // 7. Auth settings & users (excluding active session token)
+      for (final raw in _pickList(data, [BackupKeys.auth])) {
+        if (raw is! Map) continue;
+        final k = (raw[AuthCols.key] ?? '').toString();
+        final v = (raw[AuthCols.value] ?? '').toString();
+        if (k.isEmpty || k == 'auth_session_v1') continue;
+        await txn.insert(
+          DbTables.auth,
+          {AuthCols.key: k, AuthCols.value: v},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
       }
     });
   }
