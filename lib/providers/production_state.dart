@@ -62,7 +62,13 @@ class ProductionState extends ChangeNotifier {
 
   List<OperatorProfile> operatorsForMachine(String khata, String machineNo) {
     final assigned = activeOperators.where((o) => o.isAssignedTo(khata, machineNo)).toList();
-    return assigned.isNotEmpty ? assigned : activeOperators;
+    if (assigned.isNotEmpty) return assigned;
+
+    final khataPrefix = '${khata.trim().toLowerCase()}::';
+    final khataOps = activeOperators
+        .where((o) => o.assignedMachines.any((m) => m.trim().toLowerCase().startsWith(khataPrefix)))
+        .toList();
+    return khataOps.isNotEmpty ? khataOps : activeOperators;
   }
 
   String autoOperatorFor(String khata, String machineNo) {

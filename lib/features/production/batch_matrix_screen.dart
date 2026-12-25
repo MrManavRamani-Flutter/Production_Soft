@@ -487,7 +487,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
 
     final khataGroups = <String, List<MatrixSlot>>{};
     for (final s in visible) {
-      khataGroups.putIfAbsent(s.khata, () => []).add(s);
+      final canonicalKey = s.khata.trim();
+      final existingKey = khataGroups.keys.where((k) => k.toLowerCase() == canonicalKey.toLowerCase()).firstOrNull;
+      khataGroups.putIfAbsent(existingKey ?? canonicalKey, () => []).add(s);
     }
 
     return CallbackShortcuts(

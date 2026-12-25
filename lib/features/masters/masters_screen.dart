@@ -383,7 +383,7 @@ class _MastersScreenState extends State<MastersScreen> {
     final filtered = state.operators.where((o) {
       if (!_matchesStatus(o.isActive)) return false;
       if (_khataFilter != AppStrings.allKhatas) {
-        final hasKhata = o.assignedMachines.any((k) => k.toLowerCase().startsWith('${_khataFilter.toLowerCase()}|'));
+        final hasKhata = o.assignedMachines.any((k) => k.toLowerCase().startsWith('${_khataFilter.toLowerCase()}::'));
         if (!hasKhata) return false;
       }
       if (q.isEmpty) return true;

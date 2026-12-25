@@ -11,6 +11,7 @@ import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/app_text_field.dart';
 import '../../core/widgets/shortcut_badge.dart';
+import '../../core/widgets/time_colon_formatter.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 
@@ -427,7 +428,15 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  Expanded(child: AppTextField(label: AppStrings.colTime, controller: _timeCtrl, prefs: prefs)),
+                  Expanded(
+                    child: AppTextField(
+                      label: AppStrings.colTime,
+                      controller: _timeCtrl,
+                      prefs: prefs,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: const [TimeColonFormatter()],
+                    ),
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: AppDropdown<String>(

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../../core/constants/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/shortcut_badge.dart';
+import '../../../core/widgets/time_colon_formatter.dart';
 import '../../../models/app_preferences.dart';
 import '../../../providers/production_state.dart';
 import 'matrix_slot.dart';
@@ -182,7 +183,7 @@ class MatrixSlotRow extends StatelessWidget {
                 _gridField(rowIdx, 2, slot.tBreakCtrl, slot.focusNodes[2], 5, enabled: !locked && !slot.isBreakdown, digitsOnly: true, prefs: prefs),
                 _gridField(rowIdx, 3, slot.stitchCtrl, slot.focusNodes[3], 7, enabled: !locked && !slot.isBreakdown && !slot.isMeter, digitsOnly: true, prefs: prefs),
                 _gridField(rowIdx, 4, slot.designCtrl, slot.focusNodes[4], 6, enabled: !locked && !slot.isBreakdown, prefs: prefs),
-                _gridField(rowIdx, 5, slot.timeCtrl, slot.focusNodes[5], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs),
+                _gridField(rowIdx, 5, slot.timeCtrl, slot.focusNodes[5], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs, extraFormatters: const [TimeColonFormatter()]),
                 Expanded(
                   flex: 4,
                   child: Transform.scale(
@@ -357,9 +358,10 @@ class MatrixSlotRow extends StatelessWidget {
   }
 
   Widget _operatorGridField(BuildContext context, int rowIdx, {required bool enabled, required AppPreferences prefs}) {
-    final assigned = state.operatorsForMachine(slot.khata, slot.machineNo).map((o) => o.name).toList();
-    final all = state.activeOperators.map((o) => o.name).toList();
-    final options = {...assigned, ...all}.toList();
+    final options = state.operatorsForMachine(slot.khata, slot.machineNo).map((o) => o.name).toList();
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    var dropdownOpen = false;
+    var dismissed = false;
 
     return Expanded(
       flex: 9,
@@ -369,22 +371,60 @@ class MatrixSlotRow extends StatelessWidget {
           textEditingController: slot.operatorCtrl,
           focusNode: slot.focusNodes[0],
           optionsBuilder: (TextEditingValue textVal) {
-            if (!enabled) return const Iterable<String>.empty();
+            if (!enabled || dismissed) {
+              dropdownOpen = false;
+              return const Iterable<String>.empty();
+            }
             final q = textVal.text.trim().toLowerCase();
-            if (q.isEmpty) return options;
-            return options.where((o) => o.toLowerCase().contains(q));
+            final matches = q.isEmpty
+                ? options
+                : options.where((o) => o.toLowerCase().contains(q)).toList();
+            dropdownOpen = matches.isNotEmpty;
+            return matches;
           },
           onSelected: (selection) {
+            dropdownOpen = false;
             slot.operatorCtrl.text = selection;
             onMoveGrid(rowIdx, 0, 0, 1);
           },
           fieldViewBuilder: (ctx, ctrl, node, onFieldSubmitted) {
             return Focus(
-              onKeyEvent: (_, ev) => _handleCellKeyEvent(ev, rowIdx, 0, ctrl),
+              onFocusChange: (hasFocus) {
+                if (!hasFocus) {
+                  dropdownOpen = false;
+                  dismissed = false;
+                }
+              },
+              onKeyEvent: (_, ev) {
+                if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+                if (ev.logicalKey == LogicalKeyboardKey.escape && dropdownOpen) {
+                  dismissed = true;
+                  dropdownOpen = false;
+                  // Force optionsBuilder re-evaluation to close overlay
+                  ctrl.value = ctrl.value;
+                  return KeyEventResult.handled;
+                }
+                if (dropdownOpen &&
+                    (ev.logicalKey == LogicalKeyboardKey.arrowDown ||
+                        ev.logicalKey == LogicalKeyboardKey.arrowUp)) {
+                  // Let RawAutocomplete navigate inside suggestion list
+                  return KeyEventResult.ignored;
+                }
+                if (dropdownOpen &&
+                    (ev.logicalKey == LogicalKeyboardKey.enter ||
+                        ev.logicalKey == LogicalKeyboardKey.numpadEnter) &&
+                    !HardwareKeyboard.instance.isControlPressed &&
+                    !HardwareKeyboard.instance.isMetaPressed) {
+                  onFieldSubmitted();
+                  return KeyEventResult.handled;
+                }
+                return _handleCellKeyEvent(ev, rowIdx, 0, ctrl);
+              },
               child: TextField(
                 controller: ctrl,
                 focusNode: node,
                 enabled: enabled,
+                onChanged: (_) => dismissed = false,
                 style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
                 decoration: const InputDecoration(
                   isDense: true,
@@ -394,6 +434,7 @@ class MatrixSlotRow extends StatelessWidget {
             );
           },
           optionsViewBuilder: (ctx, onSelected, opts) {
+            final highlighted = AutocompleteHighlightedOption.of(ctx);
             return Align(
               alignment: Alignment.topLeft,
               child: Material(
@@ -401,18 +442,27 @@ class MatrixSlotRow extends StatelessWidget {
                 borderRadius: BorderRadius.circular(prefs.borderRadius),
                 color: AppTheme.cardBg(ctx, prefs),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 180, maxWidth: 180),
+                  constraints: const BoxConstraints(maxHeight: 190, maxWidth: 190),
                   child: ListView.builder(
                     padding: EdgeInsets.zero,
                     shrinkWrap: true,
                     itemCount: opts.length,
                     itemBuilder: (_, i) {
                       final opt = opts.elementAt(i);
+                      final isHi = i == highlighted;
                       return InkWell(
                         onTap: () => onSelected(opt),
-                        child: Padding(
+                        child: Container(
+                          color: isHi ? accent.withValues(alpha: 0.22) : null,
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                          child: Text(opt, style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs))),
+                          child: Text(
+                            opt,
+                            style: TextStyle(
+                              fontSize: AppTheme.scaled(11.5, prefs),
+                              fontWeight: isHi ? FontWeight.bold : FontWeight.normal,
+                              color: isHi ? accent : null,
+                            ),
+                          ),
                         ),
                       );
                     },
@@ -435,7 +485,12 @@ class MatrixSlotRow extends StatelessWidget {
     required bool enabled,
     required AppPreferences prefs,
     bool digitsOnly = false,
+    List<TextInputFormatter>? extraFormatters,
   }) {
+    final formatters = <TextInputFormatter>[
+      if (digitsOnly) FilteringTextInputFormatter.digitsOnly,
+      ...?extraFormatters,
+    ];
     return Expanded(
       flex: flex,
       child: Padding(
@@ -446,7 +501,7 @@ class MatrixSlotRow extends StatelessWidget {
             controller: ctrl,
             focusNode: node,
             enabled: enabled,
-            inputFormatters: digitsOnly ? [FilteringTextInputFormatter.digitsOnly] : null,
+            inputFormatters: formatters.isEmpty ? null : formatters,
             style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
             decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 6)),
           ),
