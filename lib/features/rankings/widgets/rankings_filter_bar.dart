@@ -361,3 +361,4 @@ class RankingsFilterBar extends StatelessWidget {
     );
   }
 }
+

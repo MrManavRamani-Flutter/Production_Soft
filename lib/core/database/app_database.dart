@@ -68,6 +68,13 @@ class AppDatabase {
 
   Future<void> _createTables(Database db) async {
     await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DbTables.auth} (
+        ${AuthCols.key} TEXT PRIMARY KEY,
+        ${AuthCols.value} TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
       CREATE TABLE IF NOT EXISTS ${DbTables.khatas} (
         ${KhataCols.id} INTEGER PRIMARY KEY AUTOINCREMENT,
         ${KhataCols.name} TEXT NOT NULL UNIQUE,
@@ -662,6 +669,38 @@ class AppDatabase {
   Future<void> savePreferences(AppPreferences prefs) async {
     final db = await database;
     await db.insert(DbTables.settings, prefs.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // --- Auth Store ---
+  Future<String?> getAuthValue(String key) async {
+    final db = await database;
+    final rows = await db.query(
+      DbTables.auth,
+      columns: [AuthCols.value],
+      where: '${AuthCols.key} = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first[AuthCols.value] as String?;
+  }
+
+  Future<void> setAuthValue(String key, String value) async {
+    final db = await database;
+    await db.insert(
+      DbTables.auth,
+      {AuthCols.key: key, AuthCols.value: value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> removeAuthValue(String key) async {
+    final db = await database;
+    await db.delete(
+      DbTables.auth,
+      where: '${AuthCols.key} = ?',
+      whereArgs: [key],
+    );
   }
 }
 

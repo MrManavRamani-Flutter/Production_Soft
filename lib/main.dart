@@ -6,6 +6,7 @@ import 'core/constants/app_strings.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/hotkey_catalog.dart';
 import 'core/widgets/shortcut_badge.dart';
+import 'features/auth/login_screen.dart';
 import 'features/backup_restore/backup_restore_screen.dart';
 import 'features/masters/masters_screen.dart';
 import 'features/pdf_export/pdf_export_screen.dart';
@@ -16,13 +17,17 @@ import 'features/settings/hotkey_settings_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/splash/splash_screen.dart';
 import 'models/app_preferences.dart';
+import 'providers/auth_provider.dart';
 import 'providers/production_state.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
-    ChangeNotifierProvider(
-      create: (_) => ProductionState(),
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(create: (_) => ProductionState()),
+      ],
       child: const ProductionPulseApp(),
     ),
   );
@@ -41,6 +46,7 @@ class _ProductionPulseAppState extends State<ProductionPulseApp> {
   @override
   Widget build(BuildContext context) {
     final prefs = context.watch<ProductionState>().prefs;
+    final auth = context.watch<AuthProvider>();
     return MaterialApp(
       title: AppStrings.appTitle,
       debugShowCheckedModeBanner: false,
@@ -52,9 +58,15 @@ class _ProductionPulseAppState extends State<ProductionPulseApp> {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: _booted
-          ? const _MainShell()
-          : SplashScreen(onReady: () => setState(() => _booted = true)),
+      home: !_booted
+          ? SplashScreen(onReady: () => setState(() => _booted = true))
+          : auth.isLoading
+              ? const Scaffold(
+                  body: Center(child: CircularProgressIndicator()),
+                )
+              : !auth.isAuthenticated
+                  ? const LoginScreen()
+                  : const _MainShell(),
     );
   }
 }
@@ -66,8 +78,33 @@ class _MainShell extends StatefulWidget {
   State<_MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<_MainShell> {
+class _MainShellState extends State<_MainShell> with WidgetsBindingObserver {
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    final auth = context.read<AuthProvider>();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      auth.onAppPaused();
+    } else if (state == AppLifecycleState.resumed) {
+      auth.onAppResumed();
+    }
+  }
 
   void _selectTab(int i) {
     if (i >= 0 && i < 7) setState(() => _index = i);
@@ -282,26 +319,37 @@ class _MainShellState extends State<_MainShell> {
                 alignment: Alignment.bottomCenter,
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: Tooltip(
-                    message: 'Keyboard Shortcuts (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalHelp)}) • Customize (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalHotkeys)})',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => _showShortcutsHelp(context, prefs),
-                      child: Padding(
-                        padding: const EdgeInsets.all(6),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.keyboard_rounded, size: 20, color: accent),
-                            const SizedBox(height: 2),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.globalHelp), prefs: prefs),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Logout (${context.read<AuthProvider>().currentUser?.username ?? 'Operator'})',
+                        icon: const Icon(Icons.logout_rounded, size: 20, color: Colors.redAccent),
+                        onPressed: () => context.read<AuthProvider>().logout(),
+                      ),
+                      const SizedBox(height: 4),
+                      Tooltip(
+                        message: 'Keyboard Shortcuts (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalHelp)}) • Customize (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalHotkeys)})',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _showShortcutsHelp(context, prefs),
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.keyboard_rounded, size: 20, color: accent),
+                                const SizedBox(height: 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.globalHelp), prefs: prefs),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),

@@ -22,6 +22,7 @@ abstract final class DbTables {
   static const String production = 'production_entries';
   static const String settings = 'app_settings';
   static const String trash = 'deleted_entries';
+  static const String auth = 'auth_store';
 }
 
 abstract final class KhataCols {
@@ -141,6 +142,11 @@ abstract final class TrashCols {
   static const String deletedAt = 'deleted_at';
 
   static const Set<String> all = {id, entryType, title, payload, deletedAt};
+}
+
+abstract final class AuthCols {
+  static const String key = 'auth_key';
+  static const String value = 'auth_value';
 }
 
 abstract final class BackupKeys {

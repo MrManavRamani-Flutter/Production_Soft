@@ -214,13 +214,6 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     final rate = slot.effectiveRate();
     final tBreak = slot.tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(slot.tBreakCtrl.text.trim()) ?? 0);
 
-    if (heads <= 0 || rate <= 0) {
-      final warn = 'Enter valid Heads (> 0) & Rate (> 0) for ${slot.machineNo} (${slot.shift}).';
-      batchErrors?.add(warn);
-      if (showFeedback) AppSnackBar.showWarning(context, message: warn);
-      return false;
-    }
-
     final dupSlot = state.findDuplicateSlot(
       excludeId: slot.saved?.id,
       date: _selectedDate,
@@ -237,43 +230,38 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     }
 
     if (!slot.isBreakdown) {
-      if (slot.operatorCtrl.text.trim().isEmpty ||
-          slot.designCtrl.text.trim().isEmpty ||
-          (!slot.isMeter && stitch <= 0) ||
-          (slot.isMeter && meter <= 0)) {
-        final warn = 'Complete Operator, D.No, Stitch/Meter, Heads & Rate for ${slot.machineNo} (${slot.shift}).';
-        batchErrors?.add(warn);
-        if (showFeedback) {
-          AppSnackBar.showWarning(context, message: warn);
+      final opName = slot.operatorCtrl.text.trim();
+      final designNo = slot.designCtrl.text.trim();
+      if (opName.isNotEmpty && designNo.isNotEmpty) {
+        final dupOp = state.findDuplicateOpDesign(
+          excludeId: slot.saved?.id,
+          date: _selectedDate,
+          shift: slot.shift,
+          operatorName: opName,
+          designNo: designNo,
+          isSample: slot.isSample,
+        );
+        if (dupOp != null) {
+          final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
+          _reportConflict(msg, dupOp, showFeedback: showFeedback);
+          batchErrors?.add(msg);
+          return false;
         }
-        return false;
       }
-      final dupOp = state.findDuplicateOpDesign(
-        excludeId: slot.saved?.id,
-        date: _selectedDate,
-        shift: slot.shift,
-        operatorName: slot.operatorCtrl.text.trim(),
-        designNo: slot.designCtrl.text.trim(),
-        isSample: slot.isSample,
-      );
-      if (dupOp != null) {
-        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
-        _reportConflict(msg, dupOp, showFeedback: showFeedback);
-        batchErrors?.add(msg);
-        return false;
-      }
-      final dupWork = state.findDuplicateWork(
-        excludeId: slot.saved?.id,
-        threadBreak: tBreak,
-        totalStitch: stitch,
-        frame: slot.frameCtrl.text.trim(),
-        isSample: slot.isSample,
-      );
-      if (dupWork != null) {
-        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, dupWork);
-        _reportConflict(msg, dupWork, showFeedback: showFeedback);
-        batchErrors?.add(msg);
-        return false;
+      if (stitch > 0) {
+        final dupWork = state.findDuplicateWork(
+          excludeId: slot.saved?.id,
+          threadBreak: tBreak,
+          totalStitch: stitch,
+          frame: slot.frameCtrl.text.trim(),
+          isSample: slot.isSample,
+        );
+        if (dupWork != null) {
+          final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, dupWork);
+          _reportConflict(msg, dupWork, showFeedback: showFeedback);
+          batchErrors?.add(msg);
+          return false;
+        }
       }
     }
 
