@@ -22,6 +22,24 @@ class AppPreferences {
   final String dateFormat;
   final String numberFormat;
   final String editPin;
+  final List<String> rankingFields;
+  final String pdfColumnsJson;
+
+  static const List<String> defaultRankingFields = [
+    'rank',
+    'perf',
+    'operator',
+    'working_days',
+    'day',
+    'night',
+    'shifts',
+    'off',
+    'total_stitch',
+    'stitch_day',
+    'day_avg',
+    'night_avg',
+    'total_amount',
+  ];
 
   const AppPreferences({
     this.companyName = 'Production Pulse',
@@ -42,6 +60,8 @@ class AppPreferences {
     this.dateFormat = 'dd-MM-yyyy',
     this.numberFormat = 'en_IN',
     this.editPin = '1234',
+    this.rankingFields = defaultRankingFields,
+    this.pdfColumnsJson = '',
   });
 
   bool get isDark => themeMode != 'light' && themeMode != 'cream';
@@ -65,6 +85,8 @@ class AppPreferences {
     String? dateFormat,
     String? numberFormat,
     String? editPin,
+    List<String>? rankingFields,
+    String? pdfColumnsJson,
   }) {
     return AppPreferences(
       companyName: companyName ?? this.companyName,
@@ -85,6 +107,8 @@ class AppPreferences {
       dateFormat: dateFormat ?? this.dateFormat,
       numberFormat: numberFormat ?? this.numberFormat,
       editPin: editPin ?? this.editPin,
+      rankingFields: rankingFields ?? this.rankingFields,
+      pdfColumnsJson: pdfColumnsJson ?? this.pdfColumnsJson,
     );
   }
 
@@ -109,6 +133,8 @@ class AppPreferences {
       SettingsCols.dateFormat: dateFormat,
       SettingsCols.numberFormat: numberFormat,
       SettingsCols.editPin: editPin,
+      SettingsCols.rankingFields: jsonEncode(rankingFields),
+      SettingsCols.pdfColumnsJson: pdfColumnsJson,
     };
   }
 
@@ -163,6 +189,8 @@ class AppPreferences {
       dateFormat: (map[SettingsCols.dateFormat] ?? defaults.dateFormat).toString(),
       numberFormat: (map[SettingsCols.numberFormat] ?? defaults.numberFormat).toString(),
       editPin: (map[SettingsCols.editPin] ?? defaults.editPin).toString(),
+      rankingFields: parseStrings(map[SettingsCols.rankingFields], defaults.rankingFields),
+      pdfColumnsJson: (map[SettingsCols.pdfColumnsJson] ?? '').toString(),
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
@@ -7,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/app_text_field.dart';
+import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../providers/production_state.dart';
 
@@ -26,6 +28,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _thresholdCtrl;
   late TextEditingController _rateCtrl;
   late TextEditingController _headsCtrl;
+  final TextEditingController _newItemCtrl = TextEditingController();
   Timer? _debounce;
   bool _justSaved = false;
 
@@ -70,6 +73,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _thresholdCtrl.dispose();
     _rateCtrl.dispose();
     _headsCtrl.dispose();
+    _newItemCtrl.dispose();
     super.dispose();
   }
 
@@ -100,6 +104,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  Future<void> _resetDefaults(ProductionState state) async {
+    const def = AppPreferences();
+    _companyCtrl.text = def.companyName;
+    _hexCtrl.text = def.accentColorHex;
+    _dividerCtrl.text = def.stitchDivider.toStringAsFixed(0);
+    _thresholdCtrl.text = '${def.lowStitchThreshold}';
+    _rateCtrl.text = '${def.defaultRate}';
+    _headsCtrl.text = '${def.defaultHeads}';
+    await state.updatePreferences(def);
+    if (mounted) AppSnackBar.showSuccess(context, message: 'Defaults restored.');
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<ProductionState>();
@@ -107,7 +123,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
 
-    return Column(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true): () => _resetDefaults(state),
+        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): () => _resetDefaults(state),
+      },
+      child: Column(
       children: [
         // Top Header Bar
         Container(
@@ -145,19 +166,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const Spacer(),
               OutlinedButton.icon(
-                onPressed: () async {
-                  const def = AppPreferences();
-                  _companyCtrl.text = def.companyName;
-                  _hexCtrl.text = def.accentColorHex;
-                  _dividerCtrl.text = def.stitchDivider.toStringAsFixed(0);
-                  _thresholdCtrl.text = '${def.lowStitchThreshold}';
-                  _rateCtrl.text = '${def.defaultRate}';
-                  _headsCtrl.text = '${def.defaultHeads}';
-                  await state.updatePreferences(def);
-                  if (context.mounted) AppSnackBar.showSuccess(context, message: 'Defaults restored.');
-                },
+                onPressed: () => _resetDefaults(state),
                 icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                label: const Text(AppStrings.btnResetDefaults),
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(AppStrings.btnResetDefaults),
+                    const SizedBox(width: 6),
+                    ShortcutBadge(ShortcutLabels.combo('R'), prefs: prefs),
+                  ],
+                ),
               ),
             ],
           ),
@@ -404,6 +422,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ],
                       ),
+                      const SizedBox(height: 16),
+                      Divider(color: border),
+                      const SizedBox(height: 10),
+                      Text('Item Presets (Autocomplete in Data Entry)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: accent)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: prefs.designItems.map((item) {
+                          final isNone = item.trim().toLowerCase() == 'none';
+                          return InputChip(
+                            label: Text(item.toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                            onDeleted: isNone
+                                ? null
+                                : () {
+                                    final next = prefs.designItems.where((x) => x != item).toList();
+                                    state.updatePreferences(prefs.copyWith(designItems: next));
+                                  },
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: 240,
+                            child: AppTextField(
+                              label: 'Add Item Preset',
+                              hintText: 'e.g. PALLU',
+                              controller: _newItemCtrl,
+                              prefs: prefs,
+                              uppercase: true,
+                              textInputAction: TextInputAction.done,
+                              onFieldSubmitted: (_) {
+                                final val = _newItemCtrl.text.trim().toUpperCase();
+                                if (val.isEmpty) return;
+                                final exists = prefs.designItems.any((x) => x.toUpperCase() == val);
+                                if (!exists) {
+                                  state.updatePreferences(prefs.copyWith(designItems: [...prefs.designItems, val]));
+                                }
+                                _newItemCtrl.clear();
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 18),
+                            child: ElevatedButton.icon(
+                              onPressed: () {
+                                final val = _newItemCtrl.text.trim().toUpperCase();
+                                if (val.isEmpty) return;
+                                final exists = prefs.designItems.any((x) => x.toUpperCase() == val);
+                                if (!exists) {
+                                  state.updatePreferences(prefs.copyWith(designItems: [...prefs.designItems, val]));
+                                }
+                                _newItemCtrl.clear();
+                              },
+                              icon: const Icon(Icons.add_rounded, size: 16),
+                              label: const Text('Add Item'),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -412,6 +493,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ],
+    ),
     );
   }
 

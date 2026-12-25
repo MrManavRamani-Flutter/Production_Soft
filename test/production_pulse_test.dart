@@ -414,5 +414,60 @@ void main() {
     final frame1 = tester.widget<TextField>(fields.at(12));
     expect(frame1.focusNode?.hasFocus, isTrue);
   });
+
+  test('DB v4 persists rankingFields/pdfColumnsJson, cascades machine renames, and restores comma-formatted backups', () async {
+    final state = ProductionState();
+    await state.initialize();
+
+    // 1. Persist rankingFields & pdfColumnsJson across reload
+    await state.updatePreferences(state.prefs.copyWith(
+      rankingFields: ['rank', 'perf', 'operator', 'total_stitch'],
+      pdfColumnsJson: '{"default":{"frame":false}}',
+    ));
+    await state.reloadAll();
+    expect(state.prefs.rankingFields, ['rank', 'perf', 'operator', 'total_stitch']);
+    expect(state.prefs.pdfColumnsJson, '{"default":{"frame":false}}');
+
+    // 2. Machine rename cascade updates production entries and operator assignedMachines
+    final m1 = state.machines.firstWhere((m) => m.khataName == 'Beads' && m.machineNo == 'M-01');
+    await state.saveMachine(m1.copyWith(machineNo: 'M-88'));
+    expect(state.entries.any((e) => e.khataName == 'Beads' && e.machineNo == 'M-88'), isTrue);
+    expect(state.entries.any((e) => e.khataName == 'Beads' && e.machineNo == 'M-01'), isFalse);
+
+    // 3. Export -> Trash -> Full Overwrite restore round-trip & comma-formatted legacy numbers
+    final firstEntry = state.entries.first;
+    await state.deleteEntry(firstEntry);
+    expect(state.trash.length, 1);
+
+    final exported = await state.backupService.exportBackupJson();
+    final preview = state.backupService.verifyIntegrity(exported);
+    expect(preview.isValid, isTrue);
+    expect(preview.trashCount, 1);
+
+    await state.restoreBackupJson(exported, merge: false);
+    expect(state.trash.length, 1);
+
+    // Legacy comma-formatted production entry restore
+    const legacyCommaJson = '''
+    {
+      "khata_accounts": [{"name": "400 Area"}],
+      "machines": [{"machine_no": "M-05", "khata_name": "400 Area", "head_capacity": 23}],
+      "production_records": [{
+        "date": "2026-12-20",
+        "khata_name": "400 Area",
+        "machine_no": "M-05",
+        "shift": "Day",
+        "operator_name": "RAJU",
+        "total_stitch": "4,25,000",
+        "heads": "23",
+        "rate": "1.25"
+      }]
+    }
+    ''';
+    await state.restoreBackupJson(legacyCommaJson, merge: false);
+    expect(state.khatas.first.name, '400');
+    expect(state.entries.first.totalStitch, 425000);
+    expect(state.entries.first.khataName, '400');
+  });
 }
 

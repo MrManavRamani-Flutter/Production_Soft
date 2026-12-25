@@ -33,6 +33,19 @@ class _MastersScreenState extends State<MastersScreen> {
   String _statusFilter = 'All'; // All, Active, Inactive
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+  String _cachedOpReportSig = '';
+  ProductionAnalyticsReport? _cachedOpReport;
+
+  ProductionAnalyticsReport _getOperatorReport(ProductionState state) {
+    final sig = '${identityHashCode(state.entries)}|${identityHashCode(state.operators)}|${state.entries.length}|${state.operators.length}';
+    if (_cachedOpReport != null && _cachedOpReportSig == sig) return _cachedOpReport!;
+    _cachedOpReportSig = sig;
+    _cachedOpReport = ProductionAnalytics.analyze(
+      state.entries,
+      knownOperators: state.operators.map((o) => o.name).toList(),
+    );
+    return _cachedOpReport!;
+  }
 
   @override
   void dispose() {
@@ -371,10 +384,7 @@ class _MastersScreenState extends State<MastersScreen> {
   Widget _buildOperatorsList(BuildContext context, ProductionState state) {
     final prefs = state.prefs;
     final border = AppTheme.border(context, prefs);
-    final report = ProductionAnalytics.analyze(
-      state.entries,
-      knownOperators: state.operators.map((o) => o.name).toList(),
-    );
+    final report = _getOperatorReport(state);
     final attMap = {
       for (final r in report.operatorRanks) r.operatorName.toUpperCase(): r,
     };

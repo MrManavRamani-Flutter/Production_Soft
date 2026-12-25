@@ -179,6 +179,20 @@ class BackupRestoreService {
     }
   }
 
+  int _toInt(dynamic raw, int fallback) {
+    if (raw == null) return fallback;
+    if (raw is num) return raw.toInt();
+    final cleaned = raw.toString().replaceAll(',', '').trim();
+    return int.tryParse(cleaned) ?? double.tryParse(cleaned)?.toInt() ?? fallback;
+  }
+
+  double _toDouble(dynamic raw, double fallback) {
+    if (raw == null) return fallback;
+    if (raw is num) return raw.toDouble();
+    final cleaned = raw.toString().replaceAll(',', '').trim();
+    return double.tryParse(cleaned) ?? fallback;
+  }
+
   Future<void> restoreFromJson(String jsonString, {bool merge = false}) async {
     final data = _unwrapRoot(jsonString);
     if (data == null) {
@@ -332,19 +346,18 @@ class BackupRestoreService {
         final parsedDate = DateParseUtils.parseFlexible((m[ProductionCols.date] ?? '').toString()) ?? DateTime.now();
         final rawShift = (m[ProductionCols.shift] ?? 'Day').toString().trim().toLowerCase();
         final shift = rawShift == 'night' ? 'Night' : 'Day';
-        final rawStitch = (m[ProductionCols.totalStitch] ?? m['totalStitch'] ?? 0);
-        final stitch = rawStitch is num ? rawStitch.toInt() : (int.tryParse(rawStitch.toString()) ?? 0);
+        final stitch = _toInt(m[ProductionCols.totalStitch] ?? m['totalStitch'], 0);
         final notes = (m[ProductionCols.notes] ?? '').toString().trim();
-        final isBreakdown = ((m[ProductionCols.isBreakdown] as num?)?.toInt() ?? 0) == 1 ||
+        final isBreakdown = _toInt(m[ProductionCols.isBreakdown], 0) == 1 ||
             (stitch == 0 && (notes.toUpperCase().contains('OFF') || notes.toUpperCase().contains('BANDH')));
-        final isSample = ((m[ProductionCols.isSample] ?? m['isSample'] ?? 0) as num?)?.toInt() == 1;
+        final isSample = _toInt(m[ProductionCols.isSample] ?? m['isSample'], 0) == 1;
         final rawMethod = (m[ProductionCols.calcMethod] ?? m['calculationMethod'] ?? ProductionEntry.methodStitch).toString().trim();
         final calcMethod = rawMethod.toLowerCase().contains('meter')
             ? ProductionEntry.methodMeter
             : ProductionEntry.methodStitch;
-        final meter = ((m[ProductionCols.meter] ?? 0) as num?)?.toDouble() ?? 0.0;
-        final heads = ((m[ProductionCols.heads] ?? 12) as num?)?.toInt() ?? 12;
-        final rate = ((m[ProductionCols.rate] ?? 1.25) as num?)?.toDouble() ?? 1.25;
+        final meter = _toDouble(m[ProductionCols.meter], 0.0);
+        final heads = _toInt(m[ProductionCols.heads], 12);
+        final rate = _toDouble(m[ProductionCols.rate], 1.25);
         final calc = CalculationEngine.calculate(
           totalStitch: stitch,
           rate: rate,

@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/production_analytics.dart';
+import '../../core/utils/rankings_pdf_builder.dart';
 import '../../core/widgets/app_date_field.dart';
+import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
@@ -79,7 +83,83 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
       }
     }
 
-    return Scaffold(
+    void openOperatorPdf() {
+      final periodLabel = (_fromDate != null || _toDate != null)
+          ? '${_fromDate != null ? DateParseUtils.formatDmy(_fromDate!) : '...'} to ${_toDate != null ? DateParseUtils.formatDmy(_toDate!) : '...'}'
+          : 'All Dates';
+      final headers = ['#', 'Date', 'Status', 'Khata', 'M.No', 'Shift', 'D.No', 'Stitch', 'Amount', 'Notes'];
+      final rightAligns = [false, false, false, false, false, false, false, true, true, false];
+      final pdfRows = [
+        for (int i = 0; i < timelineRows.length; i++)
+          () {
+            final r = timelineRows[i];
+            final e = r.entry;
+            return [
+              '${i + 1}',
+              DateParseUtils.formatDmy(r.date),
+              r.status,
+              e?.khataName ?? '-',
+              e?.machineNo ?? '-',
+              e?.shift ?? '-',
+              (e?.designNo ?? '').isEmpty ? '-' : e!.designNo,
+              e != null && e.totalStitch > 0 ? fmt.format(e.totalStitch) : '-',
+              e != null ? 'Rs.${e.finalAmount.toStringAsFixed(2)}' : '-',
+              (e?.notes ?? '').isEmpty ? '-' : e!.notes,
+            ];
+          }(),
+      ];
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          insetPadding: const EdgeInsets.all(24),
+          child: SizedBox(
+            width: 920,
+            height: 640,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.picture_as_pdf_rounded),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('${widget.operatorName} — Attendance PDF Preview', style: const TextStyle(fontWeight: FontWeight.bold))),
+                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close (Esc)')),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: PdfPreview(
+                    canChangeOrientation: false,
+                    canChangePageFormat: false,
+                    pdfFileName: '${widget.operatorName}_Attendance.pdf',
+                    build: (_) => RankingsPdfBuilder.build(
+                      title: '${widget.operatorName} Attendance & Work Log',
+                      periodLabel: periodLabel,
+                      filterSummary: 'Present: $presentDays/${factoryDates.length} | Shifts: ${stats?.totalShifts ?? 0} | Total Stitch: ${fmt.format(stats?.totalStitch ?? 0)}',
+                      calcMode: RankingCalcMode.totalStitch,
+                      prefs: prefs,
+                      headers: headers,
+                      rows: pdfRows,
+                      rightAligns: rightAligns,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true): openOperatorPdf,
+        const SingleActivator(LogicalKeyboardKey.keyP, meta: true): openOperatorPdf,
+      },
+      child: Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context, prefs),
       appBar: AppBar(
         backgroundColor: AppTheme.cardBg(context, prefs),
@@ -121,6 +201,23 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                 allowClear: true,
                 onChanged: (d) => setState(() => _toDate = d),
               ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: ElevatedButton.icon(
+              onPressed: openOperatorPdf,
+              icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
+              label: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('PDF'),
+                  const SizedBox(width: 5),
+                  ShortcutBadge(ShortcutLabels.combo('P'), prefs: prefs, inverted: true),
+                ],
+              ),
+              style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
             ),
           ),
           const SizedBox(width: 12),
@@ -206,6 +303,7 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 

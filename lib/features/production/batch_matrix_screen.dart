@@ -140,13 +140,16 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
 
   void _syncFromProvider() {
     final state = context.read<ProductionState>();
+    final selectedIso = DateParseUtils.formatIso(_selectedDate);
+    final bySlotKey = <String, ProductionEntry>{};
+    for (final e in state.entries) {
+      if (e.isSample) continue;
+      if (DateParseUtils.formatIso(e.date) == selectedIso) {
+        bySlotKey[e.slotKey] = e;
+      }
+    }
     for (final s in _slots) {
-      final match = state.entries.where((e) =>
-          !e.isSample &&
-          DateParseUtils.isSameDay(e.date, _selectedDate) &&
-          e.khataName.toLowerCase() == s.khata.toLowerCase() &&
-          e.machineNo.toUpperCase() == s.machineNo.toUpperCase() &&
-          e.shift.toLowerCase() == s.shift.toLowerCase()).firstOrNull;
+      final match = bySlotKey['$selectedIso|${s.keyId}'];
       s.loadFromSaved(
         match,
         state.autoOperatorFor(s.khata, s.machineNo),
@@ -503,6 +506,10 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         const SingleActivator(LogicalKeyboardKey.keyM, alt: true): () => _toggleFocusedMeter(state),
         const SingleActivator(LogicalKeyboardKey.keyO, alt: true): () => _toggleFocusedBreakdown(state),
         const SingleActivator(LogicalKeyboardKey.keyP, alt: true): _toggleFocusedSample,
+        const SingleActivator(LogicalKeyboardKey.keyX, alt: true): () {
+          final slot = _focusedSlot.value;
+          if (slot != null && !slot.isLocked) _handleSwap(slot, state);
+        },
         const SingleActivator(LogicalKeyboardKey.keyE, alt: true): _editFocusedSlot,
         const SingleActivator(LogicalKeyboardKey.keyA, alt: true): () => setState(() => _shiftFilter = 'All'),
         const SingleActivator(LogicalKeyboardKey.keyD, alt: true): () => setState(() => _shiftFilter = AppStrings.shiftDay),
@@ -619,6 +626,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                   ShortcutHintItem(keys: 'Alt+M', label: 'Meter?', prefs: prefs),
                   ShortcutHintItem(keys: 'Alt+O', label: 'Off', prefs: prefs),
                   ShortcutHintItem(keys: 'Alt+P', label: 'Sample', prefs: prefs),
+                  ShortcutHintItem(keys: 'Alt+X', label: 'Swap', prefs: prefs),
                   ShortcutHintItem(keys: 'Alt+←/→', label: 'Prev/Next Date', prefs: prefs),
                 ],
               ),

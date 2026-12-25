@@ -62,21 +62,16 @@ class _RankingsScreenState extends State<RankingsScreen> {
     RankingColumnSpec(id: 'workday_rank', label: 'WorkDay Rank', flex: 3, centerAlign: true),
   ];
 
-  final Set<String> _enabledOpCols = {
-    'rank',
-    'perf',
-    'operator',
-    'working_days',
-    'day',
-    'night',
-    'shifts',
-    'off',
-    'total_stitch',
-    'stitch_day',
-    'day_avg',
-    'night_avg',
-    'total_amount',
-  };
+  late final Set<String> _enabledOpCols;
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = context.read<ProductionState>().prefs.rankingFields;
+    _enabledOpCols = Set<String>.from(
+      saved.isNotEmpty ? saved : AppPreferences.defaultRankingFields,
+    );
+  }
 
   @override
   void dispose() {
@@ -138,7 +133,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
     return parts.join(' • ');
   }
 
-  Future<void> _openFieldsDialog(AppPreferences prefs) async {
+  Future<void> _openFieldsDialog(ProductionState state, AppPreferences prefs) async {
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -179,6 +174,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                                 }
                               });
                               setState(() {});
+                              state.updatePreferences(state.prefs.copyWith(rankingFields: _enabledOpCols.toList()));
                             },
                     ),
                   );
@@ -191,9 +187,10 @@ class _RankingsScreenState extends State<RankingsScreen> {
                   setDlg(() {
                     _enabledOpCols
                       ..clear()
-                      ..addAll(['rank', 'perf', 'operator', 'working_days', 'day', 'night', 'shifts', 'off', 'total_stitch', 'stitch_day', 'day_avg', 'night_avg', 'total_amount']);
+                      ..addAll(AppPreferences.defaultRankingFields);
                   });
                   setState(() {});
+                  state.updatePreferences(state.prefs.copyWith(rankingFields: _enabledOpCols.toList()));
                 },
                 child: const Text('Reset Defaults'),
               ),
@@ -356,7 +353,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
         const SingleActivator(LogicalKeyboardKey.keyP, control: true): () => _openPdfPreview(report, prefs),
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.keyC, alt: true): () => _openFieldsDialog(prefs),
+        const SingleActivator(LogicalKeyboardKey.keyC, alt: true): () => _openFieldsDialog(state, prefs),
         const SingleActivator(LogicalKeyboardKey.keyR, alt: true): _resetFilters,
       },
       child: Column(
@@ -521,7 +518,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                 ],
                 if (_tab == 0)
                   OutlinedButton.icon(
-                    onPressed: () => _openFieldsDialog(prefs),
+                    onPressed: () => _openFieldsDialog(state, prefs),
                     icon: const Icon(Icons.view_column_rounded, size: 16),
                     label: Row(
                       mainAxisSize: MainAxisSize.min,

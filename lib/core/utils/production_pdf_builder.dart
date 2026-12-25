@@ -65,6 +65,34 @@ class PdfColumnConfig {
       showNotes: showNotes ?? this.showNotes,
     );
   }
+
+  Map<String, dynamic> toMap() => {
+        'frame': showFrame,
+        'tBreak': showTBreak,
+        'time': showTime,
+        'meterSwitch': showMeterSwitch,
+        'item': showItem,
+        'meter': showMeter,
+        'heads': showHeads,
+        'rate': showRate,
+        'off': showOff,
+        'sample': showSample,
+        'notes': showNotes,
+      };
+
+  factory PdfColumnConfig.fromMap(Map<String, dynamic> m) => PdfColumnConfig(
+        showFrame: m['frame'] as bool? ?? true,
+        showTBreak: m['tBreak'] as bool? ?? true,
+        showTime: m['time'] as bool? ?? true,
+        showMeterSwitch: m['meterSwitch'] as bool? ?? false,
+        showItem: m['item'] as bool? ?? true,
+        showMeter: m['meter'] as bool? ?? true,
+        showHeads: m['heads'] as bool? ?? true,
+        showRate: m['rate'] as bool? ?? true,
+        showOff: m['off'] as bool? ?? true,
+        showSample: m['sample'] as bool? ?? true,
+        showNotes: m['notes'] as bool? ?? true,
+      );
 }
 
 class PdfReportConfig {

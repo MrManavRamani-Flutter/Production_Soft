@@ -54,6 +54,12 @@ class AppDatabase {
     return openDatabase(
       dbPath,
       version: DbSchema.databaseVersion,
+      onConfigure: (db) async {
+        try {
+          await db.rawQuery('PRAGMA journal_mode = WAL');
+          await db.execute('PRAGMA synchronous = NORMAL');
+        } catch (_) {}
+      },
       onCreate: (db, _) => _createTables(db),
       onUpgrade: (db, _, __) => _createTables(db),
       onOpen: (db) => _createTables(db),
@@ -147,9 +153,21 @@ class AppDatabase {
         ${SettingsCols.borderRadius} REAL NOT NULL DEFAULT 8.0,
         ${SettingsCols.dateFormat} TEXT NOT NULL DEFAULT 'dd-MM-yyyy',
         ${SettingsCols.numberFormat} TEXT NOT NULL DEFAULT 'en_IN',
-        ${SettingsCols.editPin} TEXT NOT NULL DEFAULT '1234'
+        ${SettingsCols.editPin} TEXT NOT NULL DEFAULT '1234',
+        ${SettingsCols.rankingFields} TEXT DEFAULT '[]',
+        ${SettingsCols.pdfColumnsJson} TEXT DEFAULT ''
       )
     ''');
+
+    // Safely migrate existing app_settings tables missing v4 columns
+    final settingsInfo = await db.rawQuery('PRAGMA table_info(${DbTables.settings})');
+    final existingSettingsCols = settingsInfo.map((r) => (r['name'] ?? '').toString()).toSet();
+    if (!existingSettingsCols.contains(SettingsCols.rankingFields)) {
+      await db.execute("ALTER TABLE ${DbTables.settings} ADD COLUMN ${SettingsCols.rankingFields} TEXT DEFAULT '[]'");
+    }
+    if (!existingSettingsCols.contains(SettingsCols.pdfColumnsJson)) {
+      await db.execute("ALTER TABLE ${DbTables.settings} ADD COLUMN ${SettingsCols.pdfColumnsJson} TEXT DEFAULT ''");
+    }
 
     await db.execute('''
       CREATE TABLE IF NOT EXISTS ${DbTables.trash} (
@@ -394,7 +412,48 @@ class AppDatabase {
     if (machine.id == null) {
       return db.insert(DbTables.machines, map, conflictAlgorithm: ConflictAlgorithm.replace);
     }
-    await db.update(DbTables.machines, map, where: '${MachineCols.id} = ?', whereArgs: [machine.id]);
+    final oldRows = await db.query(
+      DbTables.machines,
+      where: '${MachineCols.id} = ?',
+      whereArgs: [machine.id],
+      limit: 1,
+    );
+    final opRows = await db.query(DbTables.operators);
+    await db.transaction((txn) async {
+      await txn.update(DbTables.machines, map, where: '${MachineCols.id} = ?', whereArgs: [machine.id]);
+      if (oldRows.isNotEmpty) {
+        final oldKhata = (oldRows.first[MachineCols.khataName] ?? '').toString().trim();
+        final oldNo = (oldRows.first[MachineCols.machineNo] ?? '').toString().trim().toUpperCase();
+        final newKhata = machine.khataName.trim();
+        final newNo = machine.machineNo.trim().toUpperCase();
+        if (oldKhata.isNotEmpty && oldNo.isNotEmpty && (oldKhata != newKhata || oldNo != newNo)) {
+          await txn.update(
+            DbTables.production,
+            {ProductionCols.khataName: newKhata, ProductionCols.machineNo: newNo},
+            where: 'LOWER(${ProductionCols.khataName}) = LOWER(?) AND UPPER(${ProductionCols.machineNo}) = ?',
+            whereArgs: [oldKhata, oldNo],
+          );
+          final oldKey = OperatorProfile.machineKey(oldKhata, oldNo).toLowerCase();
+          final newKey = OperatorProfile.machineKey(newKhata, newNo);
+          for (final r in opRows) {
+            final op = OperatorProfile.fromMap(r);
+            if (op.assignedMachines.any((k) => k.trim().toLowerCase() == oldKey)) {
+              final updated = op.assignedMachines
+                  .map((k) => k.trim().toLowerCase() == oldKey ? newKey : k)
+                  .toSet()
+                  .toList()
+                ..sort();
+              await txn.update(
+                DbTables.operators,
+                {OperatorCols.assignedMachines: jsonEncode(updated)},
+                where: '${OperatorCols.id} = ?',
+                whereArgs: [op.id],
+              );
+            }
+          }
+        }
+      }
+    });
     return machine.id!;
   }
 

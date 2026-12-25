@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
@@ -15,6 +17,7 @@ import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/app_text_field.dart';
+import '../../core/widgets/shortcut_badge.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 
@@ -41,6 +44,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   DateTime? _fromDate;
   DateTime? _toDate;
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
 
   late TextEditingController _headerTitleCtrl;
   late TextEditingController _headerSubCtrl;
@@ -73,12 +77,43 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     _headerSubCtrl = TextEditingController(text: 'Production Pulse | Khata-wise Production Report');
     _footerLeftCtrl = TextEditingController(text: 'Production Pulse | Precision Embroidery Management');
     _footerRightCtrl = TextEditingController(text: '');
+    if (prefs.pdfColumnsJson.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(prefs.pdfColumnsJson) as Map<String, dynamic>;
+        if (decoded['default'] is Map) {
+          _defaultCols = PdfColumnConfig.fromMap(Map<String, dynamic>.from(decoded['default'] as Map));
+        }
+        if (decoded['khatas'] is Map) {
+          final kMap = Map<String, dynamic>.from(decoded['khatas'] as Map);
+          for (final e in kMap.entries) {
+            if (e.value is Map) {
+              _khataCols[e.key] = PdfColumnConfig.fromMap(Map<String, dynamic>.from(e.value as Map));
+            }
+          }
+        }
+        if (decoded['rankingFields'] is List) {
+          _rankingFields
+            ..clear()
+            ..addAll((decoded['rankingFields'] as List).map((e) => e.toString()));
+        }
+      } catch (_) {}
+    }
+  }
+
+  void _persistPdfColumns(ProductionState state) {
+    final encoded = jsonEncode({
+      'default': _defaultCols.toMap(),
+      'khatas': {for (final e in _khataCols.entries) e.key: e.value.toMap()},
+      'rankingFields': _rankingFields.toList(),
+    });
+    state.updatePreferences(state.prefs.copyWith(pdfColumnsJson: encoded));
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
     _searchCtrl.dispose();
+    _searchFocus.dispose();
     _headerTitleCtrl.dispose();
     _headerSubCtrl.dispose();
     _footerLeftCtrl.dispose();
@@ -109,6 +144,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       }
       _previewVersion++;
     });
+    _persistPdfColumns(context.read<ProductionState>());
   }
 
   List<ProductionEntry> _filtered(ProductionState state) {
@@ -221,7 +257,18 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     final rows = _filtered(state);
     final colCfg = _activeEditingCols;
 
-    return Row(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
+          if (rows.isNotEmpty) _saveFinalPdf(rows, state);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
+          if (rows.isNotEmpty) _saveFinalPdf(rows, state);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
+      },
+      child: Row(
       children: [
         // Left Controls: Filters, Header/Footer, and Khata-wise Column Selector
         Container(
@@ -251,7 +298,14 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                     ElevatedButton.icon(
                       onPressed: rows.isEmpty ? null : () => _saveFinalPdf(rows, state),
                       icon: const Icon(Icons.download_rounded, size: 16),
-                      label: const Text('Save PDF'),
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Save PDF'),
+                          const SizedBox(width: 5),
+                          ShortcutBadge(ShortcutLabels.combo('S'), prefs: prefs, inverted: true),
+                        ],
+                      ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: accent,
                         foregroundColor: AppTheme.contrastText(accent),
@@ -297,9 +351,11 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                       Text('1. Data Filters (${rows.length} entries)', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
                       const SizedBox(height: 8),
                       AppTextField(
-                        label: 'Search M.No, Operator, D.No',
+                        label: 'Search M.No, Operator, D.No (Ctrl+F)',
                         controller: _searchCtrl,
+                        focusNode: _searchFocus,
                         prefs: prefs,
+                        prefixIcon: Icons.search_rounded,
                         onChanged: (_) => _triggerPreview(),
                       ),
                       const SizedBox(height: 8),
@@ -510,6 +566,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                                   }
                                   _previewVersion++;
                                 });
+                                _persistPdfColumns(state);
                               }),
                           ],
                         ),
@@ -653,6 +710,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
           ),
         ),
       ],
+    ),
     );
   }
 

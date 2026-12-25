@@ -10,6 +10,7 @@ import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/app_text_field.dart';
+import '../../core/widgets/grid_autocomplete_cell.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../core/widgets/time_colon_formatter.dart';
 import '../../models/production_entry.dart';
@@ -47,6 +48,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
   late bool _isBreakdown;
   late bool _isSample;
 
+  late final TextEditingController _operatorCtrl;
   late final TextEditingController _frameCtrl;
   late final TextEditingController _tBreakCtrl;
   late final TextEditingController _stitchCtrl;
@@ -56,6 +58,8 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
   late final TextEditingController _headsCtrl;
   late final TextEditingController _rateCtrl;
   late final TextEditingController _notesCtrl;
+  final FocusNode _operatorFocus = FocusNode();
+  int _defaultHeadsHint = 12;
 
   @override
   void initState() {
@@ -74,19 +78,23 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     _isSample = e?.isSample ?? false;
 
     final matchedM = machines.where((m) => m.machineNo == _machineNo).firstOrNull;
+    _defaultHeadsHint = matchedM?.headCapacity ?? state.prefs.defaultHeads;
+    _operatorCtrl = TextEditingController(text: _operator);
     _frameCtrl = TextEditingController(text: e?.frame ?? '');
     _tBreakCtrl = TextEditingController(text: e != null && e.threadBreakCount > 0 ? '${e.threadBreakCount}' : '');
     _stitchCtrl = TextEditingController(text: e != null && e.totalStitch > 0 ? '${e.totalStitch}' : '');
     _designCtrl = TextEditingController(text: e?.designNo ?? '');
     _timeCtrl = TextEditingController(text: e != null && e.embTime != '00:00' ? e.embTime : '');
     _meterCtrl = TextEditingController(text: e != null && e.meter > 0 ? e.meter.toString() : '');
-    _headsCtrl = TextEditingController(text: '${e?.heads ?? matchedM?.headCapacity ?? state.prefs.defaultHeads}');
-    _rateCtrl = TextEditingController(text: CalculationEngine.formatRate(e?.rate ?? state.prefs.defaultRate));
+    _headsCtrl = TextEditingController(text: e != null ? '${e.heads}' : '');
+    _rateCtrl = TextEditingController(text: e != null ? CalculationEngine.formatRate(e.rate) : '');
     _notesCtrl = TextEditingController(text: e?.notes ?? '');
   }
 
   @override
   void dispose() {
+    _operatorCtrl.dispose();
+    _operatorFocus.dispose();
     _frameCtrl.dispose();
     _tBreakCtrl.dispose();
     _stitchCtrl.dispose();
@@ -99,11 +107,17 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     super.dispose();
   }
 
+  int _effectiveHeads() =>
+      _headsCtrl.text.trim().isEmpty ? _defaultHeadsHint : (int.tryParse(_headsCtrl.text.trim()) ?? 0);
+
+  double _effectiveRate(ProductionState state) =>
+      _rateCtrl.text.trim().isEmpty ? state.prefs.defaultRate : (double.tryParse(_rateCtrl.text.trim()) ?? 0.0);
+
   CalculationResult _preview(ProductionState state) {
     return CalculationEngine.calculate(
       totalStitch: int.tryParse(_stitchCtrl.text.trim()) ?? 0,
-      rate: double.tryParse(_rateCtrl.text.trim()) ?? 0.0,
-      heads: int.tryParse(_headsCtrl.text.trim()) ?? 0,
+      rate: _effectiveRate(state),
+      heads: _effectiveHeads(),
       stitchDivider: state.prefs.stitchDivider,
       formulaMode: state.prefs.stitchFormulaMode,
       calculationMethod: _isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
@@ -113,11 +127,12 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
   }
 
   Future<void> _submit(ProductionState state) async {
+    _operator = _operatorCtrl.text.trim().toUpperCase();
     final stitch = _isBreakdown || _isMeter ? 0 : (int.tryParse(_stitchCtrl.text.trim()) ?? 0);
     final meter = _isBreakdown || !_isMeter ? 0.0 : (double.tryParse(_meterCtrl.text.trim()) ?? 0.0);
-    final heads = int.tryParse(_headsCtrl.text.trim()) ?? 0;
-    final rate = double.tryParse(_rateCtrl.text.trim()) ?? 0.0;
-    final tBreak = int.tryParse(_tBreakCtrl.text.trim()) ?? 0;
+    final heads = _effectiveHeads();
+    final rate = _effectiveRate(state);
+    final tBreak = _tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(_tBreakCtrl.text.trim()) ?? 0);
 
     if (!_isBreakdown) {
       if (_operator.trim().isEmpty) {
@@ -291,8 +306,9 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                           _khata = v;
                           if (ms.isNotEmpty && !ms.any((m) => m.machineNo == _machineNo)) {
                             _machineNo = ms.first.machineNo;
-                            _headsCtrl.text = '${ms.first.headCapacity}';
+                            _defaultHeadsHint = ms.first.headCapacity;
                             _operator = state.autoOperatorFor(v, _machineNo);
+                            _operatorCtrl.text = _operator;
                           }
                         });
                       },
@@ -310,8 +326,9 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                         final mObj = machineObjs.where((m) => m.machineNo == v).firstOrNull;
                         setState(() {
                           _machineNo = v;
-                          if (mObj != null) _headsCtrl.text = '${mObj.headCapacity}';
+                          if (mObj != null) _defaultHeadsHint = mObj.headCapacity;
                           _operator = state.autoOperatorFor(_khata, v);
+                          _operatorCtrl.text = _operator;
                         });
                       },
                     ),
@@ -336,15 +353,39 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                 children: [
                   Expanded(
                     flex: 2,
-                    child: AppDropdown<String>(
-                      label: AppStrings.colOperator,
-                      value: _operator.isEmpty ? '' : _operator,
-                      prefs: prefs,
-                      items: [
-                        const DropdownMenuItem(value: '', child: Text('Select Operator')),
-                        ...opList.map((o) => DropdownMenuItem(value: o, child: Text(o))),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppStrings.colOperator,
+                          style: TextStyle(
+                            fontSize: AppTheme.scaled(12, prefs),
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textSecondary(context, prefs),
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        GridAutocompleteCell(
+                          controller: _operatorCtrl,
+                          focusNode: _operatorFocus,
+                          enabled: true,
+                          prefs: prefs,
+                          options: opList,
+                          popupWidth: 260,
+                          openOnFocus: true,
+                          onNextField: () => FocusScope.of(context).nextFocus(),
+                          onPrevField: () => FocusScope.of(context).previousFocus(),
+                          onNextRow: () {},
+                          onPrevRow: () {},
+                          decoration: InputDecoration(
+                            hintText: 'Select / Type Operator',
+                            filled: true,
+                            fillColor: AppTheme.surfaceSubtle(context, prefs),
+                            contentPadding: AppTheme.cellPadding(prefs),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(prefs.borderRadius)),
+                          ),
+                        ),
                       ],
-                      onChanged: (v) => setState(() => _operator = v ?? ''),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -409,6 +450,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                     child: AppTextField(
                       label: AppStrings.colHeads,
                       controller: _headsCtrl,
+                      hintText: '$_defaultHeadsHint',
                       prefs: prefs,
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -420,6 +462,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                     child: AppTextField(
                       label: AppStrings.colRate,
                       controller: _rateCtrl,
+                      hintText: CalculationEngine.formatRate(prefs.defaultRate),
                       prefs: prefs,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       onChanged: (_) => setState(() {}),

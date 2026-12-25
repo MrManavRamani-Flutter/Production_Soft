@@ -46,12 +46,39 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   bool _showFilters = false;
   int _page = 1;
   int _rowsPerPage = 25;
+  int? _selectedRowIndex;
+  String _cachedReportSig = '';
+  ProductionAnalyticsReport? _cachedReport;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  Future<void> _deleteEntry(ProductionState state, ProductionEntry e) async {
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Delete Entry?',
+      message: 'Move ${e.machineNo} (${e.shift}) - ${DateParseUtils.formatDmy(e.date)} to Trash?',
+      confirmLabel: 'Delete',
+      confirmColor: AppTheme.dangerRed,
+    );
+    if (!ok) return;
+    await state.deleteEntry(e);
+    if (mounted) AppSnackBar.showInfo(context, message: AppStrings.msgDeleted);
+  }
+
+  ProductionAnalyticsReport _getReport(ProductionState state, List<ProductionEntry> rows) {
+    final sig = '${identityHashCode(state.entries)}|${rows.length}|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_perfFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|${_searchCtrl.text}';
+    if (_cachedReport != null && _cachedReportSig == sig) return _cachedReport!;
+    _cachedReportSig = sig;
+    _cachedReport = ProductionAnalytics.analyze(
+      rows,
+      knownOperators: state.activeOperators.map((o) => o.name).toList(),
+    );
+    return _cachedReport!;
   }
 
   List<ProductionEntry> _filtered(ProductionState state) {
@@ -104,10 +131,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     final sampleRows = rows.where((r) => r.isSample).toList();
     final totalStitches = realRows.fold<int>(0, (s, r) => s + r.totalStitch);
     final totalAmount = realRows.fold<double>(0.0, (s, r) => s + r.finalAmount);
-    final report = ProductionAnalytics.analyze(
-      rows,
-      knownOperators: state.activeOperators.map((o) => o.name).toList(),
-    );
+    final report = _getReport(state, rows);
 
     return CallbackShortcuts(
       bindings: {
@@ -124,14 +148,44 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
         const SingleActivator(LogicalKeyboardKey.keyF, alt: true): () => setState(() => _showFilters = !_showFilters),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+          if (_searchFocus.hasFocus || paged.isEmpty) return;
+          setState(() {
+            _selectedRowIndex = _selectedRowIndex == null
+                ? 0
+                : (_selectedRowIndex! + 1).clamp(0, paged.length - 1);
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+          if (_searchFocus.hasFocus || paged.isEmpty) return;
+          setState(() {
+            _selectedRowIndex = _selectedRowIndex == null
+                ? 0
+                : (_selectedRowIndex! - 1).clamp(0, paged.length - 1);
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.keyE, alt: true): () {
+          if (_selectedRowIndex != null && _selectedRowIndex! < paged.length) {
+            showDialog(context: context, builder: (_) => ProductionEntryDialog(existing: paged[_selectedRowIndex!]));
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.delete): () {
+          if (!_searchFocus.hasFocus && _selectedRowIndex != null && _selectedRowIndex! < paged.length) {
+            _deleteEntry(state, paged[_selectedRowIndex!]);
+          }
+        },
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_showFilters) setState(() => _showFilters = false);
+          if (_showFilters) {
+            setState(() => _showFilters = false);
+          } else if (_selectedRowIndex != null) {
+            setState(() => _selectedRowIndex = null);
+          }
         },
         const SingleActivator(LogicalKeyboardKey.pageUp): () {
-          if (safePage > 1) setState(() => _page = safePage - 1);
+          if (safePage > 1) setState(() { _page = safePage - 1; _selectedRowIndex = null; });
         },
         const SingleActivator(LogicalKeyboardKey.pageDown): () {
-          if (safePage < totalPages) setState(() => _page = safePage + 1);
+          if (safePage < totalPages) setState(() { _page = safePage + 1; _selectedRowIndex = null; });
         },
       },
       child: Stack(
@@ -264,6 +318,9 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                     Text('#1 Op: ${report.operatorRanks.first.operatorName}', style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.infoBlue, fontSize: AppTheme.scaled(11.5, prefs))),
                   if (sampleRows.isNotEmpty)
                     Text('Samples: ${sampleRows.length}', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.samplePurple, fontSize: AppTheme.scaled(12, prefs))),
+                  ShortcutHintItem(keys: '↑/↓', label: 'Select', prefs: prefs),
+                  ShortcutHintItem(keys: 'Alt+E', label: 'Edit', prefs: prefs),
+                  ShortcutHintItem(keys: 'Del', label: 'Delete', prefs: prefs),
                 ],
               ),
             ),
@@ -377,7 +434,10 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     int rowIdx,
   ) {
     final lowStitch = !e.isBreakdown && !e.isMeterMode && e.totalStitch > 0 && e.totalStitch < prefs.lowStitchThreshold;
-    final bg = rowIdx.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
+    final isSelected = _selectedRowIndex == rowIdx;
+    final bg = isSelected
+        ? accent.withValues(alpha: 0.12)
+        : (rowIdx.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35));
     final fs = AppTheme.scaled(11.5, prefs);
 
     Widget cell(String text, int flex, {TextAlign align = TextAlign.left, Color? color, FontWeight? weight, String? tooltip}) {
@@ -410,10 +470,15 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
       );
     }
 
-    return Container(
-      height: AppTheme.rowHeight(prefs),
-      color: bg,
-      child: Row(
+    return InkWell(
+      onTap: () => setState(() => _selectedRowIndex = rowIdx),
+      child: Container(
+        height: AppTheme.rowHeight(prefs),
+        decoration: BoxDecoration(
+          color: bg,
+          border: isSelected ? Border(left: BorderSide(color: accent, width: 3)) : null,
+        ),
+        child: Row(
         children: [
           cell('$srNo', 3, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
           cell(DateParseUtils.formatDmy(e.date), 7),
@@ -459,21 +524,10 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.delete_outline, size: 15, color: AppTheme.dangerRed),
-                    tooltip: AppStrings.btnDelete,
+                    tooltip: '${AppStrings.btnDelete} (Del)',
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                    onPressed: () async {
-                      final ok = await showConfirmDialog(
-                        context,
-                        title: 'Delete Entry?',
-                        message: 'Move ${e.machineNo} (${e.shift}) - ${DateParseUtils.formatDmy(e.date)} to Trash?',
-                        confirmLabel: 'Delete',
-                        confirmColor: AppTheme.dangerRed,
-                      );
-                      if (!ok) return;
-                      await state.deleteEntry(e);
-                      if (context.mounted) AppSnackBar.showInfo(context, message: AppStrings.msgDeleted);
-                    },
+                    onPressed: () => _deleteEntry(state, e),
                   ),
                 ],
               ),
@@ -481,6 +535,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 
