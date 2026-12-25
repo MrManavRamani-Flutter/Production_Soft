@@ -207,9 +207,7 @@ class BackupRestoreService {
         final m = Map<String, dynamic>.from(raw);
         var name = (m[KhataCols.name] ?? m['account_name'] ?? '').toString().trim();
         if (name.isEmpty) continue;
-        if (name == '250 Area Khatu') name = '250 Area';
-        if (name == '400 Area Khatu') name = '400 Area';
-        if (name == 'Beads Khatu') name = 'Beads';
+        name = DbSchema.canonicalKhataName(name);
         final khata = KhataAccount(
           name: name,
           area: (m[KhataCols.area] ?? '').toString().trim(),
@@ -234,7 +232,9 @@ class BackupRestoreService {
         final m = Map<String, dynamic>.from(raw);
         final mNo = (m[MachineCols.machineNo] ?? m['machineNo'] ?? '').toString().trim().toUpperCase();
         if (mNo.isEmpty) continue;
-        final khata = (m[MachineCols.khataName] ?? m['account_name'] ?? m['accountName'] ?? '').toString().trim();
+        final khata = DbSchema.canonicalKhataName(
+          (m[MachineCols.khataName] ?? m['account_name'] ?? m['accountName'] ?? '').toString(),
+        );
         final machine = MachineUnit(
           machineNo: mNo,
           name: (m[MachineCols.name] ?? mNo).toString().trim(),
@@ -268,10 +268,19 @@ class BackupRestoreService {
         }
         final name = (m[OperatorCols.name] ?? m['employee_name'] ?? '').toString().trim().toUpperCase();
         if (name.isEmpty) continue;
-        final op = OperatorProfile.fromMap({
+        final rawOp = OperatorProfile.fromMap({
           ...m,
           OperatorCols.name: name,
         });
+        final normalizedMachines = rawOp.assignedMachines.map((entry) {
+          final parts = entry.split('::');
+          if (parts.length == 2) {
+            return OperatorProfile.machineKey(DbSchema.canonicalKhataName(parts[0]), parts[1]);
+          }
+          return entry;
+        }).toSet().toList()
+          ..sort();
+        final op = rawOp.copyWith(assignedMachines: normalizedMachines);
         if (effectiveMerge) {
           final ex = await txn.query(DbTables.operators, where: 'UPPER(${OperatorCols.name}) = ?', whereArgs: [name]);
           if (ex.isNotEmpty) {
@@ -314,7 +323,9 @@ class BackupRestoreService {
       ])) {
         if (raw is! Map) continue;
         final m = Map<String, dynamic>.from(raw);
-        final khata = (m[ProductionCols.khataName] ?? m['account_name'] ?? m['accountName'] ?? '').toString().trim();
+        final khata = DbSchema.canonicalKhataName(
+          (m[ProductionCols.khataName] ?? m['account_name'] ?? m['accountName'] ?? '').toString(),
+        );
         final mNo = (m[ProductionCols.machineNo] ?? m['machineNo'] ?? '').toString().trim().toUpperCase();
         if (khata.isEmpty || mNo.isEmpty) continue;
 

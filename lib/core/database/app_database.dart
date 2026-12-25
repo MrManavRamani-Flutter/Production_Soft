@@ -170,6 +170,134 @@ class AppDatabase {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_prod_op ON ${DbTables.production}(${ProductionCols.operatorName})',
     );
+
+    await _normalizeAndMergeKhatas(db);
+  }
+
+  /// Ensures `400` / `400 Area` -> `400`, `250` / `250 Area` -> `250`, and `Beads Khatu` -> `Beads`
+  /// are merged cleanly across khatas, machines, operators, and production entries.
+  Future<void> _normalizeAndMergeKhatas(Database db) async {
+    final kRows = await db.query(
+      DbTables.khatas,
+      orderBy: '${KhataCols.displayOrder} ASC, ${KhataCols.id} ASC',
+    );
+    final needsKhataFix = kRows.any((r) {
+      final name = (r[KhataCols.name] ?? '').toString();
+      return DbSchema.canonicalKhataName(name) != name;
+    });
+
+    final mRows = await db.query(DbTables.machines);
+    final needsMachineFix = mRows.any((r) {
+      final k = (r[MachineCols.khataName] ?? '').toString();
+      return DbSchema.canonicalKhataName(k) != k;
+    });
+
+    final pRows = await db.rawQuery(
+      'SELECT DISTINCT ${ProductionCols.khataName} FROM ${DbTables.production}',
+    );
+    final needsProdFix = pRows.any((r) {
+      final k = (r[ProductionCols.khataName] ?? '').toString();
+      return DbSchema.canonicalKhataName(k) != k;
+    });
+
+    final oRows = await db.query(DbTables.operators);
+    final needsOpFix = oRows.any((r) {
+      final raw = (r[OperatorCols.assignedMachines] ?? '').toString();
+      return raw.toLowerCase().contains('area::') || raw.toLowerCase().contains('khatu::');
+    });
+
+    if (!needsKhataFix && !needsMachineFix && !needsProdFix && !needsOpFix) return;
+
+    await db.transaction((txn) async {
+      // 1. Merge Khatas
+      if (needsKhataFix) {
+        final keptByCanonical = <String, int>{};
+        for (final r in kRows) {
+          final id = (r[KhataCols.id] as num).toInt();
+          final rawName = (r[KhataCols.name] ?? '').toString();
+          final canonical = DbSchema.canonicalKhataName(rawName);
+          final key = canonical.toLowerCase();
+          if (!keptByCanonical.containsKey(key)) {
+            keptByCanonical[key] = id;
+            if (rawName != canonical) {
+              await txn.update(
+                DbTables.khatas,
+                {KhataCols.name: canonical},
+                where: '${KhataCols.id} = ?',
+                whereArgs: [id],
+              );
+            }
+          } else {
+            await txn.delete(DbTables.khatas, where: '${KhataCols.id} = ?', whereArgs: [id]);
+          }
+        }
+      }
+
+      // 2. Merge / Normalize Machines
+      if (needsMachineFix) {
+        final seenMachines = <String>{};
+        for (final r in mRows) {
+          final id = (r[MachineCols.id] as num).toInt();
+          final rawKhata = (r[MachineCols.khataName] ?? '').toString();
+          final canonical = DbSchema.canonicalKhataName(rawKhata);
+          final mNo = (r[MachineCols.machineNo] ?? '').toString().trim().toUpperCase();
+          final key = '${canonical.toLowerCase()}|$mNo';
+          if (seenMachines.add(key)) {
+            if (rawKhata != canonical) {
+              await txn.update(
+                DbTables.machines,
+                {MachineCols.khataName: canonical},
+                where: '${MachineCols.id} = ?',
+                whereArgs: [id],
+              );
+            }
+          } else {
+            await txn.delete(DbTables.machines, where: '${MachineCols.id} = ?', whereArgs: [id]);
+          }
+        }
+      }
+
+      // 3. Normalize Production Entries
+      if (needsProdFix) {
+        for (final r in pRows) {
+          final rawKhata = (r[ProductionCols.khataName] ?? '').toString();
+          final canonical = DbSchema.canonicalKhataName(rawKhata);
+          if (rawKhata != canonical) {
+            await txn.update(
+              DbTables.production,
+              {ProductionCols.khataName: canonical},
+              where: '${ProductionCols.khataName} = ?',
+              whereArgs: [rawKhata],
+            );
+          }
+        }
+      }
+
+      // 4. Normalize Operator Assigned Machines
+      if (needsOpFix) {
+        for (final r in oRows) {
+          final id = (r[OperatorCols.id] as num).toInt();
+          final op = OperatorProfile.fromMap(r);
+          final normalized = op.assignedMachines.map((m) {
+            final parts = m.split('::');
+            if (parts.length == 2) {
+              return OperatorProfile.machineKey(
+                DbSchema.canonicalKhataName(parts[0]),
+                parts[1],
+              );
+            }
+            return m;
+          }).toSet().toList()
+            ..sort();
+          await txn.update(
+            DbTables.operators,
+            {OperatorCols.assignedMachines: jsonEncode(normalized)},
+            where: '${OperatorCols.id} = ?',
+            whereArgs: [id],
+          );
+        }
+      }
+    });
   }
 
   /// Seeds real production data from bundled asset on first launch when DB is empty.

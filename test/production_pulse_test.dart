@@ -9,6 +9,8 @@ import 'package:production_pulse/core/utils/calculation_engine.dart';
 import 'package:production_pulse/core/utils/production_analytics.dart';
 import 'package:production_pulse/core/utils/production_pdf_builder.dart';
 import 'package:production_pulse/core/utils/rankings_pdf_builder.dart';
+import 'package:production_pulse/core/widgets/time_colon_formatter.dart';
+import 'package:production_pulse/core/widgets/upper_case_formatter.dart';
 import 'package:production_pulse/features/production/batch_matrix_screen.dart';
 import 'package:production_pulse/models/app_preferences.dart';
 import 'package:production_pulse/models/production_entry.dart';
@@ -338,6 +340,23 @@ void main() {
     );
     expect(pdfBytes.length, greaterThan(500));
     expect(String.fromCharCodes(pdfBytes.sublist(0, 4)), '%PDF');
+  });
+
+  test('Khata merge normalizes 400 Area & 250 Area into 3 Khatas, plus TimeColon & UpperCase formatters', () async {
+    final state = ProductionState();
+    await state.initialize();
+
+    final khataNames = state.khatas.map((k) => k.name).toList();
+    expect(khataNames.length, 3);
+    expect(khataNames, containsAll(['Beads', '400', '250']));
+
+    const timeFmt = TimeColonFormatter();
+    final t1 = timeFmt.formatEditUpdate(TextEditingValue.empty, const TextEditingValue(text: '1030'));
+    expect(t1.text, '10:30');
+
+    const upperFmt = UpperCaseTextFormatter();
+    final u1 = upperFmt.formatEditUpdate(TextEditingValue.empty, const TextEditingValue(text: 'd-901 note'));
+    expect(u1.text, 'D-901 NOTE');
   });
 }
 

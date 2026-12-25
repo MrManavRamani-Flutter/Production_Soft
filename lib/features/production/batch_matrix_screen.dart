@@ -232,19 +232,19 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         machineNo: slot.machineNo,
         shift: slot.shift,
         operatorName: slot.operatorCtrl.text.trim().isEmpty ? 'NONE' : slot.operatorCtrl.text.trim().toUpperCase(),
-        frame: slot.isBreakdown ? '' : slot.frameCtrl.text.trim(),
+        frame: slot.isBreakdown ? '' : slot.frameCtrl.text.trim().toUpperCase(),
         threadBreakCount: slot.isBreakdown ? 0 : tBreak,
         totalStitch: stitch,
-        designNo: slot.isBreakdown ? '' : slot.designCtrl.text.trim(),
+        designNo: slot.isBreakdown ? '' : slot.designCtrl.text.trim().toUpperCase(),
         embTime: slot.timeCtrl.text.trim().isEmpty ? '00:00' : slot.timeCtrl.text.trim(),
         calculationMethod: slot.isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
         meter: meter,
-        itemType: slot.itemCtrl.text.trim().toLowerCase() == 'none' ? '' : slot.itemCtrl.text.trim(),
+        itemType: slot.itemCtrl.text.trim().toLowerCase() == 'none' ? '' : slot.itemCtrl.text.trim().toUpperCase(),
         heads: heads,
         rate: rate,
         isBreakdown: slot.isBreakdown,
         isSample: slot.isSample,
-        notes: slot.isBreakdown && slot.notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : slot.notesCtrl.text.trim(),
+        notes: slot.isBreakdown && slot.notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : slot.notesCtrl.text.trim().toUpperCase(),
       ));
       if (!mounted) return true;
       _syncFromProvider();

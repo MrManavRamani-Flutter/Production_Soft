@@ -190,20 +190,20 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
       khataName: _khata,
       machineNo: _machineNo,
       shift: _shift,
-      operatorName: _isBreakdown && _operator.isEmpty ? 'NONE' : _operator,
-      frame: _isBreakdown ? '' : _frameCtrl.text.trim(),
+      operatorName: _isBreakdown && _operator.isEmpty ? 'NONE' : _operator.toUpperCase(),
+      frame: _isBreakdown ? '' : _frameCtrl.text.trim().toUpperCase(),
       threadBreakCount: _isBreakdown ? 0 : tBreak,
       totalStitch: stitch,
-      designNo: _isBreakdown ? '' : _designCtrl.text.trim(),
+      designNo: _isBreakdown ? '' : _designCtrl.text.trim().toUpperCase(),
       embTime: _timeCtrl.text.trim().isEmpty ? '00:00' : _timeCtrl.text.trim(),
       calculationMethod: _isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
       meter: meter,
-      itemType: _itemType == 'None' ? '' : _itemType,
+      itemType: _itemType == 'None' ? '' : _itemType.toUpperCase(),
       heads: heads,
       rate: rate,
       isBreakdown: _isBreakdown,
       isSample: _isSample,
-      notes: _isBreakdown && _notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : _notesCtrl.text.trim(),
+      notes: _isBreakdown && _notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : _notesCtrl.text.trim().toUpperCase(),
     );
 
     if (widget.existing != null) {
@@ -353,6 +353,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                       label: AppStrings.colDesignNo,
                       controller: _designCtrl,
                       prefs: prefs,
+                      uppercase: true,
                       onChanged: (val) {
                         final match = state.latestForDesign(val, khata: _khata, machineNo: _machineNo);
                         if (match != null && widget.existing == null) {
@@ -364,7 +365,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Expanded(child: AppTextField(label: AppStrings.colFrame, controller: _frameCtrl, prefs: prefs)),
+                  Expanded(child: AppTextField(label: AppStrings.colFrame, controller: _frameCtrl, prefs: prefs, uppercase: true)),
                   const SizedBox(width: 10),
                   Expanded(
                     child: AppTextField(
@@ -454,6 +455,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                       label: AppStrings.colNotes,
                       controller: _notesCtrl,
                       prefs: prefs,
+                      uppercase: true,
                       textInputAction: TextInputAction.done,
                       onFieldSubmitted: (_) => _submit(state),
                     ),

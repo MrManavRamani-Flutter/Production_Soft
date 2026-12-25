@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/app_preferences.dart';
 import '../theme/app_theme.dart';
+import 'upper_case_formatter.dart';
 
 /// Stateful focus-safe text field respecting live [AppPreferences] sizing and radius.
 class AppTextField extends StatefulWidget {
@@ -15,6 +16,7 @@ class AppTextField extends StatefulWidget {
   final String? Function(String?)? validator;
   final ValueChanged<String>? onChanged;
   final bool readOnly;
+  final bool uppercase;
   final FocusNode? focusNode;
   final TextInputAction textInputAction;
   final ValueChanged<String>? onFieldSubmitted;
@@ -31,6 +33,7 @@ class AppTextField extends StatefulWidget {
     this.validator,
     this.onChanged,
     this.readOnly = false,
+    this.uppercase = false,
     this.focusNode,
     this.textInputAction = TextInputAction.next,
     this.onFieldSubmitted,
@@ -68,7 +71,10 @@ class _AppTextFieldState extends State<AppTextField> {
             readOnly: widget.readOnly,
             keyboardType: widget.keyboardType,
             textInputAction: widget.textInputAction,
-            inputFormatters: widget.inputFormatters,
+            inputFormatters: [
+              if (widget.uppercase) const UpperCaseTextFormatter(),
+              ...?widget.inputFormatters,
+            ],
             validator: widget.validator,
             onChanged: widget.onChanged,
             onFieldSubmitted: widget.onFieldSubmitted ?? (_) => FocusScope.of(context).nextFocus(),

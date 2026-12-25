@@ -4,6 +4,7 @@ import '../../../core/constants/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/shortcut_badge.dart';
 import '../../../core/widgets/time_colon_formatter.dart';
+import '../../../core/widgets/upper_case_formatter.dart';
 import '../../../models/app_preferences.dart';
 import '../../../providers/production_state.dart';
 import 'matrix_slot.dart';
@@ -179,10 +180,10 @@ class MatrixSlotRow extends StatelessWidget {
                 Expanded(flex: 5, child: Text(slot.machineNo, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(12, prefs)))),
                 Expanded(flex: 4, child: Text(slot.shift, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: AppTheme.scaled(12, prefs)))),
                 _operatorGridField(context, rowIdx, enabled: !locked, prefs: prefs),
-                _gridField(rowIdx, 1, slot.frameCtrl, slot.focusNodes[1], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs),
+                _gridField(rowIdx, 1, slot.frameCtrl, slot.focusNodes[1], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs, uppercase: true),
                 _gridField(rowIdx, 2, slot.tBreakCtrl, slot.focusNodes[2], 5, enabled: !locked && !slot.isBreakdown, digitsOnly: true, prefs: prefs),
                 _gridField(rowIdx, 3, slot.stitchCtrl, slot.focusNodes[3], 7, enabled: !locked && !slot.isBreakdown && !slot.isMeter, digitsOnly: true, prefs: prefs),
-                _gridField(rowIdx, 4, slot.designCtrl, slot.focusNodes[4], 6, enabled: !locked && !slot.isBreakdown, prefs: prefs),
+                _gridField(rowIdx, 4, slot.designCtrl, slot.focusNodes[4], 6, enabled: !locked && !slot.isBreakdown, prefs: prefs, uppercase: true),
                 _gridField(rowIdx, 5, slot.timeCtrl, slot.focusNodes[5], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs, extraFormatters: const [TimeColonFormatter()]),
                 Expanded(
                   flex: 4,
@@ -201,7 +202,7 @@ class MatrixSlotRow extends StatelessWidget {
                     ),
                   ),
                 ),
-                _gridField(rowIdx, 6, slot.itemCtrl, slot.focusNodes[6], 6, enabled: !locked, prefs: prefs),
+                _gridField(rowIdx, 6, slot.itemCtrl, slot.focusNodes[6], 6, enabled: !locked, prefs: prefs, uppercase: true),
                 _gridField(rowIdx, 7, slot.meterCtrl, slot.focusNodes[7], 5, enabled: !locked && !slot.isBreakdown && slot.isMeter, prefs: prefs),
                 _gridField(rowIdx, 8, slot.headsCtrl, slot.focusNodes[8], 4, enabled: !locked, digitsOnly: true, prefs: prefs),
                 _gridField(rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 5, enabled: !locked, prefs: prefs),
@@ -244,7 +245,7 @@ class MatrixSlotRow extends StatelessWidget {
                           },
                   ),
                 ),
-                _gridField(rowIdx, 10, slot.notesCtrl, slot.focusNodes[10], 8, enabled: !locked, prefs: prefs),
+                _gridField(rowIdx, 10, slot.notesCtrl, slot.focusNodes[10], 8, enabled: !locked, prefs: prefs, uppercase: true),
                 _actionColumn(context, rowIdx, locked, prefs, accent),
               ],
             ),
@@ -424,6 +425,7 @@ class MatrixSlotRow extends StatelessWidget {
                 controller: ctrl,
                 focusNode: node,
                 enabled: enabled,
+                inputFormatters: const [UpperCaseTextFormatter()],
                 onChanged: (_) => dismissed = false,
                 style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
                 decoration: const InputDecoration(
@@ -485,10 +487,12 @@ class MatrixSlotRow extends StatelessWidget {
     required bool enabled,
     required AppPreferences prefs,
     bool digitsOnly = false,
+    bool uppercase = false,
     List<TextInputFormatter>? extraFormatters,
   }) {
     final formatters = <TextInputFormatter>[
       if (digitsOnly) FilteringTextInputFormatter.digitsOnly,
+      if (uppercase) const UpperCaseTextFormatter(),
       ...?extraFormatters,
     ];
     return Expanded(

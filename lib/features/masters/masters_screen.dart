@@ -399,7 +399,8 @@ class _MastersScreenState extends State<MastersScreen> {
             ExcelColumnDef('#', 2, TextAlign.center),
             ExcelColumnDef('Rank', 3, TextAlign.center),
             ExcelColumnDef('Operator Name', 7, TextAlign.left),
-            ExcelColumnDef('Assigned Machines', 9, TextAlign.left),
+            ExcelColumnDef('Assigned Machines', 8, TextAlign.left),
+            ExcelColumnDef('Status', 3, TextAlign.center),
             ExcelColumnDef('Present Days', 4, TextAlign.center),
             ExcelColumnDef('Day', 3, TextAlign.center),
             ExcelColumnDef('Night', 3, TextAlign.center),
@@ -429,8 +430,15 @@ class _MastersScreenState extends State<MastersScreen> {
                       cells: [
                         ExcelCellData('${i + 1}', 2, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
                         ExcelCellData(att != null && att.totalShifts > 0 ? '#${att.rank}' : '-', 3, align: TextAlign.center, color: AppTheme.warningAmber, weight: FontWeight.bold),
-                        ExcelCellData(o.name, 7, weight: FontWeight.bold, color: AppTheme.infoBlue),
-                        ExcelCellData(o.assignedMachines.isEmpty ? 'All' : o.assignedMachines.join(', '), 9),
+                        ExcelCellData(o.name, 7, weight: FontWeight.bold, color: o.isActive ? AppTheme.infoBlue : AppTheme.textSecondary(context, prefs)),
+                        ExcelCellData(o.assignedMachines.isEmpty ? 'All' : o.assignedMachines.join(', '), 8),
+                        ExcelCellData(
+                          o.isActive ? 'ACTIVE' : 'INACTIVE',
+                          3,
+                          align: TextAlign.center,
+                          color: o.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
+                          weight: FontWeight.bold,
+                        ),
                         ExcelCellData('${att?.presentDays ?? 0}', 4, align: TextAlign.center, color: AppTheme.infoBlue, weight: FontWeight.w600),
                         ExcelCellData('${att?.dayShifts ?? 0}', 3, align: TextAlign.center),
                         ExcelCellData('${att?.nightShifts ?? 0}', 3, align: TextAlign.center),
@@ -438,20 +446,59 @@ class _MastersScreenState extends State<MastersScreen> {
                         ExcelCellData(att != null && att.totalShifts > 0 ? fmt.format(att.avgStitch.round()) : '-', 5, align: TextAlign.right),
                         ExcelCellData(att != null && att.totalAmount > 0 ? '₹${NumberFormat('#,##,##0.00').format(att.totalAmount)}' : '-', 5, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
                       ],
-                      trailing: _actionCell(
-                        context,
-                        border,
-                        onEdit: () => _openOperatorDialog(context, state, existing: o),
-                        onDelete: () async {
-                          final ok = await showConfirmDialog(
-                            context,
-                            title: 'Delete Operator?',
-                            message: 'Delete operator "${o.name}"?',
-                            confirmLabel: 'Delete',
-                            confirmColor: AppTheme.dangerRed,
-                          );
-                          if (ok && o.id != null) await state.deleteOperator(o.id!);
-                        },
+                      trailing: Expanded(
+                        flex: 4,
+                        child: Container(
+                          height: double.infinity,
+                          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6))),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              IconButton(
+                                tooltip: o.isActive ? 'Deactivate Operator' : 'Activate Operator',
+                                icon: Icon(
+                                  o.isActive ? Icons.toggle_on_rounded : Icons.toggle_off_outlined,
+                                  size: 20,
+                                  color: o.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
+                                ),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                onPressed: () async {
+                                  await state.saveOperator(o.copyWith(isActive: !o.isActive));
+                                  if (context.mounted) {
+                                    AppSnackBar.showInfo(
+                                      context,
+                                      message: '${o.name} marked ${!o.isActive ? 'ACTIVE' : 'INACTIVE'}.',
+                                    );
+                                  }
+                                },
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.edit_outlined, size: 16),
+                                tooltip: AppStrings.btnEdit,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                onPressed: () => _openOperatorDialog(context, state, existing: o),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline, size: 16, color: AppTheme.dangerRed),
+                                tooltip: AppStrings.btnDelete,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                onPressed: () async {
+                                  final ok = await showConfirmDialog(
+                                    context,
+                                    title: 'Delete Operator?',
+                                    message: 'Delete operator "${o.name}"?',
+                                    confirmLabel: 'Delete',
+                                    confirmColor: AppTheme.dangerRed,
+                                  );
+                                  if (ok && o.id != null) await state.deleteOperator(o.id!);
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     );
                   },
@@ -578,13 +625,13 @@ class _MastersScreenState extends State<MastersScreen> {
                     prefs: state.prefs,
                   ),
                   const SizedBox(height: 10),
-                  AppTextField(label: 'Machine No. (e.g. M-01)', controller: noCtrl, prefs: state.prefs),
+                  AppTextField(label: 'Machine No. (e.g. M-01)', controller: noCtrl, prefs: state.prefs, uppercase: true),
                   const SizedBox(height: 10),
-                  AppTextField(label: 'Machine Name', controller: nameCtrl, prefs: state.prefs),
+                  AppTextField(label: 'Machine Name', controller: nameCtrl, prefs: state.prefs, uppercase: true),
                   const SizedBox(height: 10),
                   AppTextField(label: 'Head Capacity', controller: headsCtrl, prefs: state.prefs, keyboardType: TextInputType.number),
                   const SizedBox(height: 10),
-                  AppTextField(label: 'Default Operator', controller: opCtrl, prefs: state.prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
+                  AppTextField(label: 'Default Operator', controller: opCtrl, prefs: state.prefs, uppercase: true, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
                 ],
               ),
             ),
@@ -602,6 +649,13 @@ class _MastersScreenState extends State<MastersScreen> {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
     final selected = <String>{...?existing?.assignedMachines};
+    bool isActive = existing?.isActive ?? true;
+
+    // Group machines by Khata for a compact, organized machine-assignment UI
+    final byKhata = <String, List<MachineUnit>>{};
+    for (final m in state.machines) {
+      byKhata.putIfAbsent(m.khataName, () => []).add(m);
+    }
 
     Future<void> save(BuildContext ctx) async {
       if (nameCtrl.text.trim().isEmpty) return;
@@ -619,6 +673,7 @@ class _MastersScreenState extends State<MastersScreen> {
         name: nameCtrl.text.trim().toUpperCase(),
         phone: phoneCtrl.text.trim(),
         assignedMachines: selected.toList()..sort(),
+        isActive: isActive,
       ));
       if (ctx.mounted) Navigator.pop(ctx);
       if (context.mounted) AppSnackBar.showSuccess(context, message: 'Operator saved.');
@@ -636,30 +691,108 @@ class _MastersScreenState extends State<MastersScreen> {
           child: AlertDialog(
             title: Text(existing == null ? 'Add Operator' : 'Edit Operator'),
             content: SizedBox(
-              width: 440,
+              width: 500,
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    AppTextField(label: 'Operator Name', controller: nameCtrl, prefs: state.prefs),
-                    const SizedBox(height: 10),
-                    AppTextField(label: 'Phone', controller: phoneCtrl, prefs: state.prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
-                    const SizedBox(height: 12),
-                    const Text('Assign Khata Machines:', style: TextStyle(fontWeight: FontWeight.bold)),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: AppTextField(label: 'Operator Name', controller: nameCtrl, prefs: state.prefs, uppercase: true),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: AppTextField(label: 'Phone', controller: phoneCtrl, prefs: state.prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(isActive ? 'Operator Status: ACTIVE' : 'Operator Status: INACTIVE', style: TextStyle(fontWeight: FontWeight.bold, color: isActive ? AppTheme.successGreen : AppTheme.dangerRed)),
+                      value: isActive,
+                      onChanged: (v) => setLocal(() => isActive = v),
+                    ),
+                    const Divider(height: 12),
+                    Row(
+                      children: [
+                        const Text('Assign Khata Machines', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        const Spacer(),
+                        Text('${selected.length} selected', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, state.prefs))),
+                        const SizedBox(width: 8),
+                        if (selected.isNotEmpty)
+                          TextButton(
+                            onPressed: () => setLocal(selected.clear),
+                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                            child: const Text('Clear All'),
+                          ),
+                      ],
+                    ),
                     const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: state.machines.map((m) {
-                        final key = OperatorProfile.machineKey(m.khataName, m.machineNo);
-                        final isOn = selected.contains(key);
-                        return FilterChip(
-                          label: Text('${m.khataName}: ${m.machineNo}'),
-                          selected: isOn,
-                          onSelected: (v) => setLocal(() => v ? selected.add(key) : selected.remove(key)),
-                        );
-                      }).toList(),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 230),
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: byKhata.entries.map((entry) {
+                          final keys = entry.value.map((m) => OperatorProfile.machineKey(m.khataName, m.machineNo)).toList();
+                          final count = keys.where(selected.contains).length;
+                          final accent = AppTheme.parseColor(state.prefs.accentColorHex);
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: AppTheme.surfaceSubtle(context, state.prefs),
+                              borderRadius: BorderRadius.circular(state.prefs.borderRadius),
+                              border: Border.all(color: AppTheme.border(context, state.prefs)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text('${entry.key} ($count/${entry.value.length})', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: accent)),
+                                    const Spacer(),
+                                    InkWell(
+                                      onTap: () => setLocal(() => selected.addAll(keys)),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        child: Text('All', style: TextStyle(fontSize: 11, color: accent, fontWeight: FontWeight.w600)),
+                                      ),
+                                    ),
+                                    InkWell(
+                                      onTap: () => setLocal(() => selected.removeAll(keys)),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        child: Text('Clear', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, state.prefs))),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 5,
+                                  runSpacing: 5,
+                                  children: entry.value.map((m) {
+                                    final key = OperatorProfile.machineKey(m.khataName, m.machineNo);
+                                    final isOn = selected.contains(key);
+                                    return FilterChip(
+                                      label: Text(m.machineNo, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                      selected: isOn,
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      onSelected: (v) => setLocal(() => v ? selected.add(key) : selected.remove(key)),
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
                     ),
                   ],
                 ),

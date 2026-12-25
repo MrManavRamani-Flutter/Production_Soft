@@ -2,8 +2,17 @@
 /// Every table name, column name, and backup key is defined here as a constant
 /// so no raw string literals are duplicated across models, DAOs, or backup logic.
 abstract final class DbSchema {
-  static const int databaseVersion = 2;
+  static const int databaseVersion = 3;
   static const String databaseFileName = 'production_pulse.db';
+
+  /// Merges legacy Khata variants (`400 Area` -> `400`, `250 Area` -> `250`, `Beads Khatu` -> `Beads`).
+  static String canonicalKhataName(String raw) {
+    final n = raw.trim().toLowerCase();
+    if (n == 'beads' || n == 'beads khatu') return 'Beads';
+    if (n == '400' || n == '400 area' || n == '400 area khatu') return '400';
+    if (n == '250' || n == '250 area' || n == '250 area khatu') return '250';
+    return raw.trim();
+  }
 }
 
 abstract final class DbTables {
