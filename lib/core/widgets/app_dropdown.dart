@@ -22,6 +22,8 @@ class AppDropdown<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final border = AppTheme.border(context, prefs);
+    final hasMatch = items.any((item) => item.value == value);
+    final safeValue = hasMatch ? value : (items.isNotEmpty ? items.first.value : value);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -37,8 +39,8 @@ class AppDropdown<T> extends StatelessWidget {
           const SizedBox(height: 5),
         ],
         DropdownButtonFormField<T>(
-          key: ValueKey(value),
-          initialValue: value,
+          key: ValueKey(safeValue),
+          initialValue: safeValue,
           items: items,
           onChanged: onChanged,
           isExpanded: true,

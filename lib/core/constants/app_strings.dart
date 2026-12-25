@@ -5,7 +5,8 @@ abstract final class AppStrings {
   // App Identity
   static const String appTitle = 'Production Pulse';
   static const String appTagline = 'Precision Embroidery Production Calculation';
-  static const String versionLabel = 'v1.0.0';
+  static const String appVersion = '1.2.0';
+  static const String versionLabel = 'v1.2.0';
 
   // Navigation & Tabs
   static const String navSheet = 'Production Sheet';

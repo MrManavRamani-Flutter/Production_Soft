@@ -6,9 +6,11 @@ import 'package:provider/provider.dart';
 import 'package:production_pulse/core/database/app_database.dart';
 import 'package:production_pulse/core/database/backup_restore_service.dart';
 import 'package:production_pulse/core/utils/calculation_engine.dart';
+import 'package:production_pulse/core/utils/hotkey_catalog.dart';
 import 'package:production_pulse/core/utils/production_analytics.dart';
 import 'package:production_pulse/core/utils/production_pdf_builder.dart';
 import 'package:production_pulse/core/utils/rankings_pdf_builder.dart';
+import 'package:production_pulse/core/widgets/app_dropdown.dart';
 import 'package:production_pulse/core/widgets/time_colon_formatter.dart';
 import 'package:production_pulse/core/widgets/upper_case_formatter.dart';
 import 'package:production_pulse/features/production/batch_matrix_screen.dart';
@@ -468,6 +470,52 @@ void main() {
     expect(state.khatas.first.name, '400');
     expect(state.entries.first.totalStitch, 425000);
     expect(state.entries.first.khataName, '400');
+  });
+
+  test('HotkeyCatalog resolves custom hotkeys, detects conflicts, and persists through DB v5 & Backup', () async {
+    final state = ProductionState();
+    await state.initialize();
+
+    final custom = HotkeyBinding(keyId: LogicalKeyboardKey.f9.keyId, ctrl: true);
+    final encoded = HotkeyCatalog.encodeJsonMap({HotkeyCatalog.matrixSaveAll: custom});
+    await state.updatePreferences(state.prefs.copyWith(hotkeysJson: encoded));
+    await state.reloadAll();
+
+    expect(HotkeyCatalog.resolve(state.prefs, HotkeyCatalog.matrixSaveAll).sameAs(custom), isTrue);
+    expect(HotkeyCatalog.label(state.prefs, HotkeyCatalog.matrixSaveAll), 'Ctrl+F9');
+
+    // Conflict check: assigning same key to another Data Entry action detects conflict
+    final conflict = HotkeyCatalog.findConflict(state.prefs, HotkeyCatalog.matrixMeter, custom);
+    expect(conflict?.id, HotkeyCatalog.matrixSaveAll);
+
+    // Backup & Restore preserves hotkeysJson
+    final exported = await state.backupService.exportBackupJson();
+    await state.updatePreferences(state.prefs.copyWith(hotkeysJson: '{}'));
+    expect(state.prefs.hotkeysMap, isEmpty);
+
+    await state.restoreBackupJson(exported, merge: false);
+    expect(HotkeyCatalog.resolve(state.prefs, HotkeyCatalog.matrixSaveAll).sameAs(custom), isTrue);
+  });
+
+  testWidgets('AppDropdown safely falls back when value is missing from items', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AppDropdown<String>(
+            label: 'Khata',
+            value: 'DELETED_KHATA',
+            prefs: const AppPreferences(),
+            items: const [
+              DropdownMenuItem(value: 'Beads', child: Text('Beads')),
+              DropdownMenuItem(value: '400', child: Text('400')),
+            ],
+            onChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('Beads'), findsOneWidget);
   });
 }
 

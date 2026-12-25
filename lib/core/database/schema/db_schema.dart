@@ -2,7 +2,7 @@
 /// Every table name, column name, and backup key is defined here as a constant
 /// so no raw string literals are duplicated across models, DAOs, or backup logic.
 abstract final class DbSchema {
-  static const int databaseVersion = 4;
+  static const int databaseVersion = 5;
   static const String databaseFileName = 'production_pulse.db';
 
   /// Merges legacy Khata variants (`400 Area` -> `400`, `250 Area` -> `250`, `Beads Khatu` -> `Beads`).
@@ -122,13 +122,14 @@ abstract final class SettingsCols {
   static const String editPin = 'edit_pin';
   static const String rankingFields = 'ranking_fields';
   static const String pdfColumnsJson = 'pdf_columns_json';
+  static const String hotkeysJson = 'hotkeys_json';
 
   static const Set<String> all = {
     id, companyName, currencySymbol, stitchDivider, stitchFormulaMode,
     defaultRate, defaultHeads, availableRates, availableHeads, designItems,
     lowStitchThreshold, themeMode, accentColorHex, fontScale, uiDensity,
     borderRadius, dateFormat, numberFormat, editPin, rankingFields,
-    pdfColumnsJson,
+    pdfColumnsJson, hotkeysJson,
   };
 }
 

@@ -1,16 +1,17 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/hotkey_catalog.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/app_text_field.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../providers/production_state.dart';
+import 'hotkey_settings_screen.dart';
 
 /// Upgraded Theme & Settings Studio with 9 curated themes, live global font scaling,
 /// density/radius/accent controls, and instant auto-save (no Save button needed).
@@ -123,11 +124,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
 
+    final bindings = <ShortcutActivator, VoidCallback>{};
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.settingsReset, () => _resetDefaults(state));
+
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyR, control: true): () => _resetDefaults(state),
-        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): () => _resetDefaults(state),
-      },
+      bindings: bindings,
       child: Column(
       children: [
         // Top Header Bar
@@ -165,6 +166,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               const Spacer(),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const HotkeySettingsScreen()),
+                ),
+                icon: const Icon(Icons.keyboard_command_key_rounded, size: 16),
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Hotkeys Manager'),
+                    const SizedBox(width: 6),
+                    ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.globalHotkeys), prefs: prefs, inverted: true),
+                  ],
+                ),
+                style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
+              ),
+              const SizedBox(width: 10),
               OutlinedButton.icon(
                 onPressed: () => _resetDefaults(state),
                 icon: const Icon(Icons.restart_alt_rounded, size: 16),
@@ -173,7 +190,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [
                     const Text(AppStrings.btnResetDefaults),
                     const SizedBox(width: 6),
-                    ShortcutBadge(ShortcutLabels.combo('R'), prefs: prefs),
+                    ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.settingsReset), prefs: prefs),
                   ],
                 ),
               ),

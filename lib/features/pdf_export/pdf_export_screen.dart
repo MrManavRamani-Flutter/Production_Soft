@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_parse_utils.dart';
+import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/utils/production_pdf_builder.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
@@ -257,17 +257,14 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     final rows = _filtered(state);
     final colCfg = _activeEditingCols;
 
+    final bindings = <ShortcutActivator, VoidCallback>{};
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.pdfSave, () {
+      if (rows.isNotEmpty) _saveFinalPdf(rows, state);
+    });
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.pdfSearch, _searchFocus.requestFocus);
+
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
-          if (rows.isNotEmpty) _saveFinalPdf(rows, state);
-        },
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
-          if (rows.isNotEmpty) _saveFinalPdf(rows, state);
-        },
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
-      },
+      bindings: bindings,
       child: Row(
       children: [
         // Left Controls: Filters, Header/Footer, and Khata-wise Column Selector
@@ -303,7 +300,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                         children: [
                           const Text('Save PDF'),
                           const SizedBox(width: 5),
-                          ShortcutBadge(ShortcutLabels.combo('S'), prefs: prefs, inverted: true),
+                          ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSave), prefs: prefs, inverted: true),
                         ],
                       ),
                       style: ElevatedButton.styleFrom(
@@ -351,7 +348,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                       Text('1. Data Filters (${rows.length} entries)', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
                       const SizedBox(height: 8),
                       AppTextField(
-                        label: 'Search M.No, Operator, D.No (Ctrl+F)',
+                        label: 'Search M.No, Operator, D.No (${HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSearch)})',
                         controller: _searchCtrl,
                         focusNode: _searchFocus,
                         prefs: prefs,

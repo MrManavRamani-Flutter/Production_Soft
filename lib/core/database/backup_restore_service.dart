@@ -6,6 +6,7 @@ import '../../models/khata_account.dart';
 import '../../models/machine_unit.dart';
 import '../../models/operator_profile.dart';
 import '../../models/production_entry.dart';
+import '../constants/app_strings.dart';
 import '../utils/calculation_engine.dart';
 import '../utils/date_parse_utils.dart';
 import 'app_database.dart';
@@ -54,8 +55,8 @@ class BackupRestoreService {
     final trash = await _appDb.getTrashItems();
 
     final payload = {
-      BackupKeys.app: 'Production Pulse',
-      BackupKeys.version: '1.1.0',
+      BackupKeys.app: AppStrings.appTitle,
+      BackupKeys.version: AppStrings.appVersion,
       BackupKeys.exportedAt: DateTime.now().toIso8601String(),
       BackupKeys.khatas: khatas.map((k) => k.toMap()).toList(),
       BackupKeys.machines: machines.map((m) => m.toMap()).toList(),
@@ -227,7 +228,7 @@ class BackupRestoreService {
           area: (m[KhataCols.area] ?? '').toString().trim(),
           displayOrder: (m[KhataCols.displayOrder] as num?)?.toInt() ?? 0,
           colorHex: (m[KhataCols.colorHex] ?? '#2563EB').toString().trim(),
-          isActive: ((m[KhataCols.isActive] as num?)?.toInt() ?? 1) == 1,
+          isActive: _toInt(m[KhataCols.isActive], 1) == 1,
           notes: (m[KhataCols.notes] ?? '').toString().trim(),
         );
         if (effectiveMerge) {
@@ -255,7 +256,7 @@ class BackupRestoreService {
           khataName: khata,
           headCapacity: (m[MachineCols.headCapacity] as num?)?.toInt() ?? 12,
           defaultOperator: (m[MachineCols.defaultOperator] ?? '').toString().trim(),
-          isActive: ((m[MachineCols.isActive] as num?)?.toInt() ?? 1) == 1,
+          isActive: _toInt(m[MachineCols.isActive], 1) == 1,
           notes: (m[MachineCols.notes] ?? '').toString().trim(),
         );
         if (effectiveMerge) {

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'core/constants/app_strings.dart';
 import 'core/theme/app_theme.dart';
+import 'core/utils/hotkey_catalog.dart';
 import 'core/widgets/shortcut_badge.dart';
 import 'features/backup_restore/backup_restore_screen.dart';
 import 'features/masters/masters_screen.dart';
@@ -11,8 +12,10 @@ import 'features/pdf_export/pdf_export_screen.dart';
 import 'features/production/batch_matrix_screen.dart';
 import 'features/production/production_sheet_screen.dart';
 import 'features/rankings/rankings_screen.dart';
+import 'features/settings/hotkey_settings_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/splash/splash_screen.dart';
+import 'models/app_preferences.dart';
 import 'providers/production_state.dart';
 
 void main() {
@@ -70,7 +73,13 @@ class _MainShellState extends State<_MainShell> {
     if (i >= 0 && i < 7) setState(() => _index = i);
   }
 
-  void _showShortcutsHelp(BuildContext context, dynamic prefs) {
+  void _openHotkeysScreen(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const HotkeySettingsScreen()),
+    );
+  }
+
+  void _showShortcutsHelp(BuildContext context, AppPreferences prefs) {
     showDialog<void>(
       context: context,
       builder: (ctx) => CallbackShortcuts(
@@ -79,15 +88,23 @@ class _MainShellState extends State<_MainShell> {
           const SingleActivator(LogicalKeyboardKey.enter): () => Navigator.pop(ctx),
         },
         child: AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.keyboard_rounded),
-              SizedBox(width: 8),
-              Text('Keyboard Shortcuts'),
+              const Icon(Icons.keyboard_rounded),
+              const SizedBox(width: 8),
+              const Expanded(child: Text('Keyboard Shortcuts')),
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openHotkeysScreen(context);
+                },
+                icon: const Icon(Icons.tune_rounded, size: 15),
+                label: Text('Customize (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalHotkeys)})'),
+              ),
             ],
           ),
           content: SizedBox(
-            width: 480,
+            width: 500,
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -95,9 +112,11 @@ class _MainShellState extends State<_MainShell> {
                 children: [
                   Text('Global Navigation', style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(13, prefs))),
                   const SizedBox(height: 6),
-                  ShortcutHintItem(keys: '${ShortcutLabels.combo('1–7')} / Alt+1–7', label: 'Switch between screens', prefs: prefs),
+                  ShortcutHintItem(keys: '${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab1)} – ${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab7)}', label: 'Switch between screens', prefs: prefs),
                   const SizedBox(height: 4),
-                  ShortcutHintItem(keys: 'F1 / ${ShortcutLabels.combo('/')}', label: 'Show this shortcuts guide', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.globalHelp), label: 'Show this shortcuts guide', prefs: prefs),
+                  const SizedBox(height: 4),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.globalHotkeys), label: 'Open Hotkeys Manager (EmCAD style)', prefs: prefs),
                   const Divider(height: 18),
                   Text('Data Entry (Batch Matrix)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(13, prefs))),
                   const SizedBox(height: 6),
@@ -109,25 +128,25 @@ class _MainShellState extends State<_MainShell> {
                   const SizedBox(height: 4),
                   ShortcutHintItem(keys: '↑ / ↓ (Operator)', label: 'Pick Operator suggestion (↵ to select)', prefs: prefs),
                   const SizedBox(height: 4),
-                  ShortcutHintItem(keys: ShortcutLabels.combo('↵'), label: 'Save active row & jump to next', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSaveRow), label: 'Save active row & jump to next', prefs: prefs),
                   const SizedBox(height: 4),
-                  ShortcutHintItem(keys: ShortcutLabels.combo('S'), label: 'Save All pending rows', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSaveAll), label: 'Save All pending rows', prefs: prefs),
                   const SizedBox(height: 4),
-                  ShortcutHintItem(keys: 'Alt+M / Alt+O / Alt+P', label: 'Toggle Meter? / Off / Sample', prefs: prefs),
+                  ShortcutHintItem(keys: '${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixMeter)} / ${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixOff)} / ${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSample)} / ${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSwap)}', label: 'Meter? / Off / Sample / Swap', prefs: prefs),
                   const SizedBox(height: 4),
-                  ShortcutHintItem(keys: 'Alt+E', label: 'Unlock saved row for Edit', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.matrixEdit), label: 'Unlock saved row for Edit', prefs: prefs),
                   const SizedBox(height: 4),
-                  ShortcutHintItem(keys: 'Alt+← / Alt+→', label: 'Previous / Next Date', prefs: prefs),
+                  ShortcutHintItem(keys: '${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixPrevDate)} / ${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixNextDate)}', label: 'Previous / Next Date', prefs: prefs),
                   const Divider(height: 18),
                   Text('Production Sheet & Dialogs', style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(13, prefs))),
                   const SizedBox(height: 6),
-                  ShortcutHintItem(keys: ShortcutLabels.combo('D'), label: 'Open Data Entry', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.sheetDataEntry), label: 'Open Data Entry', prefs: prefs),
                   const SizedBox(height: 4),
-                  ShortcutHintItem(keys: ShortcutLabels.combo('N'), label: 'Open Quick Add dialog', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.sheetQuickAdd), label: 'Open Quick Add dialog', prefs: prefs),
                   const SizedBox(height: 4),
-                  ShortcutHintItem(keys: ShortcutLabels.combo('F'), label: 'Focus Search box', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.sheetSearch), label: 'Focus Search box', prefs: prefs),
                   const SizedBox(height: 4),
-                  ShortcutHintItem(keys: 'Alt+F / Esc', label: 'Toggle / Close Filter drawer', prefs: prefs),
+                  ShortcutHintItem(keys: '${HotkeyCatalog.label(prefs, HotkeyCatalog.sheetFilters)} / Esc', label: 'Toggle / Close Filter drawer', prefs: prefs),
                   const SizedBox(height: 4),
                   ShortcutHintItem(keys: 'PgUp / PgDn', label: 'Previous / Next Page', prefs: prefs),
                   const SizedBox(height: 4),
@@ -195,26 +214,25 @@ class _MainShellState extends State<_MainShell> {
       SettingsScreen(),
     ];
 
-    final digitKeys = [
-      LogicalKeyboardKey.digit1,
-      LogicalKeyboardKey.digit2,
-      LogicalKeyboardKey.digit3,
-      LogicalKeyboardKey.digit4,
-      LogicalKeyboardKey.digit5,
-      LogicalKeyboardKey.digit6,
-      LogicalKeyboardKey.digit7,
+    final tabActions = [
+      HotkeyCatalog.globalTab1,
+      HotkeyCatalog.globalTab2,
+      HotkeyCatalog.globalTab3,
+      HotkeyCatalog.globalTab4,
+      HotkeyCatalog.globalTab5,
+      HotkeyCatalog.globalTab6,
+      HotkeyCatalog.globalTab7,
     ];
 
     final bindings = <ShortcutActivator, VoidCallback>{
-      const SingleActivator(LogicalKeyboardKey.f1): () => _showShortcutsHelp(context, prefs),
       const SingleActivator(LogicalKeyboardKey.slash, meta: true): () => _showShortcutsHelp(context, prefs),
       const SingleActivator(LogicalKeyboardKey.slash, control: true): () => _showShortcutsHelp(context, prefs),
     };
-    for (int i = 0; i < digitKeys.length; i++) {
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.globalHelp, () => _showShortcutsHelp(context, prefs));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.globalHotkeys, () => _openHotkeysScreen(context));
+    for (int i = 0; i < tabActions.length; i++) {
       final idx = i;
-      bindings[SingleActivator(digitKeys[i], meta: true)] = () => _selectTab(idx);
-      bindings[SingleActivator(digitKeys[i], control: true)] = () => _selectTab(idx);
-      bindings[SingleActivator(digitKeys[i], alt: true)] = () => _selectTab(idx);
+      HotkeyCatalog.bind(bindings, prefs, tabActions[i], () => _selectTab(idx));
     }
 
     return CallbackShortcuts(
@@ -254,7 +272,7 @@ class _MainShellState extends State<_MainShell> {
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Tooltip(
-                    message: 'Keyboard Shortcuts (F1 / ${ShortcutLabels.combo('/')})',
+                    message: 'Keyboard Shortcuts (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalHelp)}) • Customize (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalHotkeys)})',
                     child: InkWell(
                       borderRadius: BorderRadius.circular(8),
                       onTap: () => _showShortcutsHelp(context, prefs),
@@ -265,7 +283,7 @@ class _MainShellState extends State<_MainShell> {
                           children: [
                             Icon(Icons.keyboard_rounded, size: 20, color: accent),
                             const SizedBox(height: 2),
-                            ShortcutBadge('F1', prefs: prefs),
+                            ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.globalHelp), prefs: prefs),
                           ],
                         ),
                       ),

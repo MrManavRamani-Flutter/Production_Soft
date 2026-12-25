@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../../core/constants/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/calculation_engine.dart';
+import '../../../core/utils/hotkey_catalog.dart';
 import '../../../core/widgets/grid_autocomplete_cell.dart';
 import '../../../core/widgets/shortcut_badge.dart';
 import '../../../core/widgets/time_colon_formatter.dart';
@@ -19,7 +20,7 @@ class MatrixHeaderRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const cols = [
+    final cols = [
       (AppStrings.colIndex, 3, ''),
       (AppStrings.colMachine, 5, ''),
       (AppStrings.colShift, 4, ''),
@@ -29,14 +30,14 @@ class MatrixHeaderRow extends StatelessWidget {
       (AppStrings.colStitch, 7, ''),
       (AppStrings.colDesignNo, 6, ''),
       (AppStrings.colTime, 5, ''),
-      (AppStrings.colMeterSwitch, 4, 'Alt+M'),
+      (AppStrings.colMeterSwitch, 4, HotkeyCatalog.label(prefs, HotkeyCatalog.matrixMeter)),
       (AppStrings.colItem, 6, ''),
       (AppStrings.colMeter, 5, ''),
       (AppStrings.colHeads, 4, ''),
       (AppStrings.colRate, 5, ''),
       (AppStrings.colAmount, 7, ''),
-      (AppStrings.colOff, 3, 'Alt+O'),
-      (AppStrings.colSample, 3, 'Alt+P'),
+      (AppStrings.colOff, 3, HotkeyCatalog.label(prefs, HotkeyCatalog.matrixOff)),
+      (AppStrings.colSample, 3, HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSample)),
       (AppStrings.colNotes, 8, ''),
       (AppStrings.colAction, 8, ''),
     ];
@@ -369,7 +370,7 @@ class MatrixSlotRow extends StatelessWidget {
                   )
                 else
                   Tooltip(
-                    message: 'Save Row (${ShortcutLabels.combo('↵')})',
+                    message: 'Save Row (${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSaveRow)})',
                     child: ElevatedButton(
                       onPressed: slot.isSaving ? null : () => onSaveSlot(slot),
                       style: ElevatedButton.styleFrom(
@@ -395,7 +396,7 @@ class MatrixSlotRow extends StatelessWidget {
                   ),
                 if (!locked)
                   IconButton(
-                    tooltip: '${AppStrings.btnSwap} (Alt+X)',
+                    tooltip: '${AppStrings.btnSwap} (${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSwap)})',
                     icon: const Icon(Icons.swap_horiz_rounded, size: 15),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 22, minHeight: 24),

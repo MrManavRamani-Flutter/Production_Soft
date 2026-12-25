@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/production_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_parse_utils.dart';
+import 'shortcut_badge.dart';
 
 /// Smart Production Calendar Picker showing per-date entry completion:
 /// - Green: All slots entered
@@ -81,7 +83,30 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
     final selectedDone = countsByDay[DateParseUtils.formatIso(_selected)]?.length ?? 0;
     final selectedLeft = (expectedPerDay - selectedDone).clamp(0, expectedPerDay);
 
-    return AlertDialog(
+    void moveSelected(int deltaDays) {
+      setState(() {
+        _selected = _selected.add(Duration(days: deltaDays));
+        _month = DateTime(_selected.year, _selected.month, 1);
+      });
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.enter): () => Navigator.of(context).pop(_selected),
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): () => Navigator.of(context).pop(_selected),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => moveSelected(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () => moveSelected(1),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => moveSelected(-7),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => moveSelected(7),
+        const SingleActivator(LogicalKeyboardKey.pageUp): () =>
+            setState(() => _month = DateTime(_month.year, _month.month - 1, 1)),
+        const SingleActivator(LogicalKeyboardKey.pageDown): () =>
+            setState(() => _month = DateTime(_month.year, _month.month + 1, 1)),
+      },
+      child: Focus(
+        autofocus: true,
+        child: AlertDialog(
       backgroundColor: AppTheme.cardBg(context, prefs),
       titlePadding: const EdgeInsets.fromLTRB(18, 14, 14, 8),
       contentPadding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
@@ -215,14 +240,33 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Cancel'),
+              const SizedBox(width: 5),
+              ShortcutBadge('Esc', prefs: prefs),
+            ],
+          ),
+        ),
         ElevatedButton.icon(
           onPressed: () => Navigator.of(context).pop(_selected),
           icon: const Icon(Icons.check_rounded, size: 16),
-          label: Text('Select ${DateParseUtils.formatDmy(_selected)}'),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Select ${DateParseUtils.formatDmy(_selected)}'),
+              const SizedBox(width: 5),
+              ShortcutBadge('↵', prefs: prefs, inverted: true),
+            ],
+          ),
           style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
         ),
       ],
+    ),
+    ),
     );
   }
 

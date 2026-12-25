@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_excel_table.dart';
@@ -75,19 +76,19 @@ class _MastersScreenState extends State<MastersScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () => _openAddForActiveTab(state),
-        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () => _openAddForActiveTab(state),
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.keyR, alt: true): _resetFilters,
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_searchCtrl.text.isNotEmpty) {
-            setState(() => _searchCtrl.clear());
-          }
-        },
+    final bindings = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        if (_searchCtrl.text.isNotEmpty) {
+          setState(() => _searchCtrl.clear());
+        }
       },
+    };
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.mastersAdd, () => _openAddForActiveTab(state));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.mastersSearch, _searchFocus.requestFocus);
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.mastersReset, _resetFilters);
+
+    return CallbackShortcuts(
+      bindings: bindings,
       child: Column(
         children: [
           Container(
@@ -158,7 +159,7 @@ class _MastersScreenState extends State<MastersScreen> {
                               padding: const EdgeInsets.only(right: 6),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
-                                children: [ShortcutBadge(ShortcutLabels.combo('F'), prefs: prefs)],
+                                children: [ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.mastersSearch), prefs: prefs)],
                               ),
                             ),
                       isDense: true,
@@ -173,7 +174,7 @@ class _MastersScreenState extends State<MastersScreen> {
                     children: [
                       const Text('Reset'),
                       const SizedBox(width: 5),
-                      ShortcutBadge('Alt+R', prefs: prefs),
+                      ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.mastersReset), prefs: prefs),
                     ],
                   ),
                 ),
@@ -185,7 +186,7 @@ class _MastersScreenState extends State<MastersScreen> {
                     children: [
                       Text(_tab == 0 ? 'Add Khata' : (_tab == 1 ? 'Add Machine' : 'Add Operator')),
                       const SizedBox(width: 6),
-                      ShortcutBadge(ShortcutLabels.combo('N'), prefs: prefs, inverted: true),
+                      ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.mastersAdd), prefs: prefs, inverted: true),
                     ],
                   ),
                   style: ElevatedButton.styleFrom(

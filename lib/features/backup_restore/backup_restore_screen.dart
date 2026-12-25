@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/database/backup_restore_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/hotkey_catalog.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
@@ -127,21 +127,16 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
 
+    final bindings = <ShortcutActivator, VoidCallback>{};
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.backupExport, () {
+      if (!_busy) _exportBackup(state);
+    });
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.backupImport, () {
+      if (!_busy) _pickRestoreFile(state);
+    });
+
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
-          if (!_busy) _exportBackup(state);
-        },
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
-          if (!_busy) _exportBackup(state);
-        },
-        const SingleActivator(LogicalKeyboardKey.keyO, meta: true): () {
-          if (!_busy) _pickRestoreFile(state);
-        },
-        const SingleActivator(LogicalKeyboardKey.keyO, control: true): () {
-          if (!_busy) _pickRestoreFile(state);
-        },
-      },
+      bindings: bindings,
       child: Column(
       children: [
         // Top Header & Live Database Stats Strip
@@ -199,7 +194,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                 children: [
                                   const Text(AppStrings.btnCreateBackup),
                                   const SizedBox(width: 6),
-                                  ShortcutBadge(ShortcutLabels.combo('S'), prefs: prefs, inverted: true),
+                                  ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.backupExport), prefs: prefs, inverted: true),
                                 ],
                               ),
                               style: ElevatedButton.styleFrom(
@@ -237,7 +232,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                 children: [
                                   const Text(AppStrings.btnChooseRestore),
                                   const SizedBox(width: 6),
-                                  ShortcutBadge(ShortcutLabels.combo('O'), prefs: prefs),
+                                  ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.backupImport), prefs: prefs),
                                 ],
                               ),
                               style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)),

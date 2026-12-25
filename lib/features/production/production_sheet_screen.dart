@@ -7,6 +7,7 @@ import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/calculation_engine.dart';
 import '../../core/utils/date_parse_utils.dart';
+import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
@@ -133,61 +134,57 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     final totalAmount = realRows.fold<double>(0.0, (s, r) => s + r.finalAmount);
     final report = _getReport(state, rows);
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const BatchMatrixScreen()),
-            ),
-        const SingleActivator(LogicalKeyboardKey.keyD, control: true): () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const BatchMatrixScreen()),
-            ),
-        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () =>
-            showDialog(context: context, builder: (_) => const ProductionEntryDialog()),
-        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
-            showDialog(context: context, builder: (_) => const ProductionEntryDialog()),
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.keyF, alt: true): () => setState(() => _showFilters = !_showFilters),
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-          if (_searchFocus.hasFocus || paged.isEmpty) return;
-          setState(() {
-            _selectedRowIndex = _selectedRowIndex == null
-                ? 0
-                : (_selectedRowIndex! + 1).clamp(0, paged.length - 1);
-          });
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-          if (_searchFocus.hasFocus || paged.isEmpty) return;
-          setState(() {
-            _selectedRowIndex = _selectedRowIndex == null
-                ? 0
-                : (_selectedRowIndex! - 1).clamp(0, paged.length - 1);
-          });
-        },
-        const SingleActivator(LogicalKeyboardKey.keyE, alt: true): () {
-          if (_selectedRowIndex != null && _selectedRowIndex! < paged.length) {
-            showDialog(context: context, builder: (_) => ProductionEntryDialog(existing: paged[_selectedRowIndex!]));
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.delete): () {
-          if (!_searchFocus.hasFocus && _selectedRowIndex != null && _selectedRowIndex! < paged.length) {
-            _deleteEntry(state, paged[_selectedRowIndex!]);
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_showFilters) {
-            setState(() => _showFilters = false);
-          } else if (_selectedRowIndex != null) {
-            setState(() => _selectedRowIndex = null);
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.pageUp): () {
-          if (safePage > 1) setState(() { _page = safePage - 1; _selectedRowIndex = null; });
-        },
-        const SingleActivator(LogicalKeyboardKey.pageDown): () {
-          if (safePage < totalPages) setState(() { _page = safePage + 1; _selectedRowIndex = null; });
-        },
+    final bindings = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+        if (_searchFocus.hasFocus || paged.isEmpty) return;
+        setState(() {
+          _selectedRowIndex = _selectedRowIndex == null
+              ? 0
+              : (_selectedRowIndex! + 1).clamp(0, paged.length - 1);
+        });
       },
+      const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+        if (_searchFocus.hasFocus || paged.isEmpty) return;
+        setState(() {
+          _selectedRowIndex = _selectedRowIndex == null
+              ? 0
+              : (_selectedRowIndex! - 1).clamp(0, paged.length - 1);
+        });
+      },
+      const SingleActivator(LogicalKeyboardKey.delete): () {
+        if (!_searchFocus.hasFocus && _selectedRowIndex != null && _selectedRowIndex! < paged.length) {
+          _deleteEntry(state, paged[_selectedRowIndex!]);
+        }
+      },
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        if (_showFilters) {
+          setState(() => _showFilters = false);
+        } else if (_selectedRowIndex != null) {
+          setState(() => _selectedRowIndex = null);
+        }
+      },
+      const SingleActivator(LogicalKeyboardKey.pageUp): () {
+        if (safePage > 1) setState(() { _page = safePage - 1; _selectedRowIndex = null; });
+      },
+      const SingleActivator(LogicalKeyboardKey.pageDown): () {
+        if (safePage < totalPages) setState(() { _page = safePage + 1; _selectedRowIndex = null; });
+      },
+    };
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetDataEntry, () => Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const BatchMatrixScreen()),
+    ));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetQuickAdd, () =>
+        showDialog(context: context, builder: (_) => const ProductionEntryDialog()));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetSearch, _searchFocus.requestFocus);
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetFilters, () => setState(() => _showFilters = !_showFilters));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetEditRow, () {
+      if (_selectedRowIndex != null && _selectedRowIndex! < paged.length) {
+        showDialog(context: context, builder: (_) => ProductionEntryDialog(existing: paged[_selectedRowIndex!]));
+      }
+    });
+
+    return CallbackShortcuts(
+      bindings: bindings,
       child: Stack(
       children: [
         Column(
@@ -211,7 +208,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                       children: [
                         Text(AppStrings.btnAddProduction, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
                         const SizedBox(width: 6),
-                        ShortcutBadge(ShortcutLabels.combo('D'), prefs: prefs, inverted: true),
+                        ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.sheetDataEntry), prefs: prefs, inverted: true),
                       ],
                     ),
                     style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
@@ -225,7 +222,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                       children: [
                         Text(AppStrings.btnQuickAdd, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
                         const SizedBox(width: 6),
-                        ShortcutBadge(ShortcutLabels.combo('N'), prefs: prefs),
+                        ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.sheetQuickAdd), prefs: prefs),
                       ],
                     ),
                   ),
@@ -271,7 +268,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                                   padding: const EdgeInsets.only(right: 6),
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [ShortcutBadge(ShortcutLabels.combo('F'), prefs: prefs)],
+                                    children: [ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.sheetSearch), prefs: prefs)],
                                   ),
                                 ),
                           isDense: true,
@@ -288,7 +285,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                       children: [
                         Text(_showFilters ? AppStrings.btnHideFilters : AppStrings.btnFilters, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
                         const SizedBox(width: 6),
-                        ShortcutBadge(_showFilters ? 'Esc' : 'Alt+F', prefs: prefs),
+                        ShortcutBadge(_showFilters ? 'Esc' : HotkeyCatalog.label(prefs, HotkeyCatalog.sheetFilters), prefs: prefs),
                       ],
                     ),
                   ),
@@ -319,7 +316,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   if (sampleRows.isNotEmpty)
                     Text('Samples: ${sampleRows.length}', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.samplePurple, fontSize: AppTheme.scaled(12, prefs))),
                   ShortcutHintItem(keys: '↑/↓', label: 'Select', prefs: prefs),
-                  ShortcutHintItem(keys: 'Alt+E', label: 'Edit', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.sheetEditRow), label: 'Edit', prefs: prefs),
                   ShortcutHintItem(keys: 'Del', label: 'Delete', prefs: prefs),
                 ],
               ),

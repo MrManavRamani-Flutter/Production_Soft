@@ -155,11 +155,12 @@ class AppDatabase {
         ${SettingsCols.numberFormat} TEXT NOT NULL DEFAULT 'en_IN',
         ${SettingsCols.editPin} TEXT NOT NULL DEFAULT '1234',
         ${SettingsCols.rankingFields} TEXT DEFAULT '[]',
-        ${SettingsCols.pdfColumnsJson} TEXT DEFAULT ''
+        ${SettingsCols.pdfColumnsJson} TEXT DEFAULT '',
+        ${SettingsCols.hotkeysJson} TEXT DEFAULT '{}'
       )
     ''');
 
-    // Safely migrate existing app_settings tables missing v4 columns
+    // Safely migrate existing app_settings tables missing v4/v5 columns
     final settingsInfo = await db.rawQuery('PRAGMA table_info(${DbTables.settings})');
     final existingSettingsCols = settingsInfo.map((r) => (r['name'] ?? '').toString()).toSet();
     if (!existingSettingsCols.contains(SettingsCols.rankingFields)) {
@@ -167,6 +168,9 @@ class AppDatabase {
     }
     if (!existingSettingsCols.contains(SettingsCols.pdfColumnsJson)) {
       await db.execute("ALTER TABLE ${DbTables.settings} ADD COLUMN ${SettingsCols.pdfColumnsJson} TEXT DEFAULT ''");
+    }
+    if (!existingSettingsCols.contains(SettingsCols.hotkeysJson)) {
+      await db.execute("ALTER TABLE ${DbTables.settings} ADD COLUMN ${SettingsCols.hotkeysJson} TEXT DEFAULT '{}'");
     }
 
     await db.execute('''

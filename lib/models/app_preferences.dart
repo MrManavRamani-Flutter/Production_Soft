@@ -1,6 +1,7 @@
 import 'dart:convert';
 import '../core/database/schema/db_schema.dart';
 import '../core/utils/calculation_engine.dart';
+import '../core/utils/hotkey_catalog.dart';
 
 /// Immutable OOP preferences model controlling calculation, theme, typography, and layout sizing.
 class AppPreferences {
@@ -24,6 +25,9 @@ class AppPreferences {
   final String editPin;
   final List<String> rankingFields;
   final String pdfColumnsJson;
+  final String hotkeysJson;
+
+  Map<String, HotkeyBinding> get hotkeysMap => HotkeyCatalog.parseJsonMap(hotkeysJson);
 
   static const List<String> defaultRankingFields = [
     'rank',
@@ -62,6 +66,7 @@ class AppPreferences {
     this.editPin = '1234',
     this.rankingFields = defaultRankingFields,
     this.pdfColumnsJson = '',
+    this.hotkeysJson = '{}',
   });
 
   bool get isDark => themeMode != 'light' && themeMode != 'cream';
@@ -87,6 +92,7 @@ class AppPreferences {
     String? editPin,
     List<String>? rankingFields,
     String? pdfColumnsJson,
+    String? hotkeysJson,
   }) {
     return AppPreferences(
       companyName: companyName ?? this.companyName,
@@ -109,6 +115,7 @@ class AppPreferences {
       editPin: editPin ?? this.editPin,
       rankingFields: rankingFields ?? this.rankingFields,
       pdfColumnsJson: pdfColumnsJson ?? this.pdfColumnsJson,
+      hotkeysJson: hotkeysJson ?? this.hotkeysJson,
     );
   }
 
@@ -135,6 +142,7 @@ class AppPreferences {
       SettingsCols.editPin: editPin,
       SettingsCols.rankingFields: jsonEncode(rankingFields),
       SettingsCols.pdfColumnsJson: pdfColumnsJson,
+      SettingsCols.hotkeysJson: hotkeysJson,
     };
   }
 
@@ -191,6 +199,7 @@ class AppPreferences {
       editPin: (map[SettingsCols.editPin] ?? defaults.editPin).toString(),
       rankingFields: parseStrings(map[SettingsCols.rankingFields], defaults.rankingFields),
       pdfColumnsJson: (map[SettingsCols.pdfColumnsJson] ?? '').toString(),
+      hotkeysJson: (map[SettingsCols.hotkeysJson] ?? '{}').toString(),
     );
   }
 }

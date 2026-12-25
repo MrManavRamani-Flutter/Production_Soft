@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_parse_utils.dart';
+import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
 import '../../core/widgets/app_date_field.dart';
@@ -347,15 +348,14 @@ class _RankingsScreenState extends State<RankingsScreen> {
     final sortedOps = _applyOpFilters(report.operatorRanks, prefs.lowStitchThreshold);
     final fmt = NumberFormat.decimalPattern('en_IN');
 
+    final bindings = <ShortcutActivator, VoidCallback>{};
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.rankingsPdf, () => _openPdfPreview(report, prefs));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.rankingsSearch, _searchFocus.requestFocus);
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.rankingsFields, () => _openFieldsDialog(state, prefs));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.rankingsReset, _resetFilters);
+
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyP, meta: true): () => _openPdfPreview(report, prefs),
-        const SingleActivator(LogicalKeyboardKey.keyP, control: true): () => _openPdfPreview(report, prefs),
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.keyC, alt: true): () => _openFieldsDialog(state, prefs),
-        const SingleActivator(LogicalKeyboardKey.keyR, alt: true): _resetFilters,
-      },
+      bindings: bindings,
       child: Column(
         children: [
           Container(
@@ -492,7 +492,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                         padding: const EdgeInsets.only(right: 6),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
-                          children: [ShortcutBadge(ShortcutLabels.combo('F'), prefs: prefs)],
+                          children: [ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.rankingsSearch), prefs: prefs)],
                         ),
                       ),
                       isDense: true,
@@ -525,7 +525,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                       children: [
                         Text('Fields (${_enabledOpCols.length})'),
                         const SizedBox(width: 5),
-                        ShortcutBadge('Alt+C', prefs: prefs),
+                        ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.rankingsFields), prefs: prefs),
                       ],
                     ),
                   ),
@@ -537,7 +537,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                     children: [
                       const Text('PDF Preview'),
                       const SizedBox(width: 5),
-                      ShortcutBadge(ShortcutLabels.combo('P'), prefs: prefs, inverted: true),
+                      ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.rankingsPdf), prefs: prefs, inverted: true),
                     ],
                   ),
                   style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
@@ -550,7 +550,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                     children: [
                       const Text('Reset'),
                       const SizedBox(width: 5),
-                      ShortcutBadge('Alt+R', prefs: prefs),
+                      ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.rankingsReset), prefs: prefs),
                     ],
                   ),
                 ),

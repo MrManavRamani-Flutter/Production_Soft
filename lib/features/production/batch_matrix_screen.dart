@@ -6,6 +6,7 @@ import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/calculation_engine.dart';
 import '../../core/utils/date_parse_utils.dart';
+import '../../core/utils/hotkey_catalog.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/shortcut_badge.dart';
@@ -495,30 +496,30 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       khataGroups.putIfAbsent(existingKey ?? canonicalKey, () => []).add(s);
     }
 
+    final bindings = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.numpadEnter, meta: true): () => _saveFocusedSlot(state),
+      const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true): () => _saveFocusedSlot(state),
+    };
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixSaveAll, _saveAll);
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixSaveRow, () => _saveFocusedSlot(state));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixMeter, () => _toggleFocusedMeter(state));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixOff, () => _toggleFocusedBreakdown(state));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixSample, _toggleFocusedSample);
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixSwap, () {
+      final slot = _focusedSlot.value;
+      if (slot != null && !slot.isLocked) _handleSwap(slot, state);
+    });
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixEdit, _editFocusedSlot);
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixAllShifts, () => setState(() => _shiftFilter = 'All'));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixDayShift, () => setState(() => _shiftFilter = AppStrings.shiftDay));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixNightShift, () => setState(() => _shiftFilter = AppStrings.shiftNight));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixHideSaved, () => setState(() => _hideSaved = !_hideSaved));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixToggleMode, () => setState(() => _shiftWise = !_shiftWise));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixPrevDate, () => _shiftDate(-1));
+    HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixNextDate, () => _shiftDate(1));
+
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _saveAll,
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _saveAll,
-        const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => _saveFocusedSlot(state),
-        const SingleActivator(LogicalKeyboardKey.enter, control: true): () => _saveFocusedSlot(state),
-        const SingleActivator(LogicalKeyboardKey.numpadEnter, meta: true): () => _saveFocusedSlot(state),
-        const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true): () => _saveFocusedSlot(state),
-        const SingleActivator(LogicalKeyboardKey.keyM, alt: true): () => _toggleFocusedMeter(state),
-        const SingleActivator(LogicalKeyboardKey.keyO, alt: true): () => _toggleFocusedBreakdown(state),
-        const SingleActivator(LogicalKeyboardKey.keyP, alt: true): _toggleFocusedSample,
-        const SingleActivator(LogicalKeyboardKey.keyX, alt: true): () {
-          final slot = _focusedSlot.value;
-          if (slot != null && !slot.isLocked) _handleSwap(slot, state);
-        },
-        const SingleActivator(LogicalKeyboardKey.keyE, alt: true): _editFocusedSlot,
-        const SingleActivator(LogicalKeyboardKey.keyA, alt: true): () => setState(() => _shiftFilter = 'All'),
-        const SingleActivator(LogicalKeyboardKey.keyD, alt: true): () => setState(() => _shiftFilter = AppStrings.shiftDay),
-        const SingleActivator(LogicalKeyboardKey.keyN, alt: true): () => setState(() => _shiftFilter = AppStrings.shiftNight),
-        const SingleActivator(LogicalKeyboardKey.keyH, alt: true): () => setState(() => _hideSaved = !_hideSaved),
-        const SingleActivator(LogicalKeyboardKey.keyW, alt: true): () => setState(() => _shiftWise = !_shiftWise),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => _shiftDate(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => _shiftDate(1),
-      },
+      bindings: bindings,
       child: Scaffold(
         backgroundColor: AppTheme.scaffoldBg(context, prefs),
         appBar: AppBar(
@@ -550,7 +551,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                       children: [
                         Text('${AppStrings.btnSaveAll} ($pendingCount)'),
                         const SizedBox(width: 6),
-                        ShortcutBadge(ShortcutLabels.combo('S'), prefs: prefs, inverted: true),
+                        ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSaveAll), prefs: prefs, inverted: true),
                       ],
                     ),
                     style: ElevatedButton.styleFrom(backgroundColor: AppTheme.successGreenDark, foregroundColor: Colors.white),
@@ -621,13 +622,13 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                   ShortcutHintItem(keys: 'Shift+↵ / ←', label: 'Prev Field', prefs: prefs),
                   ShortcutHintItem(keys: 'Ctrl+↑/↓ / PgUp/Dn', label: 'Prev/Next Row', prefs: prefs),
                   ShortcutHintItem(keys: '↑/↓ (Op)', label: 'Pick Operator', prefs: prefs),
-                  ShortcutHintItem(keys: ShortcutLabels.combo('↵'), label: 'Save Row & Next', prefs: prefs),
-                  ShortcutHintItem(keys: ShortcutLabels.combo('S'), label: 'Save All', prefs: prefs),
-                  ShortcutHintItem(keys: 'Alt+M', label: 'Meter?', prefs: prefs),
-                  ShortcutHintItem(keys: 'Alt+O', label: 'Off', prefs: prefs),
-                  ShortcutHintItem(keys: 'Alt+P', label: 'Sample', prefs: prefs),
-                  ShortcutHintItem(keys: 'Alt+X', label: 'Swap', prefs: prefs),
-                  ShortcutHintItem(keys: 'Alt+←/→', label: 'Prev/Next Date', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSaveRow), label: 'Save Row & Next', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSaveAll), label: 'Save All', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.matrixMeter), label: 'Meter?', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.matrixOff), label: 'Off', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSample), label: 'Sample', prefs: prefs),
+                  ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSwap), label: 'Swap', prefs: prefs),
+                  ShortcutHintItem(keys: '${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixPrevDate)}/${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixNextDate)}', label: 'Prev/Next Date', prefs: prefs),
                 ],
               ),
             ),
