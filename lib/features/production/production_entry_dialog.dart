@@ -48,6 +48,8 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
   late bool _isBreakdown;
   late bool _isSample;
 
+  String? _inlineError;
+  ProductionEntry? _conflictMatch;
   late final TextEditingController _operatorCtrl;
   late final TextEditingController _frameCtrl;
   late final TextEditingController _tBreakCtrl;
@@ -135,28 +137,26 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     final tBreak = _tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(_tBreakCtrl.text.trim()) ?? 0);
 
     if (!_isBreakdown) {
+      String? warn;
       if (_operator.trim().isEmpty) {
-        AppSnackBar.showWarning(context, message: AppStrings.errRequiredOperator);
-        return;
+        warn = AppStrings.errRequiredOperator;
+      } else if (_designCtrl.text.trim().isEmpty) {
+        warn = AppStrings.errRequiredDesign;
+      } else if (_isMeter && meter <= 0) {
+        warn = AppStrings.errRequiredMeter;
+      } else if (!_isMeter && stitch <= 0) {
+        warn = AppStrings.errRequiredStitch;
+      } else if (heads <= 0) {
+        warn = AppStrings.errRequiredHeads;
+      } else if (rate <= 0) {
+        warn = AppStrings.errRequiredRate;
       }
-      if (_designCtrl.text.trim().isEmpty) {
-        AppSnackBar.showWarning(context, message: AppStrings.errRequiredDesign);
-        return;
-      }
-      if (_isMeter && meter <= 0) {
-        AppSnackBar.showWarning(context, message: AppStrings.errRequiredMeter);
-        return;
-      }
-      if (!_isMeter && stitch <= 0) {
-        AppSnackBar.showWarning(context, message: AppStrings.errRequiredStitch);
-        return;
-      }
-      if (heads <= 0) {
-        AppSnackBar.showWarning(context, message: AppStrings.errRequiredHeads);
-        return;
-      }
-      if (rate <= 0) {
-        AppSnackBar.showWarning(context, message: AppStrings.errRequiredRate);
+      if (warn != null) {
+        setState(() {
+          _inlineError = warn;
+          _conflictMatch = null;
+        });
+        AppSnackBar.showWarning(context, message: warn);
         return;
       }
     }
@@ -170,7 +170,12 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
       isSample: _isSample,
     );
     if (dupSlot != null) {
-      AppSnackBar.showError(context, message: AppStrings.errDuplicateSlot);
+      final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateSlot, dupSlot);
+      setState(() {
+        _inlineError = msg;
+        _conflictMatch = dupSlot;
+      });
+      AppSnackBar.showError(context, message: msg);
       return;
     }
 
@@ -183,7 +188,12 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         designNo: _designCtrl.text.trim(),
       );
       if (dupOp != null) {
-        AppSnackBar.showError(context, message: AppStrings.errDuplicateOpDesign);
+        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
+        setState(() {
+          _inlineError = msg;
+          _conflictMatch = dupOp;
+        });
+        AppSnackBar.showError(context, message: msg);
         return;
       }
       final dupWork = state.findDuplicateWork(
@@ -193,9 +203,21 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         frame: _frameCtrl.text.trim(),
       );
       if (dupWork != null) {
-        AppSnackBar.showError(context, message: AppStrings.errDuplicateWork);
+        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, dupWork);
+        setState(() {
+          _inlineError = msg;
+          _conflictMatch = dupWork;
+        });
+        AppSnackBar.showError(context, message: msg);
         return;
       }
+    }
+
+    if (_inlineError != null) {
+      setState(() {
+        _inlineError = null;
+        _conflictMatch = null;
+      });
     }
 
     final entry = ProductionEntry(
@@ -399,7 +421,12 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                         final match = state.latestForDesign(val, khata: _khata, machineNo: _machineNo);
                         if (match != null && widget.existing == null) {
                           _rateCtrl.text = CalculationEngine.formatRate(match.rate);
-                          if (match.itemType.isNotEmpty) _itemType = match.itemType;
+                          if (match.itemType.isNotEmpty) {
+                            _itemType = items.firstWhere(
+                              (x) => x.toUpperCase() == match.itemType.toUpperCase(),
+                              orElse: () => _itemType,
+                            );
+                          }
                         }
                         setState(() {});
                       },
@@ -527,6 +554,50 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                 ],
               ),
               const SizedBox(height: 10),
+              if (_inlineError != null) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.dangerRed.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(prefs.borderRadius),
+                    border: Border.all(color: AppTheme.dangerRed.withValues(alpha: 0.6)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error_outline_rounded, color: AppTheme.dangerRed, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SelectionArea(
+                          child: Text(
+                            _inlineError!,
+                            style: TextStyle(
+                              fontSize: AppTheme.scaled(12, prefs),
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.textPrimary(context, prefs),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_conflictMatch != null && widget.existing?.id != _conflictMatch!.id)
+                        TextButton.icon(
+                          onPressed: () {
+                            final match = _conflictMatch!;
+                            final navigator = Navigator.of(context);
+                            navigator.pop(false);
+                            showDialog<void>(
+                              context: navigator.context,
+                              builder: (_) => ProductionEntryDialog(existing: match),
+                            );
+                          },
+                          icon: const Icon(Icons.open_in_new_rounded, size: 14),
+                          label: const Text('Open Match'),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),

@@ -1,3 +1,6 @@
+import '../../models/production_entry.dart';
+import '../utils/date_parse_utils.dart';
+
 /// Centralized string repository for Production Pulse.
 /// All UI labels, validation errors, snackbar alerts, tooltips, and shortcut hints
 /// live in this single file to guarantee consistency across the entire application.
@@ -81,6 +84,26 @@ abstract final class AppStrings {
       'Duplicate entry: Same Date + Shift + Operator + Design No.';
   static const String errDuplicateWork =
       'Same Thread Break, Total Stitch & Frame already exists!';
+
+  /// Formats a human-readable conflict description naming the exact matching entry.
+  static String formatDuplicateMatch(String headline, ProductionEntry match) {
+    final dateStr = DateParseUtils.formatDmy(match.date);
+    final qty = match.isBreakdown
+        ? 'OFF'
+        : (match.isMeterMode ? 'Mtr: ${match.meter}' : 'Stitch: ${match.totalStitch}');
+    final parts = <String>[
+      '$dateStr • ${match.khataName} • ${match.machineNo} (${match.shift})',
+      if (match.operatorName.trim().isNotEmpty &&
+          match.operatorName.trim().toUpperCase() != 'NONE')
+        'Op: ${match.operatorName}',
+      if (match.designNo.trim().isNotEmpty) 'D.No: ${match.designNo}',
+      if (match.frame.trim().isNotEmpty) 'Frm: ${match.frame}',
+      if (match.threadBreakCount > 0) 'T.Bk: ${match.threadBreakCount}',
+      qty,
+      if (match.isSample) '[SAMPLE]',
+    ];
+    return '$headline — Matched in: ${parts.join(' | ')}';
+  }
 
   // Success & Info Messages
   static const String msgSaved = 'Production entry saved.';

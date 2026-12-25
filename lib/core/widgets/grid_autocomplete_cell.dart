@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/app_preferences.dart';
@@ -56,6 +58,8 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
   int _highlighted = 0;
   bool _userNavigated = false;
   bool _dismissed = false;
+  double _popupMaxHeight = 200.0;
+  ScrollPosition? _parentScrollPos;
 
   List<String> get _matches {
     final q = widget.controller.text.trim().toLowerCase();
@@ -68,6 +72,23 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
     super.initState();
     widget.focusNode.addListener(_onFocusChange);
     widget.controller.addListener(_onTextChange);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextPos = Scrollable.maybeOf(context)?.position;
+    if (nextPos != _parentScrollPos) {
+      _parentScrollPos?.isScrollingNotifier.removeListener(_onParentScrollState);
+      _parentScrollPos = nextPos;
+      _parentScrollPos?.isScrollingNotifier.addListener(_onParentScrollState);
+    }
+  }
+
+  void _onParentScrollState() {
+    if (mounted && _overlay.isShowing && !(_parentScrollPos?.isScrollingNotifier.value ?? false)) {
+      setState(() {});
+    }
   }
 
   @override
@@ -88,6 +109,7 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
 
   @override
   void dispose() {
+    _parentScrollPos?.isScrollingNotifier.removeListener(_onParentScrollState);
     widget.focusNode.removeListener(_onFocusChange);
     widget.controller.removeListener(_onTextChange);
     _scroll.dispose();
@@ -139,11 +161,12 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
   void _scrollToHighlighted() {
     if (!_scroll.hasClients) return;
     const itemHeight = 30.0;
+    final viewH = _scroll.position.viewportDimension > 0 ? _scroll.position.viewportDimension : _popupMaxHeight;
     final targetOffset = _highlighted * itemHeight;
     if (targetOffset < _scroll.offset) {
       _scroll.jumpTo(targetOffset);
-    } else if (targetOffset + itemHeight > _scroll.offset + 180.0) {
-      _scroll.jumpTo(targetOffset + itemHeight - 180.0);
+    } else if (targetOffset + itemHeight > _scroll.offset + viewH) {
+      _scroll.jumpTo(targetOffset + itemHeight - viewH);
     }
   }
 
@@ -255,6 +278,8 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
   @override
   Widget build(BuildContext context) {
     final accent = AppTheme.parseColor(widget.prefs.accentColorHex);
+    final border = AppTheme.border(context, widget.prefs);
+    final radius = BorderRadius.circular(widget.prefs.borderRadius);
     return CompositedTransformTarget(
       link: _link,
       child: OverlayPortal(
@@ -263,50 +288,77 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
           final list = _matches;
           if (list.isEmpty) return const SizedBox.shrink();
           final safeHi = _highlighted.clamp(0, list.length - 1);
+
+          final targetBox = context.findRenderObject() as RenderBox?;
+          final overlayBox = Overlay.maybeOf(ctx)?.context.findRenderObject() as RenderBox?;
+          final screenSize = overlayBox?.size ?? MediaQuery.sizeOf(ctx);
+          double spaceBelow = 210.0;
+          double spaceAbove = 0.0;
+          double dx = 0.0;
+          if (targetBox != null && targetBox.hasSize && targetBox.attached) {
+            final topLeft = targetBox.localToGlobal(Offset.zero, ancestor: overlayBox);
+            spaceBelow = (screenSize.height - (topLeft.dy + targetBox.size.height) - 8.0).clamp(0.0, screenSize.height);
+            spaceAbove = (topLeft.dy - 8.0).clamp(0.0, screenSize.height);
+            final overflowRight = (topLeft.dx + widget.popupWidth) - (screenSize.width - 8.0);
+            if (overflowRight > 0) dx = -overflowRight;
+          }
+          final desiredHeight = (list.length * 30.0 + 4.0).clamp(34.0, 210.0);
+          final openUpward = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
+          final availableSpace = openUpward ? spaceAbove : spaceBelow;
+          final maxHeight = availableSpace < 72.0
+              ? math.max(36.0, availableSpace)
+              : math.min(210.0, availableSpace);
+          _popupMaxHeight = maxHeight;
+
           return Positioned(
             width: widget.popupWidth,
             child: CompositedTransformFollower(
               link: _link,
               showWhenUnlinked: false,
-              offset: const Offset(0, 32),
-              child: Material(
-                elevation: 8,
-                borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
-                color: AppTheme.cardBg(ctx, widget.prefs),
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
-                    border: Border.all(color: accent.withValues(alpha: 0.4)),
-                  ),
-                  constraints: const BoxConstraints(maxHeight: 190),
-                  child: ListView.builder(
-                    controller: _scroll,
-                    padding: EdgeInsets.zero,
-                    shrinkWrap: true,
-                    itemExtent: 30,
-                    itemCount: list.length,
-                    itemBuilder: (_, i) {
-                      final opt = list[i];
-                      final isHi = i == safeHi;
-                      return InkWell(
-                        onTap: () => _selectOption(opt),
-                        child: Container(
-                          alignment: Alignment.centerLeft,
-                          color: isHi ? accent.withValues(alpha: 0.22) : null,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: Text(
-                            widget.uppercase ? opt.toUpperCase() : opt,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: AppTheme.scaled(11.5, widget.prefs),
-                              fontWeight: isHi ? FontWeight.bold : FontWeight.normal,
-                              color: isHi ? accent : null,
+              targetAnchor: openUpward ? Alignment.topLeft : Alignment.bottomLeft,
+              followerAnchor: openUpward ? Alignment.bottomLeft : Alignment.topLeft,
+              offset: Offset(dx, openUpward ? -4 : 4),
+              child: TextFieldTapRegion(
+                child: Material(
+                  elevation: 8,
+                  borderRadius: radius,
+                  color: AppTheme.cardBg(ctx, widget.prefs),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: radius,
+                      border: Border.all(color: accent.withValues(alpha: 0.45)),
+                    ),
+                    constraints: BoxConstraints(maxHeight: maxHeight),
+                    child: ListView.builder(
+                      controller: _scroll,
+                      padding: EdgeInsets.zero,
+                      shrinkWrap: true,
+                      itemExtent: 30,
+                      itemCount: list.length,
+                      itemBuilder: (_, i) {
+                        final opt = list[i];
+                        final isHi = i == safeHi;
+                        return InkWell(
+                          canRequestFocus: false,
+                          onTap: () => _selectOption(opt),
+                          child: Container(
+                            alignment: Alignment.centerLeft,
+                            color: isHi ? accent.withValues(alpha: 0.22) : null,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Text(
+                              widget.uppercase ? opt.toUpperCase() : opt,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: AppTheme.scaled(11.5, widget.prefs),
+                                fontWeight: isHi ? FontWeight.bold : FontWeight.normal,
+                                color: isHi ? accent : AppTheme.textPrimary(ctx, widget.prefs),
+                              ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -320,14 +372,35 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
             focusNode: widget.focusNode,
             enabled: widget.enabled,
             inputFormatters: widget.uppercase ? const [UpperCaseTextFormatter()] : null,
-            style: TextStyle(fontSize: AppTheme.scaled(11.5, widget.prefs)),
+            style: TextStyle(
+              fontSize: AppTheme.scaled(11.5, widget.prefs),
+              fontWeight: FontWeight.w500,
+              color: AppTheme.textPrimary(context, widget.prefs),
+            ),
             decoration: widget.decoration ??
                 InputDecoration(
                   isDense: true,
+                  filled: !widget.enabled,
+                  fillColor: !widget.enabled
+                      ? AppTheme.surfaceSubtle(context, widget.prefs).withValues(alpha: 0.45)
+                      : null,
                   hintText: widget.hintText,
                   hintStyle: TextStyle(
                     fontSize: AppTheme.scaled(10.5, widget.prefs),
-                    color: AppTheme.textSecondary(context, widget.prefs).withValues(alpha: 0.55),
+                    color: AppTheme.textSecondary(context, widget.prefs)
+                        .withValues(alpha: widget.enabled ? 0.55 : 0.28),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: radius,
+                    borderSide: BorderSide(color: border),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: radius,
+                    borderSide: BorderSide(color: accent, width: 1.6),
+                  ),
+                  disabledBorder: OutlineInputBorder(
+                    borderRadius: radius,
+                    borderSide: BorderSide(color: border.withValues(alpha: 0.30), width: 0.8),
                   ),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
                 ),

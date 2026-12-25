@@ -94,20 +94,29 @@ class _AppTextFieldState extends State<AppTextField> {
             decoration: InputDecoration(
               hintText: widget.hintText,
               filled: true,
-              fillColor: AppTheme.surfaceSubtle(context, widget.prefs),
+              fillColor: widget.readOnly
+                  ? AppTheme.surfaceSubtle(context, widget.prefs).withValues(alpha: 0.45)
+                  : AppTheme.surfaceSubtle(context, widget.prefs),
               prefixIcon: widget.prefixIcon != null ? Icon(widget.prefixIcon, size: 16) : null,
               contentPadding: AppTheme.cellPadding(widget.prefs),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
-                borderSide: BorderSide(color: border),
+                borderSide: BorderSide(color: widget.readOnly ? border.withValues(alpha: 0.30) : border),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
-                borderSide: BorderSide(color: border),
+                borderSide: BorderSide(color: widget.readOnly ? border.withValues(alpha: 0.30) : border),
+              ),
+              disabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
+                borderSide: BorderSide(color: border.withValues(alpha: 0.30), width: 0.8),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
-                borderSide: BorderSide(color: accent, width: 1.8),
+                borderSide: BorderSide(
+                  color: widget.readOnly ? border.withValues(alpha: 0.45) : accent,
+                  width: widget.readOnly ? 1.0 : 1.8,
+                ),
               ),
             ),
           ),

@@ -94,6 +94,7 @@ class MatrixSlotRow extends StatelessWidget {
   final MatrixSlot? swapSource;
   final ValueNotifier<MatrixSlot?> focusedSlot;
   final ValueNotifier<int> totalsTick;
+  final bool isHighlighted;
   final void Function(int rowIdx, int colIdx, int dRow, int dCol) onMoveGrid;
   final Future<bool> Function(MatrixSlot slot) onSaveSlot;
   final void Function(MatrixSlot slot) onSwapSlot;
@@ -107,6 +108,7 @@ class MatrixSlotRow extends StatelessWidget {
     required this.swapSource,
     required this.focusedSlot,
     required this.totalsTick,
+    this.isHighlighted = false,
     required this.onMoveGrid,
     required this.onSaveSlot,
     required this.onSwapSlot,
@@ -178,13 +180,23 @@ class MatrixSlotRow extends StatelessWidget {
             height: AppTheme.rowHeight(prefs) + 4,
             padding: const EdgeInsets.symmetric(horizontal: 6),
             decoration: BoxDecoration(
-              color: swapSource == slot
-                  ? AppTheme.warningAmber.withValues(alpha: 0.14)
-                  : isRowFocused
-                      ? accent.withValues(alpha: 0.06)
-                      : null,
+              color: isHighlighted
+                  ? AppTheme.dangerRed.withValues(alpha: 0.16)
+                  : swapSource == slot
+                      ? AppTheme.warningAmber.withValues(alpha: 0.14)
+                      : isRowFocused
+                          ? accent.withValues(alpha: 0.06)
+                          : locked
+                              ? AppTheme.successGreen.withValues(alpha: 0.04)
+                              : null,
               border: Border(
-                left: isRowFocused ? BorderSide(color: accent, width: 3) : BorderSide.none,
+                left: isHighlighted
+                    ? const BorderSide(color: AppTheme.dangerRed, width: 3.5)
+                    : isRowFocused
+                        ? BorderSide(color: accent, width: 3)
+                        : locked
+                            ? BorderSide(color: AppTheme.successGreen.withValues(alpha: 0.6), width: 2.5)
+                            : BorderSide.none,
                 bottom: BorderSide(color: AppTheme.border(context, prefs).withValues(alpha: 0.4)),
               ),
             ),
@@ -434,6 +446,9 @@ class MatrixSlotRow extends StatelessWidget {
       if (uppercase) const UpperCaseTextFormatter(),
       ...?extraFormatters,
     ];
+    final border = AppTheme.border(context, prefs);
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final radius = BorderRadius.circular(prefs.borderRadius);
     return Expanded(
       flex: flex,
       child: Padding(
@@ -450,13 +465,33 @@ class MatrixSlotRow extends StatelessWidget {
             focusNode: node,
             enabled: enabled,
             inputFormatters: formatters.isEmpty ? null : formatters,
-            style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
+            style: TextStyle(
+              fontSize: AppTheme.scaled(11.5, prefs),
+              fontWeight: FontWeight.w500,
+              color: AppTheme.textPrimary(context, prefs),
+            ),
             decoration: InputDecoration(
               isDense: true,
+              filled: !enabled,
+              fillColor: !enabled
+                  ? AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.45)
+                  : null,
               hintText: hint,
               hintStyle: TextStyle(
                 fontSize: AppTheme.scaled(10.5, prefs),
-                color: AppTheme.textSecondary(context, prefs).withValues(alpha: 0.55),
+                color: AppTheme.textSecondary(context, prefs).withValues(alpha: enabled ? 0.55 : 0.28),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: radius,
+                borderSide: BorderSide(color: border),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: radius,
+                borderSide: BorderSide(color: accent, width: 1.6),
+              ),
+              disabledBorder: OutlineInputBorder(
+                borderRadius: radius,
+                borderSide: BorderSide(color: border.withValues(alpha: 0.30), width: 0.8),
               ),
               contentPadding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
             ),

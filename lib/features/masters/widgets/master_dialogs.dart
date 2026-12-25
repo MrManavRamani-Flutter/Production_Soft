@@ -20,7 +20,18 @@ Future<void> openKhataDialog(BuildContext context, ProductionState state, {Khata
   final notesCtrl = TextEditingController(text: existing?.notes ?? '');
 
   Future<void> save(BuildContext ctx) async {
-    if (nameCtrl.text.trim().isEmpty) return;
+    final name = nameCtrl.text.trim();
+    if (name.isEmpty) return;
+    final dup = state.khatas
+        .where((k) => k.id != existing?.id && k.name.trim().toLowerCase() == name.toLowerCase())
+        .firstOrNull;
+    if (dup != null) {
+      AppSnackBar.showError(
+        ctx,
+        message: 'Khata "${dup.name}" already exists (Order #${dup.displayOrder}${dup.area.isNotEmpty ? ', Area: ${dup.area}' : ''}).',
+      );
+      return;
+    }
     if (existing != null) {
       final ok = await showConfirmDialog(
         ctx,
@@ -84,7 +95,21 @@ Future<void> openMachineDialog(BuildContext context, ProductionState state, {Mac
   final opCtrl = TextEditingController(text: existing?.defaultOperator ?? '');
 
   Future<void> save(BuildContext ctx) async {
-    if (noCtrl.text.trim().isEmpty) return;
+    final mNo = noCtrl.text.trim().toUpperCase();
+    if (mNo.isEmpty) return;
+    final dup = state.machines
+        .where((m) =>
+            m.id != existing?.id &&
+            m.khataName.trim().toLowerCase() == khata.trim().toLowerCase() &&
+            m.machineNo.trim().toUpperCase() == mNo)
+        .firstOrNull;
+    if (dup != null) {
+      AppSnackBar.showError(
+        ctx,
+        message: 'Machine "${dup.machineNo}" already exists in Khata "${dup.khataName}" (Heads: ${dup.headCapacity}, Name: ${dup.name}).',
+      );
+      return;
+    }
     if (existing != null) {
       final ok = await showConfirmDialog(
         ctx,
@@ -162,7 +187,18 @@ Future<void> openOperatorDialog(BuildContext context, ProductionState state, {Op
   }
 
   Future<void> save(BuildContext ctx) async {
-    if (nameCtrl.text.trim().isEmpty) return;
+    final opName = nameCtrl.text.trim().toUpperCase();
+    if (opName.isEmpty) return;
+    final dup = state.operators
+        .where((o) => o.id != existing?.id && o.name.trim().toUpperCase() == opName)
+        .firstOrNull;
+    if (dup != null) {
+      AppSnackBar.showError(
+        ctx,
+        message: 'Operator "${dup.name}" already exists (${dup.isActive ? 'ACTIVE' : 'INACTIVE'}, Machines: ${dup.assignedMachines.isEmpty ? 'Unassigned' : dup.assignedMachines.join(', ')}).',
+      );
+      return;
+    }
     if (existing != null) {
       final ok = await showConfirmDialog(
         ctx,

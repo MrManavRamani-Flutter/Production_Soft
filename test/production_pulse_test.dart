@@ -3,14 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:production_pulse/core/constants/app_strings.dart';
 import 'package:production_pulse/core/database/app_database.dart';
 import 'package:production_pulse/core/database/backup_restore_service.dart';
+import 'package:production_pulse/core/theme/app_theme.dart';
 import 'package:production_pulse/core/utils/calculation_engine.dart';
 import 'package:production_pulse/core/utils/hotkey_catalog.dart';
 import 'package:production_pulse/core/utils/production_analytics.dart';
 import 'package:production_pulse/core/utils/production_pdf_builder.dart';
 import 'package:production_pulse/core/utils/rankings_pdf_builder.dart';
 import 'package:production_pulse/core/widgets/app_dropdown.dart';
+import 'package:production_pulse/core/widgets/grid_autocomplete_cell.dart';
 import 'package:production_pulse/core/widgets/time_colon_formatter.dart';
 import 'package:production_pulse/core/widgets/upper_case_formatter.dart';
 import 'package:production_pulse/features/production/batch_matrix_screen.dart';
@@ -644,6 +647,149 @@ void main() {
     final op = state.operators.firstWhere((o) => o.name == 'TEST OP');
     expect(op.assignedMachines, contains('Beads Plus::M-01'));
     expect(op.assignedMachines, isNot(contains('Beads::M-01')));
+  });
+
+  testWidgets('GridAutocompleteCell flips upward near bottom edge, selects on tap, and keeps disabled text crisp', (tester) async {
+    tester.view.physicalSize = const Size(900, 500);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    const prefs = AppPreferences();
+    final ctrl = TextEditingController();
+    final node = FocusNode();
+    addTearDown(ctrl.dispose);
+    addTearDown(node.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildTheme(prefs),
+        home: Scaffold(
+          body: Stack(
+            children: [
+              Positioned(
+                left: 40,
+                bottom: 16,
+                width: 180,
+                child: GridAutocompleteCell(
+                  controller: ctrl,
+                  focusNode: node,
+                  enabled: true,
+                  prefs: prefs,
+                  options: const ['SONU', 'SIRAZ', 'GOPAL', 'MUKESH', 'SAJID', 'NITIN'],
+                  onNextField: () {},
+                  onPrevField: () {},
+                  onNextRow: () {},
+                  onPrevRow: () {},
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+
+    // All 6 options fit and open upward above the bottom-positioned TextField
+    final fieldRect = tester.getRect(find.byType(TextField));
+    final firstOptionRect = tester.getRect(find.text('SONU'));
+    final lastOptionRect = tester.getRect(find.text('NITIN'));
+    expect(lastOptionRect.bottom, lessThanOrEqualTo(fieldRect.top + 1.0));
+    expect(firstOptionRect.top, greaterThanOrEqualTo(0.0));
+
+    // Tapping an option in the upward popup selects it cleanly
+    await tester.tap(find.text('GOPAL'));
+    await tester.pumpAndSettle();
+    expect(ctrl.text, 'GOPAL');
+
+    // Now render disabled cell (saved state) -> text color must stay full textPrimary
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildTheme(prefs),
+        home: Scaffold(
+          body: GridAutocompleteCell(
+            controller: ctrl,
+            focusNode: node,
+            enabled: false,
+            prefs: prefs,
+            options: const ['GOPAL'],
+            onNextField: () {},
+            onPrevField: () {},
+            onNextRow: () {},
+            onPrevRow: () {},
+          ),
+        ),
+      ),
+    );
+    final tf = tester.widget<TextField>(find.byType(TextField));
+    expect(tf.enabled, isFalse);
+    expect(tf.style?.color, AppTheme.presetFor(prefs).textPrimary);
+  });
+
+  testWidgets('BatchMatrixScreen reports exact matching entry details on duplicate and supports Locate Row', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+    final dayDate = DateTime(2030, 4, 10);
+
+    // Seed an existing entry on 10-04-2030 (first Khata's first machine, Day)
+    final sortedKhatas = state.activeKhatas.toList()..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    final firstKhata = sortedKhatas.first.name;
+    final firstMachine = state.machinesForKhata(firstKhata).first.machineNo;
+    await tester.runAsync(() => state.saveEntry(ProductionEntry(
+          date: dayDate,
+          createdAt: dayDate,
+          khataName: firstKhata,
+          machineNo: firstMachine,
+          shift: AppStrings.shiftDay,
+          operatorName: 'SIRAZ',
+          frame: 'F1',
+          threadBreakCount: 2,
+          totalStitch: 150000,
+          designNo: 'D-900',
+          heads: 23,
+          rate: 1.25,
+        )));
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(home: BatchMatrixScreen(initialDate: dayDate)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Row 0 is locked/saved -> verify its disabled TextFields retain crisp primary text color
+    final row0Fields = find.descendant(
+      of: find.byType(ListView).first,
+      matching: find.byType(TextField),
+    );
+    final savedOpTf = tester.widget<TextField>(row0Fields.at(0));
+    expect(savedOpTf.enabled, isFalse);
+    expect(savedOpTf.style?.color, AppTheme.presetFor(state.prefs).textPrimary);
+
+    // Row 1 TextFields start at index 11 inside the ListView; enter duplicate Op + D.No
+    await tester.enterText(row0Fields.at(11), 'SIRAZ');
+    await tester.enterText(row0Fields.at(11 + 3), '160000');
+    await tester.enterText(row0Fields.at(11 + 4), 'D-900');
+    await tester.pump();
+
+    // Click Save button on Row 1
+    await tester.tap(find.text(AppStrings.btnSave).first);
+    await tester.pumpAndSettle();
+
+    // Inline conflict banner must explicitly name the matching entry (Khata, M.No, D.No, Stitch)
+    expect(find.textContaining('$firstKhata • $firstMachine (Day)'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('D.No: D-900'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('Stitch: 150000'), findsAtLeastNWidgets(1));
+    expect(find.text('Locate Row'), findsOneWidget);
+
+    await tester.tap(find.text('Locate Row'));
+    await tester.pumpAndSettle();
   });
 }
 

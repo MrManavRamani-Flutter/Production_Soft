@@ -13,6 +13,7 @@ import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
+import 'production_entry_dialog.dart';
 import 'widgets/matrix_slot.dart';
 import 'widgets/matrix_slot_row.dart';
 
@@ -39,6 +40,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   final ValueNotifier<MatrixSlot?> _focusedSlot = ValueNotifier<MatrixSlot?>(null);
   bool _savingAll = false;
   String _mastersSignature = '';
+  String? _conflictMessage;
+  ProductionEntry? _conflictEntry;
+  String? _highlightedSlotKey;
 
   @override
   void initState() {
@@ -183,7 +187,12 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     return list;
   }
 
-  Future<bool> _saveSlot(MatrixSlot slot, ProductionState state, {bool showFeedback = true}) async {
+  Future<bool> _saveSlot(
+    MatrixSlot slot,
+    ProductionState state, {
+    bool showFeedback = true,
+    List<String>? batchErrors,
+  }) async {
     if (slot.isLocked || slot.isSaving) return false;
     final stitch = slot.isBreakdown || slot.isMeter ? 0 : (int.tryParse(slot.stitchCtrl.text.trim()) ?? 0);
     final meter = slot.isBreakdown || !slot.isMeter ? 0.0 : (double.tryParse(slot.meterCtrl.text.trim()) ?? 0.0);
@@ -198,9 +207,25 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
           (slot.isMeter && meter <= 0) ||
           heads <= 0 ||
           rate <= 0) {
+        final warn = 'Complete Operator, D.No, Stitch/Meter, Heads & Rate for ${slot.machineNo} (${slot.shift}).';
+        batchErrors?.add(warn);
         if (showFeedback) {
-          AppSnackBar.showWarning(context, message: 'Complete Operator, D.No, Stitch/Meter, Heads & Rate for ${slot.machineNo} (${slot.shift}).');
+          AppSnackBar.showWarning(context, message: warn);
         }
+        return false;
+      }
+      final dupSlot = state.findDuplicateSlot(
+        excludeId: slot.saved?.id,
+        date: _selectedDate,
+        khata: slot.khata,
+        machineNo: slot.machineNo,
+        shift: slot.shift,
+        isSample: slot.isSample,
+      );
+      if (dupSlot != null) {
+        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateSlot, dupSlot);
+        _reportConflict(msg, dupSlot, showFeedback: showFeedback);
+        batchErrors?.add(msg);
         return false;
       }
       final dupOp = state.findDuplicateOpDesign(
@@ -211,7 +236,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         designNo: slot.designCtrl.text.trim(),
       );
       if (dupOp != null) {
-        if (showFeedback) AppSnackBar.showError(context, message: AppStrings.errDuplicateOpDesign);
+        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
+        _reportConflict(msg, dupOp, showFeedback: showFeedback);
+        batchErrors?.add(msg);
         return false;
       }
       final dupWork = state.findDuplicateWork(
@@ -221,7 +248,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         frame: slot.frameCtrl.text.trim(),
       );
       if (dupWork != null) {
-        if (showFeedback) AppSnackBar.showError(context, message: AppStrings.errDuplicateWork);
+        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, dupWork);
+        _reportConflict(msg, dupWork, showFeedback: showFeedback);
+        batchErrors?.add(msg);
         return false;
       }
     }
@@ -255,6 +284,13 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         notes: slot.isBreakdown && slot.notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : slot.notesCtrl.text.trim().toUpperCase(),
       ));
       if (!mounted) return true;
+      if (_conflictMessage != null || _highlightedSlotKey != null) {
+        setState(() {
+          _conflictMessage = null;
+          _conflictEntry = null;
+          _highlightedSlotKey = null;
+        });
+      }
       _syncFromProvider();
       if (showFeedback) {
         AppSnackBar.showSuccess(context, message: AppStrings.msgSaved);
@@ -299,6 +335,62 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     });
   }
 
+  void _reportConflict(String msg, ProductionEntry match, {required bool showFeedback}) {
+    if (mounted) {
+      setState(() {
+        _conflictMessage = msg;
+        _conflictEntry = match;
+        _highlightedSlotKey = null;
+      });
+    }
+    if (showFeedback && mounted) {
+      AppSnackBar.showError(
+        context,
+        message: msg,
+        duration: const Duration(seconds: 7),
+        actionLabel: match.isSample ? 'Inspect' : 'Locate',
+        onAction: () => _jumpToEntry(match),
+      );
+    }
+  }
+
+  void _jumpToEntry(ProductionEntry match) {
+    if (match.isSample) {
+      showDialog<void>(
+        context: context,
+        builder: (_) => ProductionEntryDialog(existing: match),
+      );
+      return;
+    }
+    final targetDate = DateParseUtils.dateOnly(match.date);
+    setState(() {
+      _selectedDate = targetDate;
+      if (_selectedKhata != AppStrings.allKhatas &&
+          _selectedKhata.toLowerCase() != match.khataName.trim().toLowerCase()) {
+        _selectedKhata = AppStrings.allKhatas;
+      }
+      if (_shiftFilter != 'All' &&
+          _shiftFilter.toLowerCase() != match.shift.trim().toLowerCase()) {
+        _shiftFilter = 'All';
+      }
+      _hideSaved = false;
+      _highlightedSlotKey = '${DateParseUtils.formatIso(targetDate)}|${match.slotKey}';
+    });
+    _syncFromProvider();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _visibleSlots.where((s) => s.keyId == match.slotKey).firstOrNull;
+      if (target != null) {
+        if (target.isLocked) {
+          target.saveFocusNode.requestFocus();
+        } else {
+          target.focusNodes[target.firstEnabledCol()].requestFocus();
+        }
+        ScrollHelper.ensureContextVisible(target.rowKey.currentContext);
+      }
+    });
+  }
+
   Future<void> _saveAll() async {
     final state = context.read<ProductionState>();
     final pending = _visibleSlots.where((s) => s.hasPendingInput).toList();
@@ -308,12 +400,31 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     }
     setState(() => _savingAll = true);
     int saved = 0;
+    final errors = <String>[];
     try {
       for (final s in pending) {
-        if (await _saveSlot(s, state, showFeedback: false)) saved++;
+        if (await _saveSlot(s, state, showFeedback: false, batchErrors: errors)) saved++;
         if (!mounted) return;
       }
-      if (mounted) AppSnackBar.showSuccess(context, message: 'Saved $saved entries.');
+      if (mounted) {
+        if (errors.isEmpty) {
+          AppSnackBar.showSuccess(context, message: 'Saved $saved entries.');
+        } else if (saved > 0) {
+          AppSnackBar.showWarning(
+            context,
+            message: 'Saved $saved entries, ${errors.length} skipped: ${errors.first}',
+            duration: const Duration(seconds: 6),
+          );
+        } else {
+          AppSnackBar.showError(
+            context,
+            message: errors.first,
+            duration: const Duration(seconds: 6),
+            actionLabel: _conflictEntry != null ? (_conflictEntry!.isSample ? 'Inspect' : 'Locate') : null,
+            onAction: _conflictEntry != null ? () => _jumpToEntry(_conflictEntry!) : null,
+          );
+        }
+      }
     } finally {
       if (mounted) setState(() => _savingAll = false);
     }
@@ -636,6 +747,50 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                 ],
               ),
             ),
+            if (_conflictMessage != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppTheme.dangerRed.withValues(alpha: 0.14),
+                  border: Border(bottom: BorderSide(color: AppTheme.dangerRed.withValues(alpha: 0.55))),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline_rounded, color: AppTheme.dangerRed, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SelectionArea(
+                        child: Text(
+                          _conflictMessage!,
+                          style: TextStyle(
+                            fontSize: AppTheme.scaled(12, prefs),
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textPrimary(context, prefs),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_conflictEntry != null)
+                      TextButton.icon(
+                        onPressed: () => _jumpToEntry(_conflictEntry!),
+                        icon: const Icon(Icons.my_location_rounded, size: 15),
+                        label: Text(_conflictEntry!.isSample ? 'Inspect Match' : 'Locate Row'),
+                      ),
+                    IconButton(
+                      tooltip: 'Dismiss',
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      onPressed: () => setState(() {
+                        _conflictMessage = null;
+                        _conflictEntry = null;
+                        _highlightedSlotKey = null;
+                      }),
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.all(12),
@@ -674,6 +829,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                                 swapSource: _swapSource,
                                 focusedSlot: _focusedSlot,
                                 totalsTick: _totalsTick,
+                                isHighlighted: _highlightedSlotKey == '${DateParseUtils.formatIso(_selectedDate)}|${entry.value[i].keyId}',
                                 onMoveGrid: (r, c, dr, dc) => _moveGrid(visible, r, c, dr, dc),
                                 onSaveSlot: (s) => _saveSlot(s, state),
                                 onSwapSlot: (s) => _handleSwap(s, state),
