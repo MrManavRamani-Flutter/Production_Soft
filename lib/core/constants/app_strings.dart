@@ -68,10 +68,6 @@ abstract final class AppStrings {
   static const String btnRestoreNow = 'Restore Database';
   static const String btnResetDefaults = 'Reset Defaults';
 
-  // Shortcuts Banner
-  static const String shortcutsHint =
-      'Shortcuts: ↑ ↓ ← → Navigate Grid  •  Tab / Enter Next Cell  •  Ctrl/Cmd + S Save';
-
   // Validation & Alerts
   static const String errRequiredStitch = 'Enter Stitch (> 0) or mark Machine Off';
   static const String errRequiredMeter = 'Enter Meter (> 0) for Meter mode';

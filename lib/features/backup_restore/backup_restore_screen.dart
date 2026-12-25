@@ -150,6 +150,19 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         setState(() => _selectedTrashIndex = next);
         ScrollHelper.ensureIndexVisible(_trashScroll, next, AppTheme.rowHeight(prefs));
       },
+      const SingleActivator(LogicalKeyboardKey.enter): () async {
+        if (_selectedTrashIndex == null || _selectedTrashIndex! >= state.trash.length) return;
+        final id = (state.trash[_selectedTrashIndex!]['id'] as num?)?.toInt();
+        if (id != null) {
+          await state.restoreFromTrash(id);
+          if (context.mounted) AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
+        }
+      },
+      const SingleActivator(LogicalKeyboardKey.delete): () async {
+        if (_selectedTrashIndex == null || _selectedTrashIndex! >= state.trash.length) return;
+        final id = (state.trash[_selectedTrashIndex!]['id'] as num?)?.toInt();
+        if (id != null) await state.deleteTrashItem(id);
+      },
     };
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.backupExport, () {
       if (!_busy) _exportBackup(state);

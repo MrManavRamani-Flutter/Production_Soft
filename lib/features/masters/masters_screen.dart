@@ -155,6 +155,22 @@ class _MastersScreenState extends State<MastersScreen> {
           _openOperatorDialog(context, state, existing: opsFiltered[_selectedRowIndex!]);
         }
       },
+      const SingleActivator(LogicalKeyboardKey.delete): () async {
+        if (_searchFocus.hasFocus || _selectedRowIndex == null) return;
+        if (_tab == 0 && _selectedRowIndex! < khatasFiltered.length) {
+          final k = khatasFiltered[_selectedRowIndex!];
+          final ok = await showConfirmDialog(context, title: 'Delete Khata?', message: 'Delete "${k.name}"?', confirmLabel: 'Delete', confirmColor: AppTheme.dangerRed);
+          if (ok && k.id != null) await state.deleteKhata(k.id!);
+        } else if (_tab == 1 && _selectedRowIndex! < machinesFiltered.length) {
+          final m = machinesFiltered[_selectedRowIndex!];
+          final ok = await showConfirmDialog(context, title: 'Delete Machine?', message: 'Delete "${m.khataName} - ${m.machineNo}"?', confirmLabel: 'Delete', confirmColor: AppTheme.dangerRed);
+          if (ok && m.id != null) await state.deleteMachine(m.id!);
+        } else if (_tab == 2 && _selectedRowIndex! < opsFiltered.length) {
+          final o = opsFiltered[_selectedRowIndex!];
+          final ok = await showConfirmDialog(context, title: 'Delete Operator?', message: 'Delete operator "${o.name}"?', confirmLabel: 'Delete', confirmColor: AppTheme.dangerRed);
+          if (ok && o.id != null) await state.deleteOperator(o.id!);
+        }
+      },
       const SingleActivator(LogicalKeyboardKey.escape): () {
         if (_searchCtrl.text.isNotEmpty) {
           setState(() => _searchCtrl.clear());
