@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +11,7 @@ import '../../core/constants/app_strings.dart';
 import '../../core/database/backup_restore_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/hotkey_catalog.dart';
+import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
@@ -28,6 +30,14 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
   BackupPreview? _preview;
   String _selectedName = '';
   bool _busy = false;
+  final ScrollController _trashScroll = ScrollController();
+  int? _selectedTrashIndex;
+
+  @override
+  void dispose() {
+    _trashScroll.dispose();
+    super.dispose();
+  }
 
   Future<void> _exportBackup(ProductionState state) async {
     setState(() => _busy = true);
@@ -127,7 +137,20 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
 
-    final bindings = <ShortcutActivator, VoidCallback>{};
+    final bindings = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+        if (state.trash.isEmpty) return;
+        final next = _selectedTrashIndex == null ? 0 : (_selectedTrashIndex! + 1).clamp(0, state.trash.length - 1);
+        setState(() => _selectedTrashIndex = next);
+        ScrollHelper.ensureIndexVisible(_trashScroll, next, AppTheme.rowHeight(prefs));
+      },
+      const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+        if (state.trash.isEmpty) return;
+        final next = _selectedTrashIndex == null ? 0 : (_selectedTrashIndex! - 1).clamp(0, state.trash.length - 1);
+        setState(() => _selectedTrashIndex = next);
+        ScrollHelper.ensureIndexVisible(_trashScroll, next, AppTheme.rowHeight(prefs));
+      },
+    };
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.backupExport, () {
       if (!_busy) _exportBackup(state);
     });
@@ -380,17 +403,27 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                           ),
                           Expanded(
                             child: ListView.builder(
+                              controller: _trashScroll,
+                              itemExtent: AppTheme.rowHeight(prefs),
                               itemCount: state.trash.length,
                               itemBuilder: (_, i) {
                                 final item = state.trash[i];
-                                final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.3);
-                                return Container(
-                                  height: AppTheme.rowHeight(prefs),
-                                  decoration: BoxDecoration(
-                                    color: bg,
-                                    border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.4))),
-                                  ),
-                                  child: Row(
+                                final isSelected = _selectedTrashIndex == i;
+                                final bg = isSelected
+                                    ? accent.withValues(alpha: 0.14)
+                                    : (i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.3));
+                                return InkWell(
+                                  onTap: () => setState(() => _selectedTrashIndex = i),
+                                  child: Container(
+                                    height: AppTheme.rowHeight(prefs),
+                                    decoration: BoxDecoration(
+                                      color: bg,
+                                      border: Border(
+                                        left: isSelected ? BorderSide(color: accent, width: 3) : BorderSide.none,
+                                        bottom: BorderSide(color: border.withValues(alpha: 0.4)),
+                                      ),
+                                    ),
+                                    child: Row(
                                     children: [
                                       Expanded(flex: 1, child: Center(child: Text('${i + 1}', style: TextStyle(color: AppTheme.textSecondary(context, prefs))))),
                                       Expanded(flex: 6, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text((item['title'] ?? '').toString(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
@@ -425,6 +458,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                         ),
                                       ),
                                     ],
+                                  ),
                                   ),
                                 );
                               },

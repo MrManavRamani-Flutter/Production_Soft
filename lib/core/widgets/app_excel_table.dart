@@ -89,6 +89,7 @@ class AppExcelRow extends StatelessWidget {
   final VoidCallback? onTap;
   final Widget? trailing;
   final double? fontSize;
+  final bool selected;
 
   const AppExcelRow({
     super.key,
@@ -99,18 +100,25 @@ class AppExcelRow extends StatelessWidget {
     this.onTap,
     this.trailing,
     this.fontSize,
+    this.selected = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final fs = fontSize ?? AppTheme.scaled(11.5, prefs);
-    final bg = index.isEven
-        ? Colors.transparent
-        : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final bg = selected
+        ? accent.withValues(alpha: 0.14)
+        : (index.isEven
+            ? Colors.transparent
+            : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35));
 
     final row = Container(
       height: AppTheme.rowHeight(prefs),
-      color: bg,
+      decoration: BoxDecoration(
+        color: bg,
+        border: selected ? Border(left: BorderSide(color: accent, width: 3)) : null,
+      ),
       child: Row(
         children: [
           ...cells.map((c) => Expanded(

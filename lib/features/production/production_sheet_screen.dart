@@ -9,6 +9,7 @@ import '../../core/utils/calculation_engine.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
+import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_pagination_bar.dart';
@@ -44,6 +45,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   DateTime? _toDate;
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+  final ScrollController _tableScroll = ScrollController();
   bool _showFilters = false;
   int _page = 1;
   int _rowsPerPage = 25;
@@ -55,6 +57,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   void dispose() {
     _searchCtrl.dispose();
     _searchFocus.dispose();
+    _tableScroll.dispose();
     super.dispose();
   }
 
@@ -137,19 +140,19 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     final bindings = <ShortcutActivator, VoidCallback>{
       const SingleActivator(LogicalKeyboardKey.arrowDown): () {
         if (_searchFocus.hasFocus || paged.isEmpty) return;
-        setState(() {
-          _selectedRowIndex = _selectedRowIndex == null
-              ? 0
-              : (_selectedRowIndex! + 1).clamp(0, paged.length - 1);
-        });
+        final next = _selectedRowIndex == null
+            ? 0
+            : (_selectedRowIndex! + 1).clamp(0, paged.length - 1);
+        setState(() => _selectedRowIndex = next);
+        ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
       },
       const SingleActivator(LogicalKeyboardKey.arrowUp): () {
         if (_searchFocus.hasFocus || paged.isEmpty) return;
-        setState(() {
-          _selectedRowIndex = _selectedRowIndex == null
-              ? 0
-              : (_selectedRowIndex! - 1).clamp(0, paged.length - 1);
-        });
+        final next = _selectedRowIndex == null
+            ? 0
+            : (_selectedRowIndex! - 1).clamp(0, paged.length - 1);
+        setState(() => _selectedRowIndex = next);
+        ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
       },
       const SingleActivator(LogicalKeyboardKey.delete): () {
         if (!_searchFocus.hasFocus && _selectedRowIndex != null && _selectedRowIndex! < paged.length) {
@@ -330,6 +333,8 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                         _buildExcelHeader(context, prefs, border),
                         Expanded(
                           child: ListView.builder(
+                            controller: _tableScroll,
+                            itemExtent: AppTheme.rowHeight(prefs),
                             itemCount: paged.length,
                             itemBuilder: (ctx, i) => _buildExcelRow(
                               ctx,

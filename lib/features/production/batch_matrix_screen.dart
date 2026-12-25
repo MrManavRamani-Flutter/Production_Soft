@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/calculation_engine.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/hotkey_catalog.dart';
+import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/shortcut_badge.dart';
@@ -101,6 +102,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     void onFocus() {
       if (slot.focusNodes.any((f) => f.hasFocus) || slot.saveFocusNode.hasFocus) {
         _focusedSlot.value = slot;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          ScrollHelper.ensureContextVisible(slot.rowKey.currentContext);
+        });
       }
     }
 

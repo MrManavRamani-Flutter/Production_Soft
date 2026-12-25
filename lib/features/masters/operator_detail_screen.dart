@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
+import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
@@ -30,6 +31,14 @@ class OperatorDetailScreen extends StatefulWidget {
 class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
   DateTime? _fromDate;
   DateTime? _toDate;
+  final ScrollController _tableScroll = ScrollController();
+  int? _selectedRowIndex;
+
+  @override
+  void dispose() {
+    _tableScroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -158,6 +167,18 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
         const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
         const SingleActivator(LogicalKeyboardKey.keyP, control: true): openOperatorPdf,
         const SingleActivator(LogicalKeyboardKey.keyP, meta: true): openOperatorPdf,
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+          if (timelineRows.isEmpty) return;
+          final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, timelineRows.length - 1);
+          setState(() => _selectedRowIndex = next);
+          ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+          if (timelineRows.isEmpty) return;
+          final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, timelineRows.length - 1);
+          setState(() => _selectedRowIndex = next);
+          ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+        },
       },
       child: Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context, prefs),
@@ -263,23 +284,33 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                     child: timelineRows.isEmpty
                         ? const Center(child: Text('No attendance or production data in selected period.'))
                         : ListView.builder(
+                            controller: _tableScroll,
+                            itemExtent: AppTheme.rowHeight(prefs),
                             itemCount: timelineRows.length,
                             itemBuilder: (_, i) {
                               final row = timelineRows[i];
                               final e = row.entry;
                               final isAbsent = row.status == 'ABSENT';
                               final isOff = row.status == 'OFF';
+                              final isSelected = _selectedRowIndex == i;
                               final statusColor = isAbsent
                                   ? AppTheme.dangerRed
                                   : (isOff ? AppTheme.warningAmber : AppTheme.successGreen);
-                              final bg = isAbsent
-                                  ? AppTheme.dangerRed.withValues(alpha: 0.08)
-                                  : (i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35));
+                              final bg = isSelected
+                                  ? accent.withValues(alpha: 0.14)
+                                  : (isAbsent
+                                      ? AppTheme.dangerRed.withValues(alpha: 0.08)
+                                      : (i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35)));
 
-                              return Container(
-                                height: AppTheme.rowHeight(prefs),
-                                color: bg,
-                                child: Row(
+                              return InkWell(
+                                onTap: () => setState(() => _selectedRowIndex = i),
+                                child: Container(
+                                  height: AppTheme.rowHeight(prefs),
+                                  decoration: BoxDecoration(
+                                    color: bg,
+                                    border: isSelected ? Border(left: BorderSide(color: accent, width: 3)) : null,
+                                  ),
+                                  child: Row(
                                   children: [
                                     _cell(context, '${i + 1}', 2, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
                                     _cell(context, DateParseUtils.formatDmy(row.date), 4, border),
@@ -292,6 +323,7 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                                     _cell(context, e != null ? '₹${e.finalAmount.toStringAsFixed(2)}' : '-', 4, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
                                     _cell(context, (e?.notes ?? '').isEmpty ? '-' : e!.notes, 6, border),
                                   ],
+                                ),
                                 ),
                               );
                             },

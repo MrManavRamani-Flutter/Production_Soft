@@ -10,6 +10,7 @@ import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
+import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_excel_table.dart';
@@ -40,7 +41,9 @@ class _RankingsScreenState extends State<RankingsScreen> {
   DateTime? _toDate;
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+  final ScrollController _tableScroll = ScrollController();
   int _tab = 0; // 0: Operator, 1: Day vs Night, 2: Khata, 3: Machine
+  int? _selectedRowIndex;
   RankingCalcMode _calcMode = RankingCalcMode.totalStitch;
   PerformanceTier? _perfFilter;
   bool _khataWiseSeparate = false;
@@ -78,6 +81,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
   void dispose() {
     _searchCtrl.dispose();
     _searchFocus.dispose();
+    _tableScroll.dispose();
     super.dispose();
   }
 
@@ -348,7 +352,35 @@ class _RankingsScreenState extends State<RankingsScreen> {
     final sortedOps = _applyOpFilters(report.operatorRanks, prefs.lowStitchThreshold);
     final fmt = NumberFormat.decimalPattern('en_IN');
 
-    final bindings = <ShortcutActivator, VoidCallback>{};
+    final activeCount = switch (_tab) {
+      0 => sortedOps.length,
+      1 => report.shiftRanks.length,
+      2 => report.khataRanks.length,
+      _ => report.machineRanks.length,
+    };
+
+    final bindings = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+        if (_searchFocus.hasFocus || activeCount == 0 || (_tab == 0 && _khataWiseSeparate)) return;
+        final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, activeCount - 1);
+        setState(() => _selectedRowIndex = next);
+        ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+      },
+      const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+        if (_searchFocus.hasFocus || activeCount == 0 || (_tab == 0 && _khataWiseSeparate)) return;
+        final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, activeCount - 1);
+        setState(() => _selectedRowIndex = next);
+        ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+      },
+      const SingleActivator(LogicalKeyboardKey.enter): () {
+        if (_searchFocus.hasFocus || _tab != 0 || _khataWiseSeparate) return;
+        if (_selectedRowIndex != null && _selectedRowIndex! < sortedOps.length) {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: sortedOps[_selectedRowIndex!].operatorName)),
+          );
+        }
+      },
+    };
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.rankingsPdf, () => _openPdfPreview(report, prefs));
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.rankingsSearch, _searchFocus.requestFocus);
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.rankingsFields, () => _openFieldsDialog(state, prefs));
@@ -581,7 +613,10 @@ class _RankingsScreenState extends State<RankingsScreen> {
                     ButtonSegment(value: 3, label: Text('Machines (${report.machineRanks.length})')),
                   ],
                   selected: {_tab},
-                  onSelectionChanged: (v) => setState(() => _tab = v.first),
+                  onSelectionChanged: (v) => setState(() {
+                    _tab = v.first;
+                    _selectedRowIndex = null;
+                  }),
                 ),
               ],
             ),
@@ -699,6 +734,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
           child: rows.isEmpty
               ? const Center(child: Text('No operator data for active filters.'))
               : ListView.builder(
+                  controller: _khataWiseSeparate ? null : _tableScroll,
+                  itemExtent: AppTheme.rowHeight(prefs),
                   itemCount: rows.length,
                   itemBuilder: (_, i) {
                     final r = rows[i];
@@ -708,9 +745,13 @@ class _RankingsScreenState extends State<RankingsScreen> {
                       index: i,
                       prefs: prefs,
                       border: border,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: r.operatorName)),
-                      ),
+                      selected: !_khataWiseSeparate && _selectedRowIndex == i,
+                      onTap: () {
+                        if (!_khataWiseSeparate) setState(() => _selectedRowIndex = i);
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: r.operatorName)),
+                        );
+                      },
                       cells: activeCols.map((c) {
                         final text = _opCellValue(r, displayRank, c.id, fmt, amtFmt, prefs.lowStitchThreshold);
                         Color? color;
@@ -755,6 +796,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
         ),
         Expanded(
           child: ListView.builder(
+            controller: _tableScroll,
+            itemExtent: AppTheme.rowHeight(prefs),
             itemCount: rows.length,
             itemBuilder: (_, i) {
               final r = rows[i];
@@ -762,6 +805,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
                 index: i,
                 prefs: prefs,
                 border: border,
+                selected: _selectedRowIndex == i,
+                onTap: () => setState(() => _selectedRowIndex = i),
                 cells: [
                   ExcelCellData('#${r.rank}', 2, align: TextAlign.center, color: r.rank == 1 ? AppTheme.warningAmber : null),
                   ExcelCellData(r.shift, 3, color: accent),
@@ -799,6 +844,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
         ),
         Expanded(
           child: ListView.builder(
+            controller: _tableScroll,
+            itemExtent: AppTheme.rowHeight(prefs),
             itemCount: rows.length,
             itemBuilder: (_, i) {
               final r = rows[i];
@@ -806,6 +853,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
                 index: i,
                 prefs: prefs,
                 border: border,
+                selected: _selectedRowIndex == i,
+                onTap: () => setState(() => _selectedRowIndex = i),
                 cells: [
                   ExcelCellData('#${r.rank}', 2, align: TextAlign.center, color: r.rank == 1 ? AppTheme.warningAmber : null),
                   ExcelCellData(r.khataName, 5),
@@ -842,6 +891,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
         ),
         Expanded(
           child: ListView.builder(
+            controller: _tableScroll,
+            itemExtent: AppTheme.rowHeight(prefs),
             itemCount: rows.length,
             itemBuilder: (_, i) {
               final r = rows[i];
@@ -849,6 +900,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
                 index: i,
                 prefs: prefs,
                 border: border,
+                selected: _selectedRowIndex == i,
+                onTap: () => setState(() => _selectedRowIndex = i),
                 cells: [
                   ExcelCellData('#${r.rank}', 2, align: TextAlign.center, color: r.rank <= 3 ? AppTheme.warningAmber : null),
                   ExcelCellData(r.khataName, 4),

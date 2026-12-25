@@ -7,6 +7,7 @@ import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
+import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_excel_table.dart';
 import '../../core/widgets/app_snack_bar.dart';
@@ -34,6 +35,8 @@ class _MastersScreenState extends State<MastersScreen> {
   String _statusFilter = 'All'; // All, Active, Inactive
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+  final ScrollController _tableScroll = ScrollController();
+  int? _selectedRowIndex;
   String _cachedOpReportSig = '';
   ProductionAnalyticsReport? _cachedOpReport;
 
@@ -52,7 +55,47 @@ class _MastersScreenState extends State<MastersScreen> {
   void dispose() {
     _searchCtrl.dispose();
     _searchFocus.dispose();
+    _tableScroll.dispose();
     super.dispose();
+  }
+
+  List<KhataAccount> _filteredKhatas(ProductionState state) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    return state.khatas.where((k) {
+      if (!_matchesStatus(k.isActive)) return false;
+      if (q.isEmpty) return true;
+      return k.name.toLowerCase().contains(q) ||
+          k.area.toLowerCase().contains(q) ||
+          k.notes.toLowerCase().contains(q);
+    }).toList();
+  }
+
+  List<MachineUnit> _filteredMachines(ProductionState state) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    return state.machines.where((m) {
+      if (_khataFilter != AppStrings.allKhatas && m.khataName != _khataFilter) return false;
+      if (!_matchesStatus(m.isActive)) return false;
+      if (q.isEmpty) return true;
+      return m.machineNo.toLowerCase().contains(q) ||
+          m.name.toLowerCase().contains(q) ||
+          m.khataName.toLowerCase().contains(q) ||
+          m.defaultOperator.toLowerCase().contains(q);
+    }).toList();
+  }
+
+  List<OperatorProfile> _filteredOperators(ProductionState state) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    return state.operators.where((o) {
+      if (!_matchesStatus(o.isActive)) return false;
+      if (_khataFilter != AppStrings.allKhatas) {
+        final hasKhata = o.assignedMachines.any((k) => k.toLowerCase().startsWith('${_khataFilter.toLowerCase()}::'));
+        if (!hasKhata) return false;
+      }
+      if (q.isEmpty) return true;
+      return o.name.toLowerCase().contains(q) ||
+          o.phone.toLowerCase().contains(q) ||
+          o.assignedMachines.any((m) => m.toLowerCase().contains(q));
+    }).toList();
   }
 
   void _resetFilters() {
@@ -76,10 +119,47 @@ class _MastersScreenState extends State<MastersScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
 
+    final khatasFiltered = _tab == 0 ? _filteredKhatas(state) : const <KhataAccount>[];
+    final machinesFiltered = _tab == 1 ? _filteredMachines(state) : const <MachineUnit>[];
+    final opsFiltered = _tab == 2 ? _filteredOperators(state) : const <OperatorProfile>[];
+    final activeLen = _tab == 0 ? khatasFiltered.length : (_tab == 1 ? machinesFiltered.length : opsFiltered.length);
+
     final bindings = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+        if (_searchFocus.hasFocus || activeLen == 0) return;
+        final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, activeLen - 1);
+        setState(() => _selectedRowIndex = next);
+        ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+      },
+      const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+        if (_searchFocus.hasFocus || activeLen == 0) return;
+        final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, activeLen - 1);
+        setState(() => _selectedRowIndex = next);
+        ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+      },
+      const SingleActivator(LogicalKeyboardKey.enter): () {
+        if (_searchFocus.hasFocus || _selectedRowIndex == null) return;
+        if (_tab == 2 && _selectedRowIndex! < opsFiltered.length) {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: opsFiltered[_selectedRowIndex!].name)),
+          );
+        }
+      },
+      const SingleActivator(LogicalKeyboardKey.keyE, alt: true): () {
+        if (_selectedRowIndex == null) return;
+        if (_tab == 0 && _selectedRowIndex! < khatasFiltered.length) {
+          _openKhataDialog(context, state, existing: khatasFiltered[_selectedRowIndex!]);
+        } else if (_tab == 1 && _selectedRowIndex! < machinesFiltered.length) {
+          _openMachineDialog(context, state, existing: machinesFiltered[_selectedRowIndex!]);
+        } else if (_tab == 2 && _selectedRowIndex! < opsFiltered.length) {
+          _openOperatorDialog(context, state, existing: opsFiltered[_selectedRowIndex!]);
+        }
+      },
       const SingleActivator(LogicalKeyboardKey.escape): () {
         if (_searchCtrl.text.isNotEmpty) {
           setState(() => _searchCtrl.clear());
+        } else if (_selectedRowIndex != null) {
+          setState(() => _selectedRowIndex = null);
         }
       },
     };
@@ -109,7 +189,10 @@ class _MastersScreenState extends State<MastersScreen> {
                     ButtonSegment(value: 2, label: Text('Operators (${state.operators.length})')),
                   ],
                   selected: {_tab},
-                  onSelectionChanged: (v) => setState(() => _tab = v.first),
+                  onSelectionChanged: (v) => setState(() {
+                    _tab = v.first;
+                    _selectedRowIndex = null;
+                  }),
                 ),
                 if (_tab != 0)
                   SizedBox(
@@ -199,8 +282,8 @@ class _MastersScreenState extends State<MastersScreen> {
           ),
           Expanded(
             child: _tab == 0
-                ? _buildKhatasList(context, state)
-                : (_tab == 1 ? _buildMachinesList(context, state) : _buildOperatorsList(context, state)),
+                ? _buildKhatasList(context, state, khatasFiltered)
+                : (_tab == 1 ? _buildMachinesList(context, state, machinesFiltered) : _buildOperatorsList(context, state, opsFiltered)),
           ),
         ],
       ),
@@ -242,17 +325,9 @@ class _MastersScreenState extends State<MastersScreen> {
     return true;
   }
 
-  Widget _buildKhatasList(BuildContext context, ProductionState state) {
+  Widget _buildKhatasList(BuildContext context, ProductionState state, List<KhataAccount> filtered) {
     final prefs = state.prefs;
     final border = AppTheme.border(context, prefs);
-    final q = _searchCtrl.text.trim().toLowerCase();
-    final filtered = state.khatas.where((k) {
-      if (!_matchesStatus(k.isActive)) return false;
-      if (q.isEmpty) return true;
-      return k.name.toLowerCase().contains(q) ||
-          k.area.toLowerCase().contains(q) ||
-          k.notes.toLowerCase().contains(q);
-    }).toList();
 
     return Column(
       children: [
@@ -272,6 +347,8 @@ class _MastersScreenState extends State<MastersScreen> {
           child: filtered.isEmpty
               ? const Center(child: Text('No Khatas match the active filters.'))
               : ListView.builder(
+                  controller: _tableScroll,
+                  itemExtent: AppTheme.rowHeight(prefs),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
                     final k = filtered[i];
@@ -280,6 +357,8 @@ class _MastersScreenState extends State<MastersScreen> {
                       index: i,
                       prefs: prefs,
                       border: border,
+                      selected: _selectedRowIndex == i,
+                      onTap: () => setState(() => _selectedRowIndex = i),
                       cells: [
                         ExcelCellData('${i + 1}', 2, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
                         ExcelCellData('${k.displayOrder}', 3, align: TextAlign.center, color: c, weight: FontWeight.bold),
@@ -310,20 +389,10 @@ class _MastersScreenState extends State<MastersScreen> {
     );
   }
 
-  Widget _buildMachinesList(BuildContext context, ProductionState state) {
+  Widget _buildMachinesList(BuildContext context, ProductionState state, List<MachineUnit> filtered) {
     final prefs = state.prefs;
     final border = AppTheme.border(context, prefs);
     final accent = AppTheme.parseColor(prefs.accentColorHex);
-    final q = _searchCtrl.text.trim().toLowerCase();
-    final filtered = state.machines.where((m) {
-      if (_khataFilter != AppStrings.allKhatas && m.khataName != _khataFilter) return false;
-      if (!_matchesStatus(m.isActive)) return false;
-      if (q.isEmpty) return true;
-      return m.machineNo.toLowerCase().contains(q) ||
-          m.name.toLowerCase().contains(q) ||
-          m.khataName.toLowerCase().contains(q) ||
-          m.defaultOperator.toLowerCase().contains(q);
-    }).toList();
 
     return Column(
       children: [
@@ -344,6 +413,8 @@ class _MastersScreenState extends State<MastersScreen> {
           child: filtered.isEmpty
               ? const Center(child: Text('No Machines match the active filters.'))
               : ListView.builder(
+                  controller: _tableScroll,
+                  itemExtent: AppTheme.rowHeight(prefs),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
                     final m = filtered[i];
@@ -351,6 +422,8 @@ class _MastersScreenState extends State<MastersScreen> {
                       index: i,
                       prefs: prefs,
                       border: border,
+                      selected: _selectedRowIndex == i,
+                      onTap: () => setState(() => _selectedRowIndex = i),
                       cells: [
                         ExcelCellData('${i + 1}', 2, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
                         ExcelCellData(m.khataName, 6, weight: FontWeight.w600),
@@ -382,7 +455,7 @@ class _MastersScreenState extends State<MastersScreen> {
     );
   }
 
-  Widget _buildOperatorsList(BuildContext context, ProductionState state) {
+  Widget _buildOperatorsList(BuildContext context, ProductionState state, List<OperatorProfile> filtered) {
     final prefs = state.prefs;
     final border = AppTheme.border(context, prefs);
     final report = _getOperatorReport(state);
@@ -390,18 +463,6 @@ class _MastersScreenState extends State<MastersScreen> {
       for (final r in report.operatorRanks) r.operatorName.toUpperCase(): r,
     };
     final fmt = NumberFormat.decimalPattern('en_IN');
-    final q = _searchCtrl.text.trim().toLowerCase();
-    final filtered = state.operators.where((o) {
-      if (!_matchesStatus(o.isActive)) return false;
-      if (_khataFilter != AppStrings.allKhatas) {
-        final hasKhata = o.assignedMachines.any((k) => k.toLowerCase().startsWith('${_khataFilter.toLowerCase()}::'));
-        if (!hasKhata) return false;
-      }
-      if (q.isEmpty) return true;
-      return o.name.toLowerCase().contains(q) ||
-          o.phone.toLowerCase().contains(q) ||
-          o.assignedMachines.any((m) => m.toLowerCase().contains(q));
-    }).toList();
 
     return Column(
       children: [
@@ -427,6 +488,8 @@ class _MastersScreenState extends State<MastersScreen> {
           child: filtered.isEmpty
               ? const Center(child: Text('No Operators match the active filters.'))
               : ListView.builder(
+                  controller: _tableScroll,
+                  itemExtent: AppTheme.rowHeight(prefs),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
                     final o = filtered[i];
@@ -435,9 +498,13 @@ class _MastersScreenState extends State<MastersScreen> {
                       index: i,
                       prefs: prefs,
                       border: border,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: o.name)),
-                      ),
+                      selected: _selectedRowIndex == i,
+                      onTap: () {
+                        setState(() => _selectedRowIndex = i);
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: o.name)),
+                        );
+                      },
                       cells: [
                         ExcelCellData('${i + 1}', 2, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
                         ExcelCellData(att != null && att.totalShifts > 0 ? '#${att.rank}' : '-', 3, align: TextAlign.center, color: AppTheme.warningAmber, weight: FontWeight.bold),

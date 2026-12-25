@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/app_preferences.dart';
 import '../theme/app_theme.dart';
+import '../utils/scroll_helper.dart';
 import 'upper_case_formatter.dart';
 
 /// Stateful focus-safe text field respecting live [AppPreferences] sizing and radius.
@@ -64,7 +65,14 @@ class _AppTextFieldState extends State<AppTextField> {
         const SizedBox(height: 5),
         Focus(
           skipTraversal: true,
-          onFocusChange: (f) => setState(() => _focused = f),
+          onFocusChange: (f) {
+            setState(() => _focused = f);
+            if (f) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) ScrollHelper.ensureContextVisible(context);
+              });
+            }
+          },
           child: TextFormField(
             controller: widget.controller,
             focusNode: widget.focusNode,

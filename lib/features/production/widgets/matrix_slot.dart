@@ -26,6 +26,7 @@ class MatrixSlot {
 
   final List<FocusNode> focusNodes = List.generate(11, (_) => FocusNode());
   final FocusNode saveFocusNode = FocusNode();
+  final GlobalKey rowKey = GlobalKey();
   final ValueNotifier<double> liveAmount = ValueNotifier<double>(0.0);
   final ValueNotifier<int> tick = ValueNotifier<int>(0);
 

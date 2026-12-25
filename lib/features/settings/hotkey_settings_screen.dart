@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/hotkey_catalog.dart';
+import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_excel_table.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
@@ -27,6 +28,8 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
   String _category = 'All';
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+  final ScrollController _tableScroll = ScrollController();
+  int? _selectedRowIndex;
 
   static const _categories = [
     'All',
@@ -60,6 +63,7 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
   void dispose() {
     _searchCtrl.dispose();
     _searchFocus.dispose();
+    _tableScroll.dispose();
     super.dispose();
   }
 
@@ -256,11 +260,28 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
           HotkeyCatalog.label(prefs, a.id).toLowerCase().contains(q);
     }).toList();
 
+    final rowHeight = AppTheme.rowHeight(prefs) + 2;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+          if (_searchFocus.hasFocus || list.isEmpty) return;
+          final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, list.length - 1);
+          setState(() => _selectedRowIndex = next);
+          ScrollHelper.ensureIndexVisible(_tableScroll, next, rowHeight);
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+          if (_searchFocus.hasFocus || list.isEmpty) return;
+          final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, list.length - 1);
+          setState(() => _selectedRowIndex = next);
+          ScrollHelper.ensureIndexVisible(_tableScroll, next, rowHeight);
+        },
+        const SingleActivator(LogicalKeyboardKey.enter): () {
+          if (_searchFocus.hasFocus || _selectedRowIndex == null || _selectedRowIndex! >= list.length) return;
+          _recordHotkey(context, state, list[_selectedRowIndex!]);
+        },
       },
       child: Scaffold(
         backgroundColor: AppTheme.scaffoldBg(context, prefs),
@@ -381,18 +402,28 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                     ),
                     Expanded(
                       child: ListView.builder(
+                        controller: _tableScroll,
+                        itemExtent: rowHeight,
                         itemCount: list.length,
                         itemBuilder: (_, i) {
                           final a = list[i];
                           final current = HotkeyCatalog.resolve(prefs, a.id);
                           final isCustom = customMap.containsKey(a.id);
-                          final bg = i.isEven
-                              ? Colors.transparent
-                              : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
-                          return Container(
-                            height: AppTheme.rowHeight(prefs) + 2,
-                            color: bg,
-                            child: Row(
+                          final isSelected = _selectedRowIndex == i;
+                          final bg = isSelected
+                              ? accent.withValues(alpha: 0.14)
+                              : (i.isEven
+                                  ? Colors.transparent
+                                  : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35));
+                          return InkWell(
+                            onTap: () => setState(() => _selectedRowIndex = i),
+                            child: Container(
+                              height: rowHeight,
+                              decoration: BoxDecoration(
+                                color: bg,
+                                border: isSelected ? Border(left: BorderSide(color: accent, width: 3)) : null,
+                              ),
+                              child: Row(
                               children: [
                                 Expanded(
                                   flex: 1,
@@ -464,6 +495,7 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                                 ),
                               ],
                             ),
+                            ),
                           );
                         },
                       ),
@@ -478,3 +510,4 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
     );
   }
 }
+

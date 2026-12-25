@@ -170,6 +170,7 @@ class MatrixSlotRow extends StatelessWidget {
           final locked = slot.isLocked;
           final isRowFocused = focused == slot;
           return Container(
+            key: slot.rowKey,
             height: AppTheme.rowHeight(prefs) + 4,
             padding: const EdgeInsets.symmetric(horizontal: 6),
             decoration: BoxDecoration(

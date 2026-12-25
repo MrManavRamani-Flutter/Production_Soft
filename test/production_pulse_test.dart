@@ -517,5 +517,38 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Beads'), findsOneWidget);
   });
+
+  testWidgets('BatchMatrixScreen auto-scrolls viewport when keyboard moves focus to off-screen rows', (tester) async {
+    tester.view.physicalSize = const Size(1600, 420);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(
+          home: BatchMatrixScreen(initialDate: DateTime(2030, 3, 5)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final listScrollable = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
+    final initialOffset = tester.state<ScrollableState>(listScrollable).position.pixels;
+    expect(initialOffset, 0.0);
+
+    // Move down 7 rows via PageDown -> must scroll the ListView so the focused row is visible
+    for (int i = 0; i < 7; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    final afterOffset = tester.state<ScrollableState>(listScrollable).position.pixels;
+    expect(afterOffset, greaterThan(0.0), reason: 'Navigating to lower rows must auto-scroll the list');
+  });
 }
 

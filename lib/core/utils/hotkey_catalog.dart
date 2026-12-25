@@ -274,3 +274,4 @@ abstract final class HotkeyCatalog {
     return null;
   }
 }
+
