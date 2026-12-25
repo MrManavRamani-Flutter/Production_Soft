@@ -9,15 +9,16 @@ class MatrixSlot {
   final String machineNo;
   final String shift;
   final int defaultHeads;
+  double defaultRate;
   ProductionEntry? saved;
 
   final operatorCtrl = TextEditingController();
   final frameCtrl = TextEditingController();
-  final tBreakCtrl = TextEditingController(text: '0');
+  final tBreakCtrl = TextEditingController();
   final stitchCtrl = TextEditingController();
   final designCtrl = TextEditingController();
-  final timeCtrl = TextEditingController(text: '00:00');
-  final itemCtrl = TextEditingController(text: 'None');
+  final timeCtrl = TextEditingController();
+  final itemCtrl = TextEditingController();
   final meterCtrl = TextEditingController();
   final headsCtrl = TextEditingController();
   final rateCtrl = TextEditingController();
@@ -40,6 +41,7 @@ class MatrixSlot {
     required this.machineNo,
     required this.shift,
     required this.defaultHeads,
+    this.defaultRate = 1.25,
   });
 
   String get keyId => '${khata.toLowerCase()}|${machineNo.toUpperCase()}|${shift.toLowerCase()}';
@@ -82,6 +84,12 @@ class MatrixSlot {
     return 0;
   }
 
+  int effectiveHeads() =>
+      headsCtrl.text.trim().isEmpty ? defaultHeads : (int.tryParse(headsCtrl.text.trim()) ?? 0);
+
+  double effectiveRate() =>
+      rateCtrl.text.trim().isEmpty ? defaultRate : (double.tryParse(rateCtrl.text.trim()) ?? 0.0);
+
   bool get hasPendingInput =>
       !isLocked &&
       (stitchCtrl.text.trim().isNotEmpty ||
@@ -91,36 +99,38 @@ class MatrixSlot {
 
   void loadFromSaved(ProductionEntry? e, String autoOp, double defRate) {
     suppressListeners = true;
+    defaultRate = defRate;
     try {
       saved = e;
       isEditingSaved = false;
       if (e != null) {
-        operatorCtrl.text = e.operatorName;
-        frameCtrl.text = e.frame;
-        tBreakCtrl.text = '${e.threadBreakCount}';
+        operatorCtrl.text = e.operatorName.toUpperCase();
+        frameCtrl.text = e.frame.toUpperCase();
+        tBreakCtrl.text = e.threadBreakCount > 0 ? '${e.threadBreakCount}' : '';
         stitchCtrl.text = e.totalStitch > 0 ? '${e.totalStitch}' : '';
-        designCtrl.text = e.designNo;
-        timeCtrl.text = e.embTime;
-        itemCtrl.text = e.itemType.isEmpty ? 'None' : e.itemType;
+        designCtrl.text = e.designNo.toUpperCase();
+        timeCtrl.text = e.embTime == '00:00' ? '' : e.embTime;
+        itemCtrl.text = (e.itemType.isEmpty || e.itemType.toUpperCase() == 'NONE') ? '' : e.itemType.toUpperCase();
         meterCtrl.text = e.meter > 0 ? e.meter.toString() : '';
         headsCtrl.text = '${e.heads}';
         rateCtrl.text = CalculationEngine.formatRate(e.rate);
-        notesCtrl.text = e.notes;
+        notesCtrl.text = e.notes.toUpperCase();
         isMeter = e.isMeterMode;
         isBreakdown = e.isBreakdown;
         isSample = e.isSample;
         liveAmount.value = e.finalAmount;
       } else {
-        operatorCtrl.text = autoOp;
+        // Leave text fields blank and show defaults as hints for fast keyboard entry
+        operatorCtrl.text = autoOp.toUpperCase();
         frameCtrl.clear();
-        tBreakCtrl.text = '0';
+        tBreakCtrl.clear();
         stitchCtrl.clear();
         designCtrl.clear();
-        timeCtrl.text = '00:00';
-        itemCtrl.text = 'None';
+        timeCtrl.clear();
+        itemCtrl.clear();
         meterCtrl.clear();
-        headsCtrl.text = '$defaultHeads';
-        rateCtrl.text = CalculationEngine.formatRate(defRate);
+        headsCtrl.clear();
+        rateCtrl.clear();
         notesCtrl.clear();
         isMeter = false;
         isBreakdown = false;
@@ -143,8 +153,8 @@ class MatrixSlot {
     }
     final res = CalculationEngine.calculate(
       totalStitch: int.tryParse(stitchCtrl.text.trim()) ?? 0,
-      rate: double.tryParse(rateCtrl.text.trim()) ?? 0.0,
-      heads: int.tryParse(headsCtrl.text.trim()) ?? 0,
+      rate: effectiveRate(),
+      heads: effectiveHeads(),
       stitchDivider: state.prefs.stitchDivider,
       formulaMode: state.prefs.stitchFormulaMode,
       calculationMethod: isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
@@ -173,4 +183,3 @@ class MatrixSlot {
     tick.dispose();
   }
 }
-

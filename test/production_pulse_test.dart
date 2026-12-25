@@ -358,5 +358,61 @@ void main() {
     final u1 = upperFmt.formatEditUpdate(TextEditingValue.empty, const TextEditingValue(text: 'd-901 note'));
     expect(u1.text, 'D-901 NOTE');
   });
+
+  testWidgets('Operator ArrowDown navigates suggestions without leaving row, PageDown moves to next row, and hints replace dummy text', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(
+          home: BatchMatrixScreen(initialDate: DateTime(2030, 2, 10)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fields = find.descendant(of: find.byType(ListView), matching: find.byType(TextField));
+    final op0 = tester.widget<TextField>(fields.at(0));
+    final tBreak0 = tester.widget<TextField>(fields.at(2));
+    final time0 = tester.widget<TextField>(fields.at(5));
+    final item0 = tester.widget<TextField>(fields.at(6));
+
+    // Verify hints are used instead of pre-filled dummy values
+    expect(tBreak0.controller?.text, isEmpty);
+    expect(tBreak0.decoration?.hintText, '0');
+    expect(time0.controller?.text, isEmpty);
+    expect(time0.decoration?.hintText, '00:00');
+    expect(item0.controller?.text, isEmpty);
+    expect(item0.decoration?.hintText, 'NONE');
+
+    // Focus Operator on Row 0 and press ArrowDown -> must stay on Row 0 Operator & highlight suggestion
+    await tester.tap(fields.at(0));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+
+    expect(op0.focusNode?.hasFocus, isTrue, reason: 'ArrowDown in Operator must navigate suggestions, not jump rows');
+    final row1Op = tester.widget<TextField>(fields.at(11));
+    expect(row1Op.focusNode?.hasFocus, isFalse);
+
+    // Press Enter -> selects highlighted suggestion and moves to Frame (index 1)
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(op0.controller?.text, isNotEmpty);
+    final frame0 = tester.widget<TextField>(fields.at(1));
+    expect(frame0.focusNode?.hasFocus, isTrue);
+
+    // Press PageDown -> jumps to Row 1 Frame (index 12)
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pump();
+    final frame1 = tester.widget<TextField>(fields.at(12));
+    expect(frame1.focusNode?.hasFocus, isTrue);
+  });
 }
 

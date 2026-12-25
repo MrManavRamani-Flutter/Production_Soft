@@ -1,12 +1,10 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../models/app_preferences.dart';
 import '../theme/app_theme.dart';
 
-/// Platform-aware modifier label (`⌘` on macOS, `Ctrl+` elsewhere).
+/// Windows-style modifier label (`Ctrl+`) for consistent cross-platform keyboard hints.
 abstract final class ShortcutLabels {
-  static bool get isMac => defaultTargetPlatform == TargetPlatform.macOS;
-  static String get mod => isMac ? '⌘' : 'Ctrl+';
+  static const String mod = 'Ctrl+';
   static String combo(String key) => '$mod$key';
 }
 

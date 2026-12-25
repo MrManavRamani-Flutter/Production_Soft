@@ -179,9 +179,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     if (slot.isLocked || slot.isSaving) return false;
     final stitch = slot.isBreakdown || slot.isMeter ? 0 : (int.tryParse(slot.stitchCtrl.text.trim()) ?? 0);
     final meter = slot.isBreakdown || !slot.isMeter ? 0.0 : (double.tryParse(slot.meterCtrl.text.trim()) ?? 0.0);
-    final heads = int.tryParse(slot.headsCtrl.text.trim()) ?? 0;
-    final rate = double.tryParse(slot.rateCtrl.text.trim()) ?? 0.0;
-    final tBreak = int.tryParse(slot.tBreakCtrl.text.trim()) ?? 0;
+    final heads = slot.effectiveHeads();
+    final rate = slot.effectiveRate();
+    final tBreak = slot.tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(slot.tBreakCtrl.text.trim()) ?? 0);
 
     if (!slot.isBreakdown) {
       if (slot.operatorCtrl.text.trim().isEmpty ||
@@ -504,6 +504,11 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         const SingleActivator(LogicalKeyboardKey.keyO, alt: true): () => _toggleFocusedBreakdown(state),
         const SingleActivator(LogicalKeyboardKey.keyP, alt: true): _toggleFocusedSample,
         const SingleActivator(LogicalKeyboardKey.keyE, alt: true): _editFocusedSlot,
+        const SingleActivator(LogicalKeyboardKey.keyA, alt: true): () => setState(() => _shiftFilter = 'All'),
+        const SingleActivator(LogicalKeyboardKey.keyD, alt: true): () => setState(() => _shiftFilter = AppStrings.shiftDay),
+        const SingleActivator(LogicalKeyboardKey.keyN, alt: true): () => setState(() => _shiftFilter = AppStrings.shiftNight),
+        const SingleActivator(LogicalKeyboardKey.keyH, alt: true): () => setState(() => _hideSaved = !_hideSaved),
+        const SingleActivator(LogicalKeyboardKey.keyW, alt: true): () => setState(() => _shiftWise = !_shiftWise),
         const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => _shiftDate(-1),
         const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => _shiftDate(1),
       },
@@ -606,7 +611,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   ShortcutHintItem(keys: '↵ / →', label: 'Next Field', prefs: prefs),
-                  ShortcutHintItem(keys: '← ↑ ↓', label: 'Navigate Grid', prefs: prefs),
+                  ShortcutHintItem(keys: 'Shift+↵ / ←', label: 'Prev Field', prefs: prefs),
+                  ShortcutHintItem(keys: 'Ctrl+↑/↓ / PgUp/Dn', label: 'Prev/Next Row', prefs: prefs),
+                  ShortcutHintItem(keys: '↑/↓ (Op)', label: 'Pick Operator', prefs: prefs),
                   ShortcutHintItem(keys: ShortcutLabels.combo('↵'), label: 'Save Row & Next', prefs: prefs),
                   ShortcutHintItem(keys: ShortcutLabels.combo('S'), label: 'Save All', prefs: prefs),
                   ShortcutHintItem(keys: 'Alt+M', label: 'Meter?', prefs: prefs),

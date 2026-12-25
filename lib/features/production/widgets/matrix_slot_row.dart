@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/constants/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/calculation_engine.dart';
 import '../../../core/widgets/shortcut_badge.dart';
 import '../../../core/widgets/time_colon_formatter.dart';
 import '../../../core/widgets/upper_case_formatter.dart';
@@ -112,19 +113,25 @@ class MatrixSlotRow extends StatelessWidget {
     TextEditingController ctrl,
   ) {
     if (ev is! KeyDownEvent) return KeyEventResult.ignored;
-    if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
+    final ctrlOrMeta = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+
+    if (ev.logicalKey == LogicalKeyboardKey.pageDown ||
+        (ctrlOrMeta && ev.logicalKey == LogicalKeyboardKey.arrowDown) ||
+        (!ctrlOrMeta && ev.logicalKey == LogicalKeyboardKey.arrowDown)) {
       onMoveGrid(rowIdx, colIdx, 1, 0);
       return KeyEventResult.handled;
     }
-    if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
+    if (ev.logicalKey == LogicalKeyboardKey.pageUp ||
+        (ctrlOrMeta && ev.logicalKey == LogicalKeyboardKey.arrowUp) ||
+        (!ctrlOrMeta && ev.logicalKey == LogicalKeyboardKey.arrowUp)) {
       onMoveGrid(rowIdx, colIdx, -1, 0);
       return KeyEventResult.handled;
     }
     if (ev.logicalKey == LogicalKeyboardKey.enter ||
         ev.logicalKey == LogicalKeyboardKey.numpadEnter) {
-      if (!HardwareKeyboard.instance.isControlPressed &&
-          !HardwareKeyboard.instance.isMetaPressed) {
-        onMoveGrid(rowIdx, colIdx, 0, 1);
+      if (!ctrlOrMeta) {
+        onMoveGrid(rowIdx, colIdx, 0, shift ? -1 : 1);
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -179,12 +186,28 @@ class MatrixSlotRow extends StatelessWidget {
                 Expanded(flex: 3, child: Text('$indexNo', textAlign: TextAlign.center, style: TextStyle(fontSize: AppTheme.scaled(11, prefs), color: AppTheme.textSecondary(context, prefs)))),
                 Expanded(flex: 5, child: Text(slot.machineNo, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(12, prefs)))),
                 Expanded(flex: 4, child: Text(slot.shift, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: AppTheme.scaled(12, prefs)))),
-                _operatorGridField(context, rowIdx, enabled: !locked, prefs: prefs),
-                _gridField(rowIdx, 1, slot.frameCtrl, slot.focusNodes[1], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs, uppercase: true),
-                _gridField(rowIdx, 2, slot.tBreakCtrl, slot.focusNodes[2], 5, enabled: !locked && !slot.isBreakdown, digitsOnly: true, prefs: prefs),
-                _gridField(rowIdx, 3, slot.stitchCtrl, slot.focusNodes[3], 7, enabled: !locked && !slot.isBreakdown && !slot.isMeter, digitsOnly: true, prefs: prefs),
-                _gridField(rowIdx, 4, slot.designCtrl, slot.focusNodes[4], 6, enabled: !locked && !slot.isBreakdown, prefs: prefs, uppercase: true),
-                _gridField(rowIdx, 5, slot.timeCtrl, slot.focusNodes[5], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs, extraFormatters: const [TimeColonFormatter()]),
+                Expanded(
+                  flex: 9,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 3),
+                    child: _OperatorAutocompleteCell(
+                      controller: slot.operatorCtrl,
+                      focusNode: slot.focusNodes[0],
+                      enabled: !locked,
+                      prefs: prefs,
+                      options: state.operatorsForMachine(slot.khata, slot.machineNo).map((o) => o.name).toList(),
+                      onNextField: () => onMoveGrid(rowIdx, 0, 0, 1),
+                      onPrevField: () => onMoveGrid(rowIdx, 0, 0, -1),
+                      onNextRow: () => onMoveGrid(rowIdx, 0, 1, 0),
+                      onPrevRow: () => onMoveGrid(rowIdx, 0, -1, 0),
+                    ),
+                  ),
+                ),
+                _gridField(context, rowIdx, 1, slot.frameCtrl, slot.focusNodes[1], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs, hint: 'FRM', uppercase: true),
+                _gridField(context, rowIdx, 2, slot.tBreakCtrl, slot.focusNodes[2], 5, enabled: !locked && !slot.isBreakdown, digitsOnly: true, prefs: prefs, hint: '0'),
+                _gridField(context, rowIdx, 3, slot.stitchCtrl, slot.focusNodes[3], 7, enabled: !locked && !slot.isBreakdown && !slot.isMeter, digitsOnly: true, prefs: prefs, hint: 'STITCH'),
+                _gridField(context, rowIdx, 4, slot.designCtrl, slot.focusNodes[4], 6, enabled: !locked && !slot.isBreakdown, prefs: prefs, hint: 'D.NO', uppercase: true),
+                _gridField(context, rowIdx, 5, slot.timeCtrl, slot.focusNodes[5], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs, hint: '00:00', extraFormatters: const [TimeColonFormatter()]),
                 Expanded(
                   flex: 4,
                   child: Transform.scale(
@@ -202,10 +225,10 @@ class MatrixSlotRow extends StatelessWidget {
                     ),
                   ),
                 ),
-                _gridField(rowIdx, 6, slot.itemCtrl, slot.focusNodes[6], 6, enabled: !locked, prefs: prefs, uppercase: true),
-                _gridField(rowIdx, 7, slot.meterCtrl, slot.focusNodes[7], 5, enabled: !locked && !slot.isBreakdown && slot.isMeter, prefs: prefs),
-                _gridField(rowIdx, 8, slot.headsCtrl, slot.focusNodes[8], 4, enabled: !locked, digitsOnly: true, prefs: prefs),
-                _gridField(rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 5, enabled: !locked, prefs: prefs),
+                _gridField(context, rowIdx, 6, slot.itemCtrl, slot.focusNodes[6], 6, enabled: !locked, prefs: prefs, hint: 'NONE', uppercase: true),
+                _gridField(context, rowIdx, 7, slot.meterCtrl, slot.focusNodes[7], 5, enabled: !locked && !slot.isBreakdown && slot.isMeter, prefs: prefs, hint: 'MTR'),
+                _gridField(context, rowIdx, 8, slot.headsCtrl, slot.focusNodes[8], 4, enabled: !locked, digitsOnly: true, prefs: prefs, hint: '${slot.defaultHeads}'),
+                _gridField(context, rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 5, enabled: !locked, prefs: prefs, hint: CalculationEngine.formatRate(slot.defaultRate)),
                 Expanded(
                   flex: 7,
                   child: ValueListenableBuilder<double>(
@@ -245,7 +268,7 @@ class MatrixSlotRow extends StatelessWidget {
                           },
                   ),
                 ),
-                _gridField(rowIdx, 10, slot.notesCtrl, slot.focusNodes[10], 8, enabled: !locked, prefs: prefs, uppercase: true),
+                _gridField(context, rowIdx, 10, slot.notesCtrl, slot.focusNodes[10], 8, enabled: !locked, prefs: prefs, hint: 'NOTES', uppercase: true),
                 _actionColumn(context, rowIdx, locked, prefs, accent),
               ],
             ),
@@ -262,11 +285,13 @@ class MatrixSlotRow extends StatelessWidget {
         focusNode: slot.saveFocusNode,
         onKeyEvent: (_, ev) {
           if (ev is! KeyDownEvent) return KeyEventResult.ignored;
-          if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
+          if (ev.logicalKey == LogicalKeyboardKey.arrowDown ||
+              ev.logicalKey == LogicalKeyboardKey.pageDown) {
             onMoveGrid(rowIdx, 11, 1, 0);
             return KeyEventResult.handled;
           }
-          if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
+          if (ev.logicalKey == LogicalKeyboardKey.arrowUp ||
+              ev.logicalKey == LogicalKeyboardKey.pageUp) {
             onMoveGrid(rowIdx, 11, -1, 0);
             return KeyEventResult.handled;
           }
@@ -280,6 +305,10 @@ class MatrixSlotRow extends StatelessWidget {
           }
           if (ev.logicalKey == LogicalKeyboardKey.enter ||
               ev.logicalKey == LogicalKeyboardKey.numpadEnter) {
+            if (HardwareKeyboard.instance.isShiftPressed) {
+              onMoveGrid(rowIdx, 11, 0, -1);
+              return KeyEventResult.handled;
+            }
             if (locked) {
               slot.isEditingSaved = true;
               slot.tick.value++;
@@ -358,127 +387,8 @@ class MatrixSlotRow extends StatelessWidget {
     );
   }
 
-  Widget _operatorGridField(BuildContext context, int rowIdx, {required bool enabled, required AppPreferences prefs}) {
-    final options = state.operatorsForMachine(slot.khata, slot.machineNo).map((o) => o.name).toList();
-    final accent = AppTheme.parseColor(prefs.accentColorHex);
-    var dropdownOpen = false;
-    var dismissed = false;
-
-    return Expanded(
-      flex: 9,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 3),
-        child: RawAutocomplete<String>(
-          textEditingController: slot.operatorCtrl,
-          focusNode: slot.focusNodes[0],
-          optionsBuilder: (TextEditingValue textVal) {
-            if (!enabled || dismissed) {
-              dropdownOpen = false;
-              return const Iterable<String>.empty();
-            }
-            final q = textVal.text.trim().toLowerCase();
-            final matches = q.isEmpty
-                ? options
-                : options.where((o) => o.toLowerCase().contains(q)).toList();
-            dropdownOpen = matches.isNotEmpty;
-            return matches;
-          },
-          onSelected: (selection) {
-            dropdownOpen = false;
-            slot.operatorCtrl.text = selection;
-            onMoveGrid(rowIdx, 0, 0, 1);
-          },
-          fieldViewBuilder: (ctx, ctrl, node, onFieldSubmitted) {
-            return Focus(
-              onFocusChange: (hasFocus) {
-                if (!hasFocus) {
-                  dropdownOpen = false;
-                  dismissed = false;
-                }
-              },
-              onKeyEvent: (_, ev) {
-                if (ev is! KeyDownEvent) return KeyEventResult.ignored;
-                if (ev.logicalKey == LogicalKeyboardKey.escape && dropdownOpen) {
-                  dismissed = true;
-                  dropdownOpen = false;
-                  // Force optionsBuilder re-evaluation to close overlay
-                  ctrl.value = ctrl.value;
-                  return KeyEventResult.handled;
-                }
-                if (dropdownOpen &&
-                    (ev.logicalKey == LogicalKeyboardKey.arrowDown ||
-                        ev.logicalKey == LogicalKeyboardKey.arrowUp)) {
-                  // Let RawAutocomplete navigate inside suggestion list
-                  return KeyEventResult.ignored;
-                }
-                if (dropdownOpen &&
-                    (ev.logicalKey == LogicalKeyboardKey.enter ||
-                        ev.logicalKey == LogicalKeyboardKey.numpadEnter) &&
-                    !HardwareKeyboard.instance.isControlPressed &&
-                    !HardwareKeyboard.instance.isMetaPressed) {
-                  onFieldSubmitted();
-                  return KeyEventResult.handled;
-                }
-                return _handleCellKeyEvent(ev, rowIdx, 0, ctrl);
-              },
-              child: TextField(
-                controller: ctrl,
-                focusNode: node,
-                enabled: enabled,
-                inputFormatters: const [UpperCaseTextFormatter()],
-                onChanged: (_) => dismissed = false,
-                style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
-                decoration: const InputDecoration(
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 6),
-                ),
-              ),
-            );
-          },
-          optionsViewBuilder: (ctx, onSelected, opts) {
-            final highlighted = AutocompleteHighlightedOption.of(ctx);
-            return Align(
-              alignment: Alignment.topLeft,
-              child: Material(
-                elevation: 6,
-                borderRadius: BorderRadius.circular(prefs.borderRadius),
-                color: AppTheme.cardBg(ctx, prefs),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 190, maxWidth: 190),
-                  child: ListView.builder(
-                    padding: EdgeInsets.zero,
-                    shrinkWrap: true,
-                    itemCount: opts.length,
-                    itemBuilder: (_, i) {
-                      final opt = opts.elementAt(i);
-                      final isHi = i == highlighted;
-                      return InkWell(
-                        onTap: () => onSelected(opt),
-                        child: Container(
-                          color: isHi ? accent.withValues(alpha: 0.22) : null,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                          child: Text(
-                            opt,
-                            style: TextStyle(
-                              fontSize: AppTheme.scaled(11.5, prefs),
-                              fontWeight: isHi ? FontWeight.bold : FontWeight.normal,
-                              color: isHi ? accent : null,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
   Widget _gridField(
+    BuildContext context,
     int rowIdx,
     int colIdx,
     TextEditingController ctrl,
@@ -486,6 +396,7 @@ class MatrixSlotRow extends StatelessWidget {
     int flex, {
     required bool enabled,
     required AppPreferences prefs,
+    String? hint,
     bool digitsOnly = false,
     bool uppercase = false,
     List<TextInputFormatter>? extraFormatters,
@@ -500,6 +411,11 @@ class MatrixSlotRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.only(right: 3),
         child: Focus(
+          onFocusChange: (hasFocus) {
+            if (hasFocus && ctrl.text.isNotEmpty) {
+              ctrl.selection = TextSelection(baseOffset: 0, extentOffset: ctrl.text.length);
+            }
+          },
           onKeyEvent: (_, ev) => _handleCellKeyEvent(ev, rowIdx, colIdx, ctrl),
           child: TextField(
             controller: ctrl,
@@ -507,7 +423,15 @@ class MatrixSlotRow extends StatelessWidget {
             enabled: enabled,
             inputFormatters: formatters.isEmpty ? null : formatters,
             style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
-            decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 6)),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: hint,
+              hintStyle: TextStyle(
+                fontSize: AppTheme.scaled(10.5, prefs),
+                color: AppTheme.textSecondary(context, prefs).withValues(alpha: 0.55),
+              ),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+            ),
           ),
         ),
       ),
@@ -515,3 +439,320 @@ class MatrixSlotRow extends StatelessWidget {
   }
 }
 
+/// Stateful Operator autocomplete cell where Up/Down ALWAYS navigates inside the
+/// suggestion popup (even without typing), Enter selects & advances, and Ctrl+Up/Down
+/// or PgUp/PgDn switches rows cleanly.
+class _OperatorAutocompleteCell extends StatefulWidget {
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final bool enabled;
+  final AppPreferences prefs;
+  final List<String> options;
+  final VoidCallback onNextField;
+  final VoidCallback onPrevField;
+  final VoidCallback onNextRow;
+  final VoidCallback onPrevRow;
+
+  const _OperatorAutocompleteCell({
+    required this.controller,
+    required this.focusNode,
+    required this.enabled,
+    required this.prefs,
+    required this.options,
+    required this.onNextField,
+    required this.onPrevField,
+    required this.onNextRow,
+    required this.onPrevRow,
+  });
+
+  @override
+  State<_OperatorAutocompleteCell> createState() => _OperatorAutocompleteCellState();
+}
+
+class _OperatorAutocompleteCellState extends State<_OperatorAutocompleteCell> {
+  final OverlayPortalController _overlay = OverlayPortalController();
+  final LayerLink _link = LayerLink();
+  final ScrollController _scroll = ScrollController();
+
+  int _highlighted = 0;
+  bool _userNavigated = false;
+  bool _dismissed = false;
+
+  List<String> get _matches {
+    final q = widget.controller.text.trim().toLowerCase();
+    if (q.isEmpty) return widget.options;
+    return widget.options.where((o) => o.toLowerCase().contains(q)).toList();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_onFocusChange);
+    widget.controller.addListener(_onTextChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _OperatorAutocompleteCell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChange);
+      widget.focusNode.addListener(_onFocusChange);
+    }
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onTextChange);
+      widget.controller.addListener(_onTextChange);
+    }
+    if (!widget.enabled && _overlay.isShowing) {
+      _overlay.hide();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocusChange);
+    widget.controller.removeListener(_onTextChange);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    if (!mounted) return;
+    if (widget.focusNode.hasFocus && widget.enabled) {
+      _dismissed = false;
+      _userNavigated = false;
+      _highlighted = 0;
+      if (widget.controller.text.isNotEmpty) {
+        widget.controller.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: widget.controller.text.length,
+        );
+      }
+      if (_matches.isNotEmpty) _overlay.show();
+    } else {
+      if (_overlay.isShowing) _overlay.hide();
+    }
+  }
+
+  void _onTextChange() {
+    if (!mounted || !widget.focusNode.hasFocus || !widget.enabled) return;
+    _dismissed = false;
+    final list = _matches;
+    if (list.isEmpty) {
+      if (_overlay.isShowing) _overlay.hide();
+    } else {
+      setState(() {
+        _highlighted = _highlighted.clamp(0, list.length - 1);
+      });
+      if (!_overlay.isShowing) _overlay.show();
+    }
+  }
+
+  void _selectOption(String val) {
+    widget.controller.text = val;
+    widget.controller.selection = TextSelection.collapsed(offset: val.length);
+    _dismissed = true;
+    _userNavigated = false;
+    if (_overlay.isShowing) _overlay.hide();
+    widget.onNextField();
+  }
+
+  void _scrollToHighlighted() {
+    if (!_scroll.hasClients) return;
+    const itemHeight = 30.0;
+    final targetOffset = _highlighted * itemHeight;
+    if (targetOffset < _scroll.offset) {
+      _scroll.jumpTo(targetOffset);
+    } else if (targetOffset + itemHeight > _scroll.offset + 180.0) {
+      _scroll.jumpTo(targetOffset + itemHeight - 180.0);
+    }
+  }
+
+  KeyEventResult _onKeyEvent(FocusNode _, KeyEvent ev) {
+    if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+    final ctrlOrMeta = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+
+    if (ev.logicalKey == LogicalKeyboardKey.pageDown ||
+        (ctrlOrMeta && ev.logicalKey == LogicalKeyboardKey.arrowDown)) {
+      if (_overlay.isShowing) _overlay.hide();
+      widget.onNextRow();
+      return KeyEventResult.handled;
+    }
+    if (ev.logicalKey == LogicalKeyboardKey.pageUp ||
+        (ctrlOrMeta && ev.logicalKey == LogicalKeyboardKey.arrowUp)) {
+      if (_overlay.isShowing) _overlay.hide();
+      widget.onPrevRow();
+      return KeyEventResult.handled;
+    }
+    if (ev.logicalKey == LogicalKeyboardKey.escape) {
+      if (_overlay.isShowing) {
+        _dismissed = true;
+        _overlay.hide();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    final list = _matches;
+    if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
+      if (list.isNotEmpty) {
+        if (!_overlay.isShowing) {
+          _dismissed = false;
+          _overlay.show();
+          setState(() {
+            _highlighted = 0;
+            _userNavigated = true;
+          });
+        } else {
+          setState(() {
+            _highlighted = _userNavigated ? (_highlighted + 1) % list.length : 0;
+            _userNavigated = true;
+          });
+          WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToHighlighted());
+        }
+        return KeyEventResult.handled;
+      }
+      widget.onNextRow();
+      return KeyEventResult.handled;
+    }
+
+    if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
+      if (list.isNotEmpty && (_overlay.isShowing || !_dismissed)) {
+        if (!_overlay.isShowing) _overlay.show();
+        setState(() {
+          _highlighted = _userNavigated ? (_highlighted - 1 + list.length) % list.length : list.length - 1;
+          _userNavigated = true;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToHighlighted());
+        return KeyEventResult.handled;
+      }
+      widget.onPrevRow();
+      return KeyEventResult.handled;
+    }
+
+    if (ev.logicalKey == LogicalKeyboardKey.enter ||
+        ev.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      if (ctrlOrMeta) return KeyEventResult.ignored;
+      if (shift) {
+        if (_overlay.isShowing) _overlay.hide();
+        widget.onPrevField();
+        return KeyEventResult.handled;
+      }
+      if (_overlay.isShowing && list.isNotEmpty) {
+        final typed = widget.controller.text.trim();
+        final isExact = list.any((o) => o.toUpperCase() == typed.toUpperCase());
+        if (_userNavigated || (typed.isNotEmpty && !isExact)) {
+          _selectOption(list[_highlighted.clamp(0, list.length - 1)]);
+          return KeyEventResult.handled;
+        }
+      }
+      if (_overlay.isShowing) _overlay.hide();
+      widget.onNextField();
+      return KeyEventResult.handled;
+    }
+
+    if (ev.logicalKey == LogicalKeyboardKey.arrowLeft) {
+      final sel = widget.controller.selection;
+      if (widget.controller.text.isEmpty || (sel.isCollapsed && sel.baseOffset <= 0)) {
+        if (_overlay.isShowing) _overlay.hide();
+        widget.onPrevField();
+        return KeyEventResult.handled;
+      }
+    }
+    if (ev.logicalKey == LogicalKeyboardKey.arrowRight) {
+      final sel = widget.controller.selection;
+      if (widget.controller.text.isEmpty ||
+          (sel.isCollapsed && sel.baseOffset >= widget.controller.text.length)) {
+        if (_overlay.isShowing) _overlay.hide();
+        widget.onNextField();
+        return KeyEventResult.handled;
+      }
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = AppTheme.parseColor(widget.prefs.accentColorHex);
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _overlay,
+        overlayChildBuilder: (ctx) {
+          final list = _matches;
+          if (list.isEmpty) return const SizedBox.shrink();
+          final safeHi = _highlighted.clamp(0, list.length - 1);
+          return Positioned(
+            width: 195,
+            child: CompositedTransformFollower(
+              link: _link,
+              showWhenUnlinked: false,
+              offset: const Offset(0, 32),
+              child: Material(
+                elevation: 8,
+                borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
+                color: AppTheme.cardBg(ctx, widget.prefs),
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
+                    border: Border.all(color: accent.withValues(alpha: 0.4)),
+                  ),
+                  constraints: const BoxConstraints(maxHeight: 190),
+                  child: ListView.builder(
+                    controller: _scroll,
+                    padding: EdgeInsets.zero,
+                    shrinkWrap: true,
+                    itemExtent: 30,
+                    itemCount: list.length,
+                    itemBuilder: (_, i) {
+                      final opt = list[i];
+                      final isHi = i == safeHi;
+                      return InkWell(
+                        onTap: () => _selectOption(opt),
+                        child: Container(
+                          alignment: Alignment.centerLeft,
+                          color: isHi ? accent.withValues(alpha: 0.22) : null,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Text(
+                            opt,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: AppTheme.scaled(11.5, widget.prefs),
+                              fontWeight: isHi ? FontWeight.bold : FontWeight.normal,
+                              color: isHi ? accent : null,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+        child: Focus(
+          onKeyEvent: _onKeyEvent,
+          child: TextField(
+            controller: widget.controller,
+            focusNode: widget.focusNode,
+            enabled: widget.enabled,
+            inputFormatters: const [UpperCaseTextFormatter()],
+            style: TextStyle(fontSize: AppTheme.scaled(11.5, widget.prefs)),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'OP',
+              hintStyle: TextStyle(
+                fontSize: AppTheme.scaled(10.5, widget.prefs),
+                color: AppTheme.textSecondary(context, widget.prefs).withValues(alpha: 0.55),
+              ),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

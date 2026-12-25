@@ -75,10 +75,10 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
 
     final matchedM = machines.where((m) => m.machineNo == _machineNo).firstOrNull;
     _frameCtrl = TextEditingController(text: e?.frame ?? '');
-    _tBreakCtrl = TextEditingController(text: '${e?.threadBreakCount ?? 0}');
+    _tBreakCtrl = TextEditingController(text: e != null && e.threadBreakCount > 0 ? '${e.threadBreakCount}' : '');
     _stitchCtrl = TextEditingController(text: e != null && e.totalStitch > 0 ? '${e.totalStitch}' : '');
     _designCtrl = TextEditingController(text: e?.designNo ?? '');
-    _timeCtrl = TextEditingController(text: e?.embTime ?? '00:00');
+    _timeCtrl = TextEditingController(text: e != null && e.embTime != '00:00' ? e.embTime : '');
     _meterCtrl = TextEditingController(text: e != null && e.meter > 0 ? e.meter.toString() : '');
     _headsCtrl = TextEditingController(text: '${e?.heads ?? matchedM?.headCapacity ?? state.prefs.defaultHeads}');
     _rateCtrl = TextEditingController(text: CalculationEngine.formatRate(e?.rate ?? state.prefs.defaultRate));
@@ -371,6 +371,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                     child: AppTextField(
                       label: AppStrings.colTBreak,
                       controller: _tBreakCtrl,
+                      hintText: '0',
                       prefs: prefs,
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -433,6 +434,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                     child: AppTextField(
                       label: AppStrings.colTime,
                       controller: _timeCtrl,
+                      hintText: '00:00',
                       prefs: prefs,
                       keyboardType: TextInputType.number,
                       inputFormatters: const [TimeColonFormatter()],
