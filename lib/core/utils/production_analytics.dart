@@ -1,6 +1,40 @@
+import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../models/production_entry.dart';
+import '../theme/app_theme.dart';
 import 'date_parse_utils.dart';
+
+/// Performance classification for operators and production rows.
+enum PerformanceTier {
+  top('TOP', 'Top (Green)'),
+  average('AVG', 'Average (Orange)'),
+  low('LOW', 'Low (Red)');
+
+  final String shortLabel;
+  final String filterLabel;
+  const PerformanceTier(this.shortLabel, this.filterLabel);
+
+  Color get color => switch (this) {
+        PerformanceTier.top => AppTheme.successGreen,
+        PerformanceTier.average => AppTheme.warningAmber,
+        PerformanceTier.low => AppTheme.dangerRed,
+      };
+}
+
+abstract final class PerformanceClassifier {
+  static int highThreshold(int lowThreshold) => (lowThreshold * 1.5).round();
+
+  static PerformanceTier classify(num stitch, int lowThreshold) {
+    if (stitch < lowThreshold) return PerformanceTier.low;
+    if (stitch < highThreshold(lowThreshold)) return PerformanceTier.average;
+    return PerformanceTier.top;
+  }
+
+  static String legendText(int lowThreshold) {
+    final fmt = NumberFormat.decimalPattern('en_IN');
+    return 'Performance: Green (Top) ≥ ${fmt.format(highThreshold(lowThreshold))}  •  Orange (Avg) ${fmt.format(lowThreshold)}–${fmt.format(highThreshold(lowThreshold) - 1)}  •  Red (Low) < ${fmt.format(lowThreshold)}';
+  }
+}
 
 class OperatorAttendanceRank {
   final int rank;

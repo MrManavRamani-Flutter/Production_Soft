@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -6,16 +7,19 @@ import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/widgets/app_dropdown.dart';
+import '../../core/widgets/app_excel_table.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/app_text_field.dart';
 import '../../core/widgets/confirm_dialog.dart';
+import '../../core/widgets/shortcut_badge.dart';
 import '../../models/khata_account.dart';
 import '../../models/machine_unit.dart';
 import '../../models/operator_profile.dart';
 import '../../providers/production_state.dart';
 import 'operator_detail_screen.dart';
 
-/// Master setup screen for Khata Accounts, Machines, and Operators.
+/// Master setup screen for Khata Accounts, Machines, and Operators with
+/// Search, Khata, Status filters, and full keyboard shortcuts.
 class MastersScreen extends StatefulWidget {
   const MastersScreen({super.key});
 
@@ -25,122 +29,166 @@ class MastersScreen extends StatefulWidget {
 
 class _MastersScreenState extends State<MastersScreen> {
   int _tab = 0;
+  String _khataFilter = AppStrings.allKhatas;
+  String _statusFilter = 'All'; // All, Active, Inactive
+  final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  void _resetFilters() {
+    setState(() {
+      _khataFilter = AppStrings.allKhatas;
+      _statusFilter = 'All';
+      _searchCtrl.clear();
+    });
+  }
+
+  void _openAddForActiveTab(ProductionState state) {
+    if (_tab == 0) _openKhataDialog(context, state);
+    if (_tab == 1) _openMachineDialog(context, state);
+    if (_tab == 2) _openOperatorDialog(context, state);
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = context.watch<ProductionState>();
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final border = AppTheme.border(context, prefs);
 
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-          decoration: BoxDecoration(
-            color: AppTheme.cardBg(context, prefs),
-            border: Border(bottom: BorderSide(color: AppTheme.border(context, prefs))),
-          ),
-          child: Row(
-            children: [
-              SegmentedButton<int>(
-                segments: [
-                  ButtonSegment(value: 0, label: Text('Khatas (${state.khatas.length})')),
-                  ButtonSegment(value: 1, label: Text('Machines (${state.machines.length})')),
-                  ButtonSegment(value: 2, label: Text('Operators (${state.operators.length})')),
-                ],
-                selected: {_tab},
-                onSelectionChanged: (v) => setState(() => _tab = v.first),
-              ),
-              const Spacer(),
-              ElevatedButton.icon(
-                onPressed: () {
-                  if (_tab == 0) _openKhataDialog(context, state);
-                  if (_tab == 1) _openMachineDialog(context, state);
-                  if (_tab == 2) _openOperatorDialog(context, state);
-                },
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(_tab == 0 ? 'Add Khata' : (_tab == 1 ? 'Add Machine' : 'Add Operator')),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: accent,
-                  foregroundColor: AppTheme.contrastText(accent),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () => _openAddForActiveTab(state),
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () => _openAddForActiveTab(state),
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyR, alt: true): _resetFilters,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_searchCtrl.text.isNotEmpty) {
+            setState(() => _searchCtrl.clear());
+          }
+        },
+      },
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.cardBg(context, prefs),
+              border: Border(bottom: BorderSide(color: border)),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SegmentedButton<int>(
+                  segments: [
+                    ButtonSegment(value: 0, label: Text('Khatas (${state.khatas.length})')),
+                    ButtonSegment(value: 1, label: Text('Machines (${state.machines.length})')),
+                    ButtonSegment(value: 2, label: Text('Operators (${state.operators.length})')),
+                  ],
+                  selected: {_tab},
+                  onSelectionChanged: (v) => setState(() => _tab = v.first),
                 ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: _tab == 0
-              ? _buildKhatasList(context, state)
-              : (_tab == 1 ? _buildMachinesList(context, state) : _buildOperatorsList(context, state)),
-        ),
-      ],
-    );
-  }
-
-  Widget _excelHeader(BuildContext context, List<(String, int, TextAlign)> cols, dynamic prefs, Color border) {
-    return Container(
-      height: AppTheme.rowHeight(prefs),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceSubtle(context, prefs),
-        border: Border(bottom: BorderSide(color: border, width: 1.2)),
-      ),
-      child: Row(
-        children: cols
-            .map((c) => Expanded(
-                  flex: c.$2,
-                  child: Container(
-                    alignment: c.$3 == TextAlign.right
-                        ? Alignment.centerRight
-                        : (c.$3 == TextAlign.center ? Alignment.center : Alignment.centerLeft),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(border: Border(right: BorderSide(color: border.withValues(alpha: 0.45), width: 0.6))),
-                    child: Text(
-                      c.$1,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(11.5, prefs)),
+                if (_tab != 0)
+                  SizedBox(
+                    width: 145,
+                    child: AppDropdown<String>(
+                      label: '',
+                      value: _khataFilter,
+                      prefs: prefs,
+                      items: [
+                        const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
+                        ...state.khatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
+                      ],
+                      onChanged: (v) => setState(() => _khataFilter = v ?? AppStrings.allKhatas),
                     ),
                   ),
-                ))
-            .toList(),
-      ),
-    );
-  }
-
-  Widget _excelCell(
-    BuildContext context,
-    String text,
-    int flex,
-    dynamic prefs,
-    Color border, {
-    TextAlign align = TextAlign.left,
-    Color? color,
-    FontWeight? weight,
-  }) {
-    return Expanded(
-      flex: flex,
-      child: Container(
-        height: double.infinity,
-        alignment: align == TextAlign.right
-            ? Alignment.centerRight
-            : (align == TextAlign.center ? Alignment.center : Alignment.centerLeft),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        decoration: BoxDecoration(
-          border: Border(
-            right: BorderSide(color: border.withValues(alpha: 0.4), width: 0.6),
-            bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6),
+                SizedBox(
+                  width: 125,
+                  child: AppDropdown<String>(
+                    label: '',
+                    value: _statusFilter,
+                    prefs: prefs,
+                    items: const [
+                      DropdownMenuItem(value: 'All', child: Text('All Status')),
+                      DropdownMenuItem(value: 'Active', child: Text('Active Only')),
+                      DropdownMenuItem(value: 'Inactive', child: Text('Inactive Only')),
+                    ],
+                    onChanged: (v) => setState(() => _statusFilter = v ?? 'All'),
+                  ),
+                ),
+                SizedBox(
+                  width: 210,
+                  child: TextField(
+                    controller: _searchCtrl,
+                    focusNode: _searchFocus,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      hintText: _tab == 0
+                          ? 'Search Khata, Area...'
+                          : (_tab == 1 ? 'Search M.No, Name, Op...' : 'Search Operator, Phone...'),
+                      prefixIcon: const Icon(Icons.search_rounded, size: 16),
+                      suffixIcon: _searchCtrl.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                              onPressed: () => setState(() => _searchCtrl.clear()),
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [ShortcutBadge(ShortcutLabels.combo('F'), prefs: prefs)],
+                              ),
+                            ),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _resetFilters,
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Reset'),
+                      const SizedBox(width: 5),
+                      ShortcutBadge('Alt+R', prefs: prefs),
+                    ],
+                  ),
+                ),
+                ElevatedButton.icon(
+                  onPressed: () => _openAddForActiveTab(state),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_tab == 0 ? 'Add Khata' : (_tab == 1 ? 'Add Machine' : 'Add Operator')),
+                      const SizedBox(width: 6),
+                      ShortcutBadge(ShortcutLabels.combo('N'), prefs: prefs, inverted: true),
+                    ],
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: AppTheme.contrastText(accent),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        child: Tooltip(
-          message: text,
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: align,
-            style: TextStyle(fontSize: AppTheme.scaled(12, prefs), color: color, fontWeight: weight),
+          Expanded(
+            child: _tab == 0
+                ? _buildKhatasList(context, state)
+                : (_tab == 1 ? _buildMachinesList(context, state) : _buildOperatorsList(context, state)),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -174,56 +222,75 @@ class _MastersScreenState extends State<MastersScreen> {
     );
   }
 
+  bool _matchesStatus(bool isActive) {
+    if (_statusFilter == 'Active') return isActive;
+    if (_statusFilter == 'Inactive') return !isActive;
+    return true;
+  }
+
   Widget _buildKhatasList(BuildContext context, ProductionState state) {
     final prefs = state.prefs;
     final border = AppTheme.border(context, prefs);
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = state.khatas.where((k) {
+      if (!_matchesStatus(k.isActive)) return false;
+      if (q.isEmpty) return true;
+      return k.name.toLowerCase().contains(q) ||
+          k.area.toLowerCase().contains(q) ||
+          k.notes.toLowerCase().contains(q);
+    }).toList();
+
     return Column(
       children: [
-        _excelHeader(context, const [
-          ('#', 2, TextAlign.center),
-          ('Order', 3, TextAlign.center),
-          ('Khata Name', 8, TextAlign.left),
-          ('Area', 6, TextAlign.left),
-          ('Notes', 14, TextAlign.left),
-          ('Action', 4, TextAlign.center),
-        ], prefs, border),
+        AppExcelHeader(
+          columns: const [
+            ExcelColumnDef('#', 2, TextAlign.center),
+            ExcelColumnDef('Order', 3, TextAlign.center),
+            ExcelColumnDef('Khata Name', 8, TextAlign.left),
+            ExcelColumnDef('Area', 6, TextAlign.left),
+            ExcelColumnDef('Notes', 14, TextAlign.left),
+            ExcelColumnDef('Action', 4, TextAlign.center),
+          ],
+          prefs: prefs,
+          border: border,
+        ),
         Expanded(
-          child: ListView.builder(
-            itemCount: state.khatas.length,
-            itemBuilder: (_, i) {
-              final k = state.khatas[i];
-              final c = AppTheme.parseColor(k.colorHex);
-              final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
-              return Container(
-                height: AppTheme.rowHeight(prefs),
-                color: bg,
-                child: Row(
-                  children: [
-                    _excelCell(context, '${i + 1}', 2, prefs, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
-                    _excelCell(context, '${k.displayOrder}', 3, prefs, border, align: TextAlign.center, color: c, weight: FontWeight.bold),
-                    _excelCell(context, k.name, 8, prefs, border, weight: FontWeight.bold),
-                    _excelCell(context, k.area.isEmpty ? '-' : k.area, 6, prefs, border),
-                    _excelCell(context, k.notes.isEmpty ? '-' : k.notes, 14, prefs, border),
-                    _actionCell(
-                      context,
-                      border,
-                      onEdit: () => _openKhataDialog(context, state, existing: k),
-                      onDelete: () async {
-                        final ok = await showConfirmDialog(
-                          context,
-                          title: 'Delete Khata?',
-                          message: 'Delete "${k.name}"?',
-                          confirmLabel: 'Delete',
-                          confirmColor: AppTheme.dangerRed,
-                        );
-                        if (ok && k.id != null) await state.deleteKhata(k.id!);
-                      },
-                    ),
-                  ],
+          child: filtered.isEmpty
+              ? const Center(child: Text('No Khatas match the active filters.'))
+              : ListView.builder(
+                  itemCount: filtered.length,
+                  itemBuilder: (_, i) {
+                    final k = filtered[i];
+                    final c = AppTheme.parseColor(k.colorHex);
+                    return AppExcelRow(
+                      index: i,
+                      prefs: prefs,
+                      border: border,
+                      cells: [
+                        ExcelCellData('${i + 1}', 2, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
+                        ExcelCellData('${k.displayOrder}', 3, align: TextAlign.center, color: c, weight: FontWeight.bold),
+                        ExcelCellData(k.name, 8, weight: FontWeight.bold),
+                        ExcelCellData(k.area.isEmpty ? '-' : k.area, 6),
+                        ExcelCellData(k.notes.isEmpty ? '-' : k.notes, 14),
+                      ],
+                      trailing: _actionCell(
+                        context,
+                        border,
+                        onEdit: () => _openKhataDialog(context, state, existing: k),
+                        onDelete: () async {
+                          final ok = await showConfirmDialog(
+                            context,
+                            title: 'Delete Khata?',
+                            message: 'Delete "${k.name}"?',
+                            confirmLabel: 'Delete',
+                            confirmColor: AppTheme.dangerRed,
+                          );
+                          if (ok && k.id != null) await state.deleteKhata(k.id!);
+                        },
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
       ],
     );
@@ -233,54 +300,69 @@ class _MastersScreenState extends State<MastersScreen> {
     final prefs = state.prefs;
     final border = AppTheme.border(context, prefs);
     final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = state.machines.where((m) {
+      if (_khataFilter != AppStrings.allKhatas && m.khataName != _khataFilter) return false;
+      if (!_matchesStatus(m.isActive)) return false;
+      if (q.isEmpty) return true;
+      return m.machineNo.toLowerCase().contains(q) ||
+          m.name.toLowerCase().contains(q) ||
+          m.khataName.toLowerCase().contains(q) ||
+          m.defaultOperator.toLowerCase().contains(q);
+    }).toList();
+
     return Column(
       children: [
-        _excelHeader(context, const [
-          ('#', 2, TextAlign.center),
-          ('Khata', 6, TextAlign.left),
-          ('M.No', 4, TextAlign.center),
-          ('Heads', 4, TextAlign.center),
-          ('Machine Name', 8, TextAlign.left),
-          ('Default Operator', 7, TextAlign.left),
-          ('Action', 4, TextAlign.center),
-        ], prefs, border),
+        AppExcelHeader(
+          columns: const [
+            ExcelColumnDef('#', 2, TextAlign.center),
+            ExcelColumnDef('Khata', 6, TextAlign.left),
+            ExcelColumnDef('M.No', 4, TextAlign.center),
+            ExcelColumnDef('Heads', 4, TextAlign.center),
+            ExcelColumnDef('Machine Name', 8, TextAlign.left),
+            ExcelColumnDef('Default Operator', 7, TextAlign.left),
+            ExcelColumnDef('Action', 4, TextAlign.center),
+          ],
+          prefs: prefs,
+          border: border,
+        ),
         Expanded(
-          child: ListView.builder(
-            itemCount: state.machines.length,
-            itemBuilder: (_, i) {
-              final m = state.machines[i];
-              final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
-              return Container(
-                height: AppTheme.rowHeight(prefs),
-                color: bg,
-                child: Row(
-                  children: [
-                    _excelCell(context, '${i + 1}', 2, prefs, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
-                    _excelCell(context, m.khataName, 6, prefs, border, weight: FontWeight.w600),
-                    _excelCell(context, m.machineNo, 4, prefs, border, align: TextAlign.center, color: accent, weight: FontWeight.bold),
-                    _excelCell(context, '${m.headCapacity}', 4, prefs, border, align: TextAlign.center),
-                    _excelCell(context, m.name.isEmpty ? '-' : m.name, 8, prefs, border),
-                    _excelCell(context, m.defaultOperator.isEmpty ? '-' : m.defaultOperator, 7, prefs, border),
-                    _actionCell(
-                      context,
-                      border,
-                      onEdit: () => _openMachineDialog(context, state, existing: m),
-                      onDelete: () async {
-                        final ok = await showConfirmDialog(
-                          context,
-                          title: 'Delete Machine?',
-                          message: 'Delete "${m.khataName} - ${m.machineNo}"?',
-                          confirmLabel: 'Delete',
-                          confirmColor: AppTheme.dangerRed,
-                        );
-                        if (ok && m.id != null) await state.deleteMachine(m.id!);
-                      },
-                    ),
-                  ],
+          child: filtered.isEmpty
+              ? const Center(child: Text('No Machines match the active filters.'))
+              : ListView.builder(
+                  itemCount: filtered.length,
+                  itemBuilder: (_, i) {
+                    final m = filtered[i];
+                    return AppExcelRow(
+                      index: i,
+                      prefs: prefs,
+                      border: border,
+                      cells: [
+                        ExcelCellData('${i + 1}', 2, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
+                        ExcelCellData(m.khataName, 6, weight: FontWeight.w600),
+                        ExcelCellData(m.machineNo, 4, align: TextAlign.center, color: accent, weight: FontWeight.bold),
+                        ExcelCellData('${m.headCapacity}', 4, align: TextAlign.center),
+                        ExcelCellData(m.name.isEmpty ? '-' : m.name, 8),
+                        ExcelCellData(m.defaultOperator.isEmpty ? '-' : m.defaultOperator, 7),
+                      ],
+                      trailing: _actionCell(
+                        context,
+                        border,
+                        onEdit: () => _openMachineDialog(context, state, existing: m),
+                        onDelete: () async {
+                          final ok = await showConfirmDialog(
+                            context,
+                            title: 'Delete Machine?',
+                            message: 'Delete "${m.khataName} - ${m.machineNo}"?',
+                            confirmLabel: 'Delete',
+                            confirmColor: AppTheme.dangerRed,
+                          );
+                          if (ok && m.id != null) await state.deleteMachine(m.id!);
+                        },
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
       ],
     );
@@ -297,49 +379,66 @@ class _MastersScreenState extends State<MastersScreen> {
       for (final r in report.operatorRanks) r.operatorName.toUpperCase(): r,
     };
     final fmt = NumberFormat.decimalPattern('en_IN');
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = state.operators.where((o) {
+      if (!_matchesStatus(o.isActive)) return false;
+      if (_khataFilter != AppStrings.allKhatas) {
+        final hasKhata = o.assignedMachines.any((k) => k.toLowerCase().startsWith('${_khataFilter.toLowerCase()}|'));
+        if (!hasKhata) return false;
+      }
+      if (q.isEmpty) return true;
+      return o.name.toLowerCase().contains(q) ||
+          o.phone.toLowerCase().contains(q) ||
+          o.assignedMachines.any((m) => m.toLowerCase().contains(q));
+    }).toList();
 
     return Column(
       children: [
-        _excelHeader(context, const [
-          ('#', 2, TextAlign.center),
-          ('Rank', 3, TextAlign.center),
-          ('Operator Name', 7, TextAlign.left),
-          ('Assigned Machines', 9, TextAlign.left),
-          ('Present Days', 4, TextAlign.center),
-          ('Day', 3, TextAlign.center),
-          ('Night', 3, TextAlign.center),
-          ('Shifts', 3, TextAlign.center),
-          ('Avg Stitch', 5, TextAlign.right),
-          ('Total Amount', 5, TextAlign.right),
-          ('Action', 4, TextAlign.center),
-        ], prefs, border),
+        AppExcelHeader(
+          columns: const [
+            ExcelColumnDef('#', 2, TextAlign.center),
+            ExcelColumnDef('Rank', 3, TextAlign.center),
+            ExcelColumnDef('Operator Name', 7, TextAlign.left),
+            ExcelColumnDef('Assigned Machines', 9, TextAlign.left),
+            ExcelColumnDef('Present Days', 4, TextAlign.center),
+            ExcelColumnDef('Day', 3, TextAlign.center),
+            ExcelColumnDef('Night', 3, TextAlign.center),
+            ExcelColumnDef('Shifts', 3, TextAlign.center),
+            ExcelColumnDef('Avg Stitch', 5, TextAlign.right),
+            ExcelColumnDef('Total Amount', 5, TextAlign.right),
+            ExcelColumnDef('Action', 4, TextAlign.center),
+          ],
+          prefs: prefs,
+          border: border,
+        ),
         Expanded(
-          child: ListView.builder(
-            itemCount: state.operators.length,
-            itemBuilder: (_, i) {
-              final o = state.operators[i];
-              final att = attMap[o.name.trim().toUpperCase()];
-              final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
-              return InkWell(
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: o.name)),
-                ),
-                child: Container(
-                  height: AppTheme.rowHeight(prefs),
-                  color: bg,
-                  child: Row(
-                    children: [
-                      _excelCell(context, '${i + 1}', 2, prefs, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
-                      _excelCell(context, att != null && att.totalShifts > 0 ? '#${att.rank}' : '-', 3, prefs, border, align: TextAlign.center, color: AppTheme.warningAmber, weight: FontWeight.bold),
-                      _excelCell(context, o.name, 7, prefs, border, weight: FontWeight.bold, color: AppTheme.infoBlue),
-                      _excelCell(context, o.assignedMachines.isEmpty ? 'All' : o.assignedMachines.join(', '), 9, prefs, border),
-                      _excelCell(context, '${att?.presentDays ?? 0}', 4, prefs, border, align: TextAlign.center, color: AppTheme.infoBlue, weight: FontWeight.w600),
-                      _excelCell(context, '${att?.dayShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
-                      _excelCell(context, '${att?.nightShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
-                      _excelCell(context, '${att?.totalShifts ?? 0}', 3, prefs, border, align: TextAlign.center),
-                      _excelCell(context, att != null && att.totalShifts > 0 ? fmt.format(att.avgStitch.round()) : '-', 5, prefs, border, align: TextAlign.right),
-                      _excelCell(context, att != null && att.totalAmount > 0 ? '₹${NumberFormat('#,##,##0.00').format(att.totalAmount)}' : '-', 5, prefs, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
-                      _actionCell(
+          child: filtered.isEmpty
+              ? const Center(child: Text('No Operators match the active filters.'))
+              : ListView.builder(
+                  itemCount: filtered.length,
+                  itemBuilder: (_, i) {
+                    final o = filtered[i];
+                    final att = attMap[o.name.trim().toUpperCase()];
+                    return AppExcelRow(
+                      index: i,
+                      prefs: prefs,
+                      border: border,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: o.name)),
+                      ),
+                      cells: [
+                        ExcelCellData('${i + 1}', 2, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
+                        ExcelCellData(att != null && att.totalShifts > 0 ? '#${att.rank}' : '-', 3, align: TextAlign.center, color: AppTheme.warningAmber, weight: FontWeight.bold),
+                        ExcelCellData(o.name, 7, weight: FontWeight.bold, color: AppTheme.infoBlue),
+                        ExcelCellData(o.assignedMachines.isEmpty ? 'All' : o.assignedMachines.join(', '), 9),
+                        ExcelCellData('${att?.presentDays ?? 0}', 4, align: TextAlign.center, color: AppTheme.infoBlue, weight: FontWeight.w600),
+                        ExcelCellData('${att?.dayShifts ?? 0}', 3, align: TextAlign.center),
+                        ExcelCellData('${att?.nightShifts ?? 0}', 3, align: TextAlign.center),
+                        ExcelCellData('${att?.totalShifts ?? 0}', 3, align: TextAlign.center),
+                        ExcelCellData(att != null && att.totalShifts > 0 ? fmt.format(att.avgStitch.round()) : '-', 5, align: TextAlign.right),
+                        ExcelCellData(att != null && att.totalAmount > 0 ? '₹${NumberFormat('#,##,##0.00').format(att.totalAmount)}' : '-', 5, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
+                      ],
+                      trailing: _actionCell(
                         context,
                         border,
                         onEdit: () => _openOperatorDialog(context, state, existing: o),
@@ -354,12 +453,9 @@ class _MastersScreenState extends State<MastersScreen> {
                           if (ok && o.id != null) await state.deleteOperator(o.id!);
                         },
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
       ],
     );
@@ -370,53 +466,60 @@ class _MastersScreenState extends State<MastersScreen> {
     final areaCtrl = TextEditingController(text: existing?.area ?? '');
     final orderCtrl = TextEditingController(text: '${existing?.displayOrder ?? (state.khatas.length + 1)}');
     final notesCtrl = TextEditingController(text: existing?.notes ?? '');
+
+    Future<void> save(BuildContext ctx) async {
+      if (nameCtrl.text.trim().isEmpty) return;
+      if (existing != null) {
+        final ok = await showConfirmDialog(
+          ctx,
+          title: 'Confirm Edit',
+          message: 'Save changes to Khata "${nameCtrl.text.trim()}"?',
+          confirmLabel: 'Update',
+        );
+        if (!ok) return;
+      }
+      await state.saveKhata(KhataAccount(
+        id: existing?.id,
+        name: nameCtrl.text.trim(),
+        area: areaCtrl.text.trim(),
+        displayOrder: int.tryParse(orderCtrl.text.trim()) ?? 0,
+        colorHex: existing?.colorHex ?? '#2563EB',
+        notes: notesCtrl.text.trim(),
+      ));
+      if (ctx.mounted) Navigator.pop(ctx);
+      if (context.mounted) AppSnackBar.showSuccess(context, message: 'Khata saved.');
+    }
+
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(existing == null ? 'Add Khata' : 'Edit Khata'),
-        content: SizedBox(
-          width: 380,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppTextField(label: 'Khata Name', controller: nameCtrl, prefs: state.prefs),
-              const SizedBox(height: 10),
-              AppTextField(label: 'Area', controller: areaCtrl, prefs: state.prefs),
-              const SizedBox(height: 10),
-              AppTextField(label: 'Display Order', controller: orderCtrl, prefs: state.prefs, keyboardType: TextInputType.number),
-              const SizedBox(height: 10),
-              AppTextField(label: 'Notes', controller: notesCtrl, prefs: state.prefs),
-            ],
+      builder: (ctx) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => save(ctx),
+          const SingleActivator(LogicalKeyboardKey.enter, control: true): () => save(ctx),
+          const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(ctx),
+        },
+        child: AlertDialog(
+          title: Text(existing == null ? 'Add Khata' : 'Edit Khata'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AppTextField(label: 'Khata Name', controller: nameCtrl, prefs: state.prefs),
+                const SizedBox(height: 10),
+                AppTextField(label: 'Area', controller: areaCtrl, prefs: state.prefs),
+                const SizedBox(height: 10),
+                AppTextField(label: 'Display Order', controller: orderCtrl, prefs: state.prefs, keyboardType: TextInputType.number),
+                const SizedBox(height: 10),
+                AppTextField(label: 'Notes', controller: notesCtrl, prefs: state.prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('${AppStrings.btnCancel} (Esc)')),
+            ElevatedButton(onPressed: () => save(ctx), child: Text('${AppStrings.btnSave} (${ShortcutLabels.combo('↵')})')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text(AppStrings.btnCancel)),
-          ElevatedButton(
-            onPressed: () async {
-              if (nameCtrl.text.trim().isEmpty) return;
-              if (existing != null) {
-                final ok = await showConfirmDialog(
-                  ctx,
-                  title: 'Confirm Edit',
-                  message: 'Save changes to Khata "${nameCtrl.text.trim()}"?',
-                  confirmLabel: 'Update',
-                );
-                if (!ok) return;
-              }
-              await state.saveKhata(KhataAccount(
-                id: existing?.id,
-                name: nameCtrl.text.trim(),
-                area: areaCtrl.text.trim(),
-                displayOrder: int.tryParse(orderCtrl.text.trim()) ?? 0,
-                colorHex: existing?.colorHex ?? '#2563EB',
-                notes: notesCtrl.text.trim(),
-              ));
-              if (ctx.mounted) Navigator.pop(ctx);
-              if (context.mounted) AppSnackBar.showSuccess(context, message: 'Khata saved.');
-            },
-            child: const Text(AppStrings.btnSave),
-          ),
-        ],
       ),
     );
   }
@@ -427,62 +530,69 @@ class _MastersScreenState extends State<MastersScreen> {
     final headsCtrl = TextEditingController(text: '${existing?.headCapacity ?? 23}');
     String khata = existing?.khataName ?? (state.khatas.isNotEmpty ? state.khatas.first.name : 'Beads');
     final opCtrl = TextEditingController(text: existing?.defaultOperator ?? '');
+
+    Future<void> save(BuildContext ctx) async {
+      if (noCtrl.text.trim().isEmpty) return;
+      if (existing != null) {
+        final ok = await showConfirmDialog(
+          ctx,
+          title: 'Confirm Edit',
+          message: 'Save changes to Machine "${noCtrl.text.trim().toUpperCase()}"?',
+          confirmLabel: 'Update',
+        );
+        if (!ok) return;
+      }
+      await state.saveMachine(MachineUnit(
+        id: existing?.id,
+        machineNo: noCtrl.text.trim().toUpperCase(),
+        name: nameCtrl.text.trim(),
+        khataName: khata,
+        headCapacity: int.tryParse(headsCtrl.text.trim()) ?? 23,
+        defaultOperator: opCtrl.text.trim().toUpperCase(),
+      ));
+      if (ctx.mounted) Navigator.pop(ctx);
+      if (context.mounted) AppSnackBar.showSuccess(context, message: 'Machine saved.');
+    }
+
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(existing == null ? 'Add Machine' : 'Edit Machine'),
-          content: SizedBox(
-            width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppDropdown<String>(
-                  label: 'Khata',
-                  value: state.khatas.any((k) => k.name == khata) ? khata : (state.khatas.firstOrNull?.name ?? khata),
-                  items: state.khatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))).toList(),
-                  onChanged: (v) => setLocal(() => khata = v ?? khata),
-                  prefs: state.prefs,
-                ),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Machine No. (e.g. M-01)', controller: noCtrl, prefs: state.prefs),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Machine Name', controller: nameCtrl, prefs: state.prefs),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Head Capacity', controller: headsCtrl, prefs: state.prefs, keyboardType: TextInputType.number),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Default Operator', controller: opCtrl, prefs: state.prefs),
-              ],
+        builder: (ctx, setLocal) => CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => save(ctx),
+            const SingleActivator(LogicalKeyboardKey.enter, control: true): () => save(ctx),
+            const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(ctx),
+          },
+          child: AlertDialog(
+            title: Text(existing == null ? 'Add Machine' : 'Edit Machine'),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AppDropdown<String>(
+                    label: 'Khata',
+                    value: state.khatas.any((k) => k.name == khata) ? khata : (state.khatas.firstOrNull?.name ?? khata),
+                    items: state.khatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))).toList(),
+                    onChanged: (v) => setLocal(() => khata = v ?? khata),
+                    prefs: state.prefs,
+                  ),
+                  const SizedBox(height: 10),
+                  AppTextField(label: 'Machine No. (e.g. M-01)', controller: noCtrl, prefs: state.prefs),
+                  const SizedBox(height: 10),
+                  AppTextField(label: 'Machine Name', controller: nameCtrl, prefs: state.prefs),
+                  const SizedBox(height: 10),
+                  AppTextField(label: 'Head Capacity', controller: headsCtrl, prefs: state.prefs, keyboardType: TextInputType.number),
+                  const SizedBox(height: 10),
+                  AppTextField(label: 'Default Operator', controller: opCtrl, prefs: state.prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('${AppStrings.btnCancel} (Esc)')),
+              ElevatedButton(onPressed: () => save(ctx), child: Text('${AppStrings.btnSave} (${ShortcutLabels.combo('↵')})')),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text(AppStrings.btnCancel)),
-            ElevatedButton(
-              onPressed: () async {
-                if (noCtrl.text.trim().isEmpty) return;
-                if (existing != null) {
-                  final ok = await showConfirmDialog(
-                    ctx,
-                    title: 'Confirm Edit',
-                    message: 'Save changes to Machine "${noCtrl.text.trim().toUpperCase()}"?',
-                    confirmLabel: 'Update',
-                  );
-                  if (!ok) return;
-                }
-                await state.saveMachine(MachineUnit(
-                  id: existing?.id,
-                  machineNo: noCtrl.text.trim().toUpperCase(),
-                  name: nameCtrl.text.trim(),
-                  khataName: khata,
-                  headCapacity: int.tryParse(headsCtrl.text.trim()) ?? 23,
-                  defaultOperator: opCtrl.text.trim().toUpperCase(),
-                ));
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (context.mounted) AppSnackBar.showSuccess(context, message: 'Machine saved.');
-              },
-              child: const Text(AppStrings.btnSave),
-            ),
-          ],
         ),
       ),
     );
@@ -492,70 +602,76 @@ class _MastersScreenState extends State<MastersScreen> {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
     final selected = <String>{...?existing?.assignedMachines};
+
+    Future<void> save(BuildContext ctx) async {
+      if (nameCtrl.text.trim().isEmpty) return;
+      if (existing != null) {
+        final ok = await showConfirmDialog(
+          ctx,
+          title: 'Confirm Edit',
+          message: 'Save changes to Operator "${nameCtrl.text.trim().toUpperCase()}"?',
+          confirmLabel: 'Update',
+        );
+        if (!ok) return;
+      }
+      await state.saveOperator(OperatorProfile(
+        id: existing?.id,
+        name: nameCtrl.text.trim().toUpperCase(),
+        phone: phoneCtrl.text.trim(),
+        assignedMachines: selected.toList()..sort(),
+      ));
+      if (ctx.mounted) Navigator.pop(ctx);
+      if (context.mounted) AppSnackBar.showSuccess(context, message: 'Operator saved.');
+    }
+
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(existing == null ? 'Add Operator' : 'Edit Operator'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppTextField(label: 'Operator Name', controller: nameCtrl, prefs: state.prefs),
-                  const SizedBox(height: 10),
-                  AppTextField(label: 'Phone', controller: phoneCtrl, prefs: state.prefs),
-                  const SizedBox(height: 12),
-                  const Text('Assign Khata Machines:', style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: state.machines.map((m) {
-                      final key = OperatorProfile.machineKey(m.khataName, m.machineNo);
-                      final isOn = selected.contains(key);
-                      return FilterChip(
-                        label: Text('${m.khataName}: ${m.machineNo}'),
-                        selected: isOn,
-                        onSelected: (v) => setLocal(() => v ? selected.add(key) : selected.remove(key)),
-                      );
-                    }).toList(),
-                  ),
-                ],
+        builder: (ctx, setLocal) => CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => save(ctx),
+            const SingleActivator(LogicalKeyboardKey.enter, control: true): () => save(ctx),
+            const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(ctx),
+          },
+          child: AlertDialog(
+            title: Text(existing == null ? 'Add Operator' : 'Edit Operator'),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AppTextField(label: 'Operator Name', controller: nameCtrl, prefs: state.prefs),
+                    const SizedBox(height: 10),
+                    AppTextField(label: 'Phone', controller: phoneCtrl, prefs: state.prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
+                    const SizedBox(height: 12),
+                    const Text('Assign Khata Machines:', style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: state.machines.map((m) {
+                        final key = OperatorProfile.machineKey(m.khataName, m.machineNo);
+                        final isOn = selected.contains(key);
+                        return FilterChip(
+                          label: Text('${m.khataName}: ${m.machineNo}'),
+                          selected: isOn,
+                          onSelected: (v) => setLocal(() => v ? selected.add(key) : selected.remove(key)),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
               ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('${AppStrings.btnCancel} (Esc)')),
+              ElevatedButton(onPressed: () => save(ctx), child: Text('${AppStrings.btnSave} (${ShortcutLabels.combo('↵')})')),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text(AppStrings.btnCancel)),
-            ElevatedButton(
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty) return;
-                if (existing != null) {
-                  final ok = await showConfirmDialog(
-                    ctx,
-                    title: 'Confirm Edit',
-                    message: 'Save changes to Operator "${nameCtrl.text.trim().toUpperCase()}"?',
-                    confirmLabel: 'Update',
-                  );
-                  if (!ok) return;
-                }
-                await state.saveOperator(OperatorProfile(
-                  id: existing?.id,
-                  name: nameCtrl.text.trim().toUpperCase(),
-                  phone: phoneCtrl.text.trim(),
-                  assignedMachines: selected.toList()..sort(),
-                ));
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (context.mounted) AppSnackBar.showSuccess(context, message: 'Operator saved.');
-              },
-              child: const Text(AppStrings.btnSave),
-            ),
-          ],
         ),
       ),
     );
   }
 }
-

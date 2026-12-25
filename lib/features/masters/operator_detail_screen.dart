@@ -294,3 +294,4 @@ class _TimelineRow {
 
   _TimelineRow({required this.date, required this.status, required this.entry});
 }
+

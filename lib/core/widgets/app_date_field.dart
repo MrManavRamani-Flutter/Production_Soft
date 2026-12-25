@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../models/app_preferences.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_parse_utils.dart';
@@ -113,39 +114,55 @@ class _AppDateFieldState extends State<AppDateField> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Expanded(
-          child: TextField(
-            controller: _ctrl,
-            focusNode: _focus,
-            style: TextStyle(fontSize: AppTheme.scaled(12.5, widget.prefs)),
-            onSubmitted: (_) => _commitTyped(),
-            onChanged: (v) {
-              if (v.trim().length >= 8) {
-                final p = DateParseUtils.parseFlexible(v);
-                if (p != null) widget.onChanged(p);
+          child: Focus(
+            onKeyEvent: (_, ev) {
+              if (ev is KeyDownEvent &&
+                  (ev.logicalKey == LogicalKeyboardKey.f4 ||
+                      (ev.logicalKey == LogicalKeyboardKey.arrowDown &&
+                          HardwareKeyboard.instance.isAltPressed))) {
+                _pickDate();
+                return KeyEventResult.handled;
               }
+              return KeyEventResult.ignored;
             },
-            decoration: InputDecoration(
-              labelText: widget.label.isEmpty ? null : widget.label,
-              hintText: widget.hint,
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(radius)),
-              suffixIcon: widget.allowClear && _ctrl.text.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 15),
-                      tooltip: 'Clear Date',
-                      onPressed: () {
-                        _ctrl.clear();
-                        widget.onChanged(null);
-                      },
-                    )
-                  : null,
+            child: TextField(
+              controller: _ctrl,
+              focusNode: _focus,
+              textInputAction: TextInputAction.next,
+              style: TextStyle(fontSize: AppTheme.scaled(12.5, widget.prefs)),
+              onSubmitted: (_) {
+                _commitTyped();
+                FocusScope.of(context).nextFocus();
+              },
+              onChanged: (v) {
+                if (v.trim().length >= 8) {
+                  final p = DateParseUtils.parseFlexible(v);
+                  if (p != null) widget.onChanged(p);
+                }
+              },
+              decoration: InputDecoration(
+                labelText: widget.label.isEmpty ? null : widget.label,
+                hintText: widget.hint,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(radius)),
+                suffixIcon: widget.allowClear && _ctrl.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 15),
+                        tooltip: 'Clear Date',
+                        onPressed: () {
+                          _ctrl.clear();
+                          widget.onChanged(null);
+                        },
+                      )
+                    : null,
+              ),
             ),
           ),
         ),
         const SizedBox(width: 4),
         Tooltip(
-          message: 'Pick Date from Calendar',
+          message: 'Pick Date from Calendar (F4 / Alt+↓)',
           child: OutlinedButton(
             onPressed: _pickDate,
             style: OutlinedButton.styleFrom(

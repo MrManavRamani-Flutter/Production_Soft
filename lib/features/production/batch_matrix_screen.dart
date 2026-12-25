@@ -8,12 +8,15 @@ import '../../core/utils/calculation_engine.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/shortcut_badge.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
+import 'widgets/matrix_slot.dart';
+import 'widgets/matrix_slot_row.dart';
 
 /// 48-Slot Khata-wise Production Batch Matrix Entry (Beads -> 400 Area -> 250 Area).
 /// Supports Machine-wise (D+N) and Shift-wise (Day -> Night), Swap, Auto-Rate/Item,
-/// and full Arrow / Tab / Enter / Cmd+S keyboard navigation.
+/// and full Arrow / Tab / Enter / NumpadEnter / Cmd+S / Row-Shortcut keyboard navigation.
 class BatchMatrixScreen extends StatefulWidget {
   final DateTime? initialDate;
   const BatchMatrixScreen({super.key, this.initialDate});
@@ -22,145 +25,16 @@ class BatchMatrixScreen extends StatefulWidget {
   State<BatchMatrixScreen> createState() => _BatchMatrixScreenState();
 }
 
-class _MatrixSlot {
-  final String khata;
-  final String machineNo;
-  final String shift;
-  final int defaultHeads;
-  ProductionEntry? saved;
-
-  final operatorCtrl = TextEditingController();
-  final frameCtrl = TextEditingController();
-  final tBreakCtrl = TextEditingController(text: '0');
-  final stitchCtrl = TextEditingController();
-  final designCtrl = TextEditingController();
-  final timeCtrl = TextEditingController(text: '00:00');
-  final itemCtrl = TextEditingController(text: 'None');
-  final meterCtrl = TextEditingController();
-  final headsCtrl = TextEditingController();
-  final rateCtrl = TextEditingController();
-  final notesCtrl = TextEditingController();
-
-  final List<FocusNode> focusNodes = List.generate(11, (_) => FocusNode());
-  final ValueNotifier<double> liveAmount = ValueNotifier<double>(0.0);
-  final ValueNotifier<int> tick = ValueNotifier<int>(0);
-
-  bool isMeter = false;
-  bool isBreakdown = false;
-  bool isSample = false;
-  bool isEditingSaved = false;
-  bool isSaving = false;
-  bool suppressListeners = false;
-
-  _MatrixSlot({
-    required this.khata,
-    required this.machineNo,
-    required this.shift,
-    required this.defaultHeads,
-  });
-
-  String get keyId => '${khata.toLowerCase()}|${machineNo.toUpperCase()}|${shift.toLowerCase()}';
-  bool get isLocked => saved != null && !isEditingSaved;
-  bool get hasPendingInput =>
-      !isLocked &&
-      (stitchCtrl.text.trim().isNotEmpty ||
-          designCtrl.text.trim().isNotEmpty ||
-          meterCtrl.text.trim().isNotEmpty ||
-          isBreakdown);
-
-  void loadFromSaved(ProductionEntry? e, String autoOp, double defRate) {
-    suppressListeners = true;
-    try {
-      saved = e;
-      isEditingSaved = false;
-      if (e != null) {
-        operatorCtrl.text = e.operatorName;
-        frameCtrl.text = e.frame;
-        tBreakCtrl.text = '${e.threadBreakCount}';
-        stitchCtrl.text = e.totalStitch > 0 ? '${e.totalStitch}' : '';
-        designCtrl.text = e.designNo;
-        timeCtrl.text = e.embTime;
-        itemCtrl.text = e.itemType.isEmpty ? 'None' : e.itemType;
-        meterCtrl.text = e.meter > 0 ? e.meter.toString() : '';
-        headsCtrl.text = '${e.heads}';
-        rateCtrl.text = CalculationEngine.formatRate(e.rate);
-        notesCtrl.text = e.notes;
-        isMeter = e.isMeterMode;
-        isBreakdown = e.isBreakdown;
-        isSample = e.isSample;
-        liveAmount.value = e.finalAmount;
-      } else {
-        operatorCtrl.text = autoOp;
-        frameCtrl.clear();
-        tBreakCtrl.text = '0';
-        stitchCtrl.clear();
-        designCtrl.clear();
-        timeCtrl.text = '00:00';
-        itemCtrl.text = 'None';
-        meterCtrl.clear();
-        headsCtrl.text = '$defaultHeads';
-        rateCtrl.text = CalculationEngine.formatRate(defRate);
-        notesCtrl.clear();
-        isMeter = false;
-        isBreakdown = false;
-        isSample = false;
-        liveAmount.value = 0.0;
-      }
-    } finally {
-      suppressListeners = false;
-    }
-  }
-
-  void recalc(ProductionState state) {
-    if (isLocked) {
-      liveAmount.value = saved?.finalAmount ?? 0.0;
-      return;
-    }
-    if (isBreakdown) {
-      liveAmount.value = 0.0;
-      return;
-    }
-    final res = CalculationEngine.calculate(
-      totalStitch: int.tryParse(stitchCtrl.text.trim()) ?? 0,
-      rate: double.tryParse(rateCtrl.text.trim()) ?? 0.0,
-      heads: int.tryParse(headsCtrl.text.trim()) ?? 0,
-      stitchDivider: state.prefs.stitchDivider,
-      formulaMode: state.prefs.stitchFormulaMode,
-      calculationMethod: isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
-      meter: double.tryParse(meterCtrl.text.trim()) ?? 0.0,
-    );
-    liveAmount.value = res.finalAmount;
-  }
-
-  void dispose() {
-    operatorCtrl.dispose();
-    frameCtrl.dispose();
-    tBreakCtrl.dispose();
-    stitchCtrl.dispose();
-    designCtrl.dispose();
-    timeCtrl.dispose();
-    itemCtrl.dispose();
-    meterCtrl.dispose();
-    headsCtrl.dispose();
-    rateCtrl.dispose();
-    notesCtrl.dispose();
-    for (final f in focusNodes) {
-      f.dispose();
-    }
-    liveAmount.dispose();
-    tick.dispose();
-  }
-}
-
 class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   late DateTime _selectedDate;
   String _selectedKhata = AppStrings.allKhatas;
   bool _shiftWise = false;
   String _shiftFilter = AppStrings.shiftDay;
   bool _hideSaved = false;
-  _MatrixSlot? _swapSource;
-  final List<_MatrixSlot> _slots = [];
+  MatrixSlot? _swapSource;
+  final List<MatrixSlot> _slots = [];
   final ValueNotifier<int> _totalsTick = ValueNotifier<int>(0);
+  final ValueNotifier<MatrixSlot?> _focusedSlot = ValueNotifier<MatrixSlot?>(null);
   bool _savingAll = false;
   String _mastersSignature = '';
 
@@ -169,6 +43,11 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     super.initState();
     _selectedDate = widget.initialDate ?? DateTime.now();
     _buildSlots();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final firstUnlocked = _visibleSlots.where((s) => !s.isLocked).firstOrNull;
+      firstUnlocked?.focusNodes[firstUnlocked.firstEnabledCol()].requestFocus();
+    });
   }
 
   @override
@@ -188,6 +67,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       s.dispose();
     }
     _totalsTick.dispose();
+    _focusedSlot.dispose();
     super.dispose();
   }
 
@@ -202,7 +82,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       final ms = state.machinesForKhata(k.name);
       for (final m in ms) {
         for (final sh in [AppStrings.shiftDay, AppStrings.shiftNight]) {
-          final slot = _MatrixSlot(
+          final slot = MatrixSlot(
             khata: k.name,
             machineNo: m.machineNo,
             shift: sh,
@@ -216,7 +96,21 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     _syncFromProvider();
   }
 
-  void _attachListeners(_MatrixSlot slot, ProductionState state) {
+  void _attachListeners(MatrixSlot slot, ProductionState state) {
+    void onFocus() {
+      if (slot.focusNodes.any((f) => f.hasFocus) || slot.saveFocusNode.hasFocus) {
+        _focusedSlot.value = slot;
+      }
+    }
+
+    for (final f in slot.focusNodes) {
+      f.addListener(onFocus);
+    }
+    slot.saveFocusNode.addListener(() {
+      onFocus();
+      slot.tick.value++;
+    });
+
     void touch() {
       if (slot.suppressListeners) return;
       slot.recalc(state);
@@ -263,7 +157,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     _totalsTick.value++;
   }
 
-  List<_MatrixSlot> get _visibleSlots {
+  List<MatrixSlot> get _visibleSlots {
     var list = _slots.where((s) {
       if (_selectedKhata != AppStrings.allKhatas && s.khata != _selectedKhata) return false;
       if (_shiftFilter != 'All' && s.shift != _shiftFilter) return false;
@@ -281,7 +175,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     return list;
   }
 
-  Future<bool> _saveSlot(_MatrixSlot slot, ProductionState state, {bool showFeedback = true}) async {
+  Future<bool> _saveSlot(MatrixSlot slot, ProductionState state, {bool showFeedback = true}) async {
     if (slot.isLocked || slot.isSaving) return false;
     final stitch = slot.isBreakdown || slot.isMeter ? 0 : (int.tryParse(slot.stitchCtrl.text.trim()) ?? 0);
     final meter = slot.isBreakdown || !slot.isMeter ? 0.0 : (double.tryParse(slot.meterCtrl.text.trim()) ?? 0.0);
@@ -324,6 +218,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       }
     }
 
+    final prevVisible = _visibleSlots;
+    final prevIdx = prevVisible.indexOf(slot);
+
     slot.isSaving = true;
     slot.tick.value++;
     try {
@@ -351,7 +248,10 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       ));
       if (!mounted) return true;
       _syncFromProvider();
-      if (showFeedback) AppSnackBar.showSuccess(context, message: AppStrings.msgSaved);
+      if (showFeedback) {
+        AppSnackBar.showSuccess(context, message: AppStrings.msgSaved);
+        _focusNextUnlockedSlot(prevVisible, prevIdx, savedSlot: slot);
+      }
       return true;
     } finally {
       if (mounted) {
@@ -359,6 +259,36 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         slot.tick.value++;
       }
     }
+  }
+
+  void _focusNextUnlockedSlot(List<MatrixSlot> prevVisible, int prevIdx, {required MatrixSlot savedSlot}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final currentVisible = _visibleSlots;
+      if (currentVisible.isEmpty) return;
+
+      MatrixSlot? target;
+      final idxInCurrent = currentVisible.indexOf(savedSlot);
+      if (idxInCurrent >= 0) {
+        for (int i = idxInCurrent + 1; i < currentVisible.length; i++) {
+          if (!currentVisible[i].isLocked) {
+            target = currentVisible[i];
+            break;
+          }
+        }
+      } else if (prevIdx >= 0) {
+        for (int i = prevIdx; i < currentVisible.length; i++) {
+          if (!currentVisible[i].isLocked) {
+            target = currentVisible[i];
+            break;
+          }
+        }
+      }
+      target ??= currentVisible.where((s) => !s.isLocked).firstOrNull;
+      if (target != null) {
+        target.focusNodes[target.firstEnabledCol()].requestFocus();
+      }
+    });
   }
 
   Future<void> _saveAll() async {
@@ -381,7 +311,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     }
   }
 
-  void _handleSwap(_MatrixSlot slot, ProductionState state) {
+  void _handleSwap(MatrixSlot slot, ProductionState state) {
     if (slot.isLocked) return;
     if (_swapSource == null) {
       setState(() => _swapSource = slot);
@@ -425,15 +355,126 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     _totalsTick.value++;
   }
 
-  void _moveGrid(List<_MatrixSlot> visible, int rowIdx, int colIdx, int dRow, int dCol) {
-    final nextCol = (colIdx + dCol).clamp(0, 10);
-    int r = rowIdx + dRow;
-    while (r >= 0 && r < visible.length) {
-      if (!visible[r].isLocked) {
-        visible[r].focusNodes[nextCol].requestFocus();
+  void _moveGrid(List<MatrixSlot> visible, int rowIdx, int colIdx, int dRow, int dCol) {
+    if (rowIdx < 0 || rowIdx >= visible.length) return;
+    final current = visible[rowIdx];
+
+    if (dRow == 0 && dCol > 0) {
+      if (colIdx < 11) {
+        for (int c = colIdx + 1; c <= 10; c++) {
+          if (current.isColEnabled(c)) {
+            current.focusNodes[c].requestFocus();
+            return;
+          }
+        }
+        current.saveFocusNode.requestFocus();
         return;
       }
+      for (int r = rowIdx + 1; r < visible.length; r++) {
+        if (!visible[r].isLocked) {
+          visible[r].focusNodes[visible[r].firstEnabledCol()].requestFocus();
+          return;
+        }
+      }
+      return;
+    }
+
+    if (dRow == 0 && dCol < 0) {
+      final startCol = colIdx == 11 ? 10 : colIdx - 1;
+      for (int c = startCol; c >= 0; c--) {
+        if (current.isColEnabled(c)) {
+          current.focusNodes[c].requestFocus();
+          return;
+        }
+      }
+      for (int r = rowIdx - 1; r >= 0; r--) {
+        if (!visible[r].isLocked) {
+          visible[r].saveFocusNode.requestFocus();
+          return;
+        }
+      }
+      return;
+    }
+
+    int r = rowIdx + dRow;
+    while (r >= 0 && r < visible.length) {
+      final target = visible[r];
+      if (!target.isLocked) {
+        if (colIdx == 11) {
+          target.saveFocusNode.requestFocus();
+          return;
+        }
+        if (target.isColEnabled(colIdx)) {
+          target.focusNodes[colIdx].requestFocus();
+          return;
+        }
+        for (int offset = 1; offset <= 10; offset++) {
+          if (colIdx + offset <= 10 && target.isColEnabled(colIdx + offset)) {
+            target.focusNodes[colIdx + offset].requestFocus();
+            return;
+          }
+          if (colIdx - offset >= 0 && target.isColEnabled(colIdx - offset)) {
+            target.focusNodes[colIdx - offset].requestFocus();
+            return;
+          }
+        }
+      }
       r += dRow == 0 ? 1 : dRow;
+    }
+  }
+
+  void _shiftDate(int deltaDays) {
+    setState(() => _selectedDate = _selectedDate.add(Duration(days: deltaDays)));
+    _syncFromProvider();
+  }
+
+  void _saveFocusedSlot(ProductionState state) {
+    final slot = _focusedSlot.value;
+    if (slot == null) return;
+    if (slot.isLocked) {
+      final visible = _visibleSlots;
+      final idx = visible.indexOf(slot);
+      if (idx >= 0) _focusNextUnlockedSlot(visible, idx, savedSlot: slot);
+      return;
+    }
+    _saveSlot(slot, state);
+  }
+
+  void _toggleFocusedMeter(ProductionState state) {
+    final slot = _focusedSlot.value;
+    if (slot == null || slot.isLocked || slot.isBreakdown) return;
+    slot.isMeter = !slot.isMeter;
+    slot.recalc(state);
+    slot.tick.value++;
+    _totalsTick.value++;
+  }
+
+  void _toggleFocusedBreakdown(ProductionState state) {
+    final slot = _focusedSlot.value;
+    if (slot == null || slot.isLocked) return;
+    slot.isBreakdown = !slot.isBreakdown;
+    slot.recalc(state);
+    slot.tick.value++;
+    _totalsTick.value++;
+  }
+
+  void _toggleFocusedSample() {
+    final slot = _focusedSlot.value;
+    if (slot == null || slot.isLocked) return;
+    slot.isSample = !slot.isSample;
+    slot.tick.value++;
+    _totalsTick.value++;
+  }
+
+  void _editFocusedSlot() {
+    final slot = _focusedSlot.value;
+    if (slot == null) return;
+    if (slot.isLocked) {
+      slot.isEditingSaved = true;
+      slot.tick.value++;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) slot.focusNodes[slot.firstEnabledCol()].requestFocus();
+      });
     }
   }
 
@@ -444,8 +485,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final visible = _visibleSlots;
 
-    // Group visible slots by Khata in displayOrder (Beads -> 400 Area -> 250 Area)
-    final khataGroups = <String, List<_MatrixSlot>>{};
+    final khataGroups = <String, List<MatrixSlot>>{};
     for (final s in visible) {
       khataGroups.putIfAbsent(s.khata, () => []).add(s);
     }
@@ -454,6 +494,16 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _saveAll,
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _saveAll,
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => _saveFocusedSlot(state),
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () => _saveFocusedSlot(state),
+        const SingleActivator(LogicalKeyboardKey.numpadEnter, meta: true): () => _saveFocusedSlot(state),
+        const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true): () => _saveFocusedSlot(state),
+        const SingleActivator(LogicalKeyboardKey.keyM, alt: true): () => _toggleFocusedMeter(state),
+        const SingleActivator(LogicalKeyboardKey.keyO, alt: true): () => _toggleFocusedBreakdown(state),
+        const SingleActivator(LogicalKeyboardKey.keyP, alt: true): _toggleFocusedSample,
+        const SingleActivator(LogicalKeyboardKey.keyE, alt: true): _editFocusedSlot,
+        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => _shiftDate(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => _shiftDate(1),
       },
       child: Scaffold(
         backgroundColor: AppTheme.scaffoldBg(context, prefs),
@@ -481,7 +531,14 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                   child: ElevatedButton.icon(
                     onPressed: _savingAll || pendingCount == 0 ? null : _saveAll,
                     icon: const Icon(Icons.save_rounded, size: 16),
-                    label: Text('${AppStrings.btnSaveAll} ($pendingCount)'),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${AppStrings.btnSaveAll} ($pendingCount)'),
+                        const SizedBox(width: 6),
+                        ShortcutBadge(ShortcutLabels.combo('S'), prefs: prefs, inverted: true),
+                      ],
+                    ),
                     style: ElevatedButton.styleFrom(backgroundColor: AppTheme.successGreenDark, foregroundColor: Colors.white),
                   ),
                 );
@@ -534,6 +591,29 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                 ],
               ),
             ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.08),
+                border: Border(bottom: BorderSide(color: accent.withValues(alpha: 0.25))),
+              ),
+              child: Wrap(
+                spacing: 14,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ShortcutHintItem(keys: '↵ / →', label: 'Next Field', prefs: prefs),
+                  ShortcutHintItem(keys: '← ↑ ↓', label: 'Navigate Grid', prefs: prefs),
+                  ShortcutHintItem(keys: ShortcutLabels.combo('↵'), label: 'Save Row & Next', prefs: prefs),
+                  ShortcutHintItem(keys: ShortcutLabels.combo('S'), label: 'Save All', prefs: prefs),
+                  ShortcutHintItem(keys: 'Alt+M', label: 'Meter?', prefs: prefs),
+                  ShortcutHintItem(keys: 'Alt+O', label: 'Off', prefs: prefs),
+                  ShortcutHintItem(keys: 'Alt+P', label: 'Sample', prefs: prefs),
+                  ShortcutHintItem(keys: 'Alt+←/→', label: 'Prev/Next Date', prefs: prefs),
+                ],
+              ),
+            ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.all(12),
@@ -562,9 +642,20 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                         ),
                         Column(
                           children: [
-                            _headerRow(prefs),
+                            MatrixHeaderRow(prefs: prefs),
                             for (int i = 0; i < entry.value.length; i++)
-                              _buildSlotRow(context, state, visible, entry.value[i], i + 1),
+                              MatrixSlotRow(
+                                state: state,
+                                visible: visible,
+                                slot: entry.value[i],
+                                indexNo: i + 1,
+                                swapSource: _swapSource,
+                                focusedSlot: _focusedSlot,
+                                totalsTick: _totalsTick,
+                                onMoveGrid: (r, c, dr, dc) => _moveGrid(visible, r, c, dr, dc),
+                                onSaveSlot: (s) => _saveSlot(s, state),
+                                onSwapSlot: (s) => _handleSwap(s, state),
+                              ),
                           ],
                         ),
                       ],
@@ -578,315 +669,4 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       ),
     );
   }
-
-  Widget _headerRow(dynamic prefs) {
-    const cols = [
-      (AppStrings.colIndex, 3),
-      (AppStrings.colMachine, 5),
-      (AppStrings.colShift, 4),
-      (AppStrings.colOperator, 9),
-      (AppStrings.colFrame, 5),
-      (AppStrings.colTBreak, 5),
-      (AppStrings.colStitch, 7),
-      (AppStrings.colDesignNo, 6),
-      (AppStrings.colTime, 5),
-      (AppStrings.colMeterSwitch, 4),
-      (AppStrings.colItem, 6),
-      (AppStrings.colMeter, 5),
-      (AppStrings.colHeads, 4),
-      (AppStrings.colRate, 5),
-      (AppStrings.colAmount, 7),
-      (AppStrings.colOff, 3),
-      (AppStrings.colSample, 3),
-      (AppStrings.colNotes, 8),
-      (AppStrings.colAction, 8),
-    ];
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppTheme.border(context, prefs)))),
-      child: Row(
-        children: cols
-            .map((c) => Expanded(
-                  flex: c.$2,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: Text(
-                      c.$1,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(11, prefs)),
-                    ),
-                  ),
-                ))
-            .toList(),
-      ),
-    );
-  }
-
-  Widget _buildSlotRow(BuildContext context, ProductionState state, List<_MatrixSlot> visible, _MatrixSlot slot, int indexNo) {
-    final prefs = state.prefs;
-    final rowIdx = visible.indexOf(slot);
-    return ValueListenableBuilder<int>(
-      valueListenable: slot.tick,
-      builder: (_, __, ___) {
-        final locked = slot.isLocked;
-        return Container(
-          height: AppTheme.rowHeight(prefs) + 4,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: BoxDecoration(
-            color: _swapSource == slot ? AppTheme.warningAmber.withValues(alpha: 0.14) : null,
-            border: Border(bottom: BorderSide(color: AppTheme.border(context, prefs).withValues(alpha: 0.4))),
-          ),
-          child: Row(
-            children: [
-              Expanded(flex: 3, child: Text('$indexNo', textAlign: TextAlign.center, style: TextStyle(fontSize: AppTheme.scaled(11, prefs), color: AppTheme.textSecondary(context, prefs)))),
-              Expanded(flex: 5, child: Text(slot.machineNo, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(12, prefs)))),
-              Expanded(flex: 4, child: Text(slot.shift, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: AppTheme.scaled(12, prefs)))),
-              _operatorGridField(visible, rowIdx, slot, state, enabled: !locked, prefs: prefs),
-              _gridField(visible, rowIdx, 1, slot.frameCtrl, slot.focusNodes[1], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs),
-              _gridField(visible, rowIdx, 2, slot.tBreakCtrl, slot.focusNodes[2], 5, enabled: !locked && !slot.isBreakdown, digitsOnly: true, prefs: prefs),
-              _gridField(visible, rowIdx, 3, slot.stitchCtrl, slot.focusNodes[3], 7, enabled: !locked && !slot.isBreakdown && !slot.isMeter, digitsOnly: true, prefs: prefs),
-              _gridField(visible, rowIdx, 4, slot.designCtrl, slot.focusNodes[4], 6, enabled: !locked && !slot.isBreakdown, prefs: prefs),
-              _gridField(visible, rowIdx, 5, slot.timeCtrl, slot.focusNodes[5], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs),
-              Expanded(
-                flex: 4,
-                child: Transform.scale(
-                  scale: 0.72,
-                  child: Switch(
-                    value: slot.isMeter,
-                    onChanged: locked || slot.isBreakdown
-                        ? null
-                        : (v) {
-                            slot.isMeter = v;
-                            slot.recalc(state);
-                            slot.tick.value++;
-                            _totalsTick.value++;
-                          },
-                  ),
-                ),
-              ),
-              _gridField(visible, rowIdx, 6, slot.itemCtrl, slot.focusNodes[6], 6, enabled: !locked, prefs: prefs),
-              _gridField(visible, rowIdx, 7, slot.meterCtrl, slot.focusNodes[7], 5, enabled: !locked && !slot.isBreakdown && slot.isMeter, prefs: prefs),
-              _gridField(visible, rowIdx, 8, slot.headsCtrl, slot.focusNodes[8], 4, enabled: !locked, digitsOnly: true, prefs: prefs),
-              _gridField(visible, rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 5, enabled: !locked, prefs: prefs),
-              Expanded(
-                flex: 7,
-                child: ValueListenableBuilder<double>(
-                  valueListenable: slot.liveAmount,
-                  builder: (_, val, __) => Text(
-                    '₹${val.toStringAsFixed(2)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.successGreen, fontSize: AppTheme.scaled(11.5, prefs)),
-                  ),
-                ),
-              ),
-              Expanded(
-                flex: 3,
-                child: Checkbox(
-                  value: slot.isBreakdown,
-                  onChanged: locked
-                      ? null
-                      : (v) {
-                          slot.isBreakdown = v ?? false;
-                          slot.recalc(state);
-                          slot.tick.value++;
-                          _totalsTick.value++;
-                        },
-                ),
-              ),
-              Expanded(
-                flex: 3,
-                child: Checkbox(
-                  value: slot.isSample,
-                  onChanged: locked
-                      ? null
-                      : (v) {
-                          slot.isSample = v ?? false;
-                          slot.tick.value++;
-                          _totalsTick.value++;
-                        },
-                ),
-              ),
-              _gridField(visible, rowIdx, 10, slot.notesCtrl, slot.focusNodes[10], 8, enabled: !locked, prefs: prefs),
-              Expanded(
-                flex: 8,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    if (locked)
-                      TextButton(
-                        onPressed: () {
-                          slot.isEditingSaved = true;
-                          slot.tick.value++;
-                        },
-                        style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6)),
-                        child: Text(AppStrings.btnEdit, style: TextStyle(fontSize: AppTheme.scaled(11, prefs))),
-                      )
-                    else
-                      ElevatedButton(
-                        onPressed: slot.isSaving ? null : () => _saveSlot(slot, state),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.successGreenDark,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: const Size(0, 30),
-                        ),
-                        child: Text(slot.saved == null ? AppStrings.btnSave : AppStrings.btnUpdate, style: TextStyle(fontSize: AppTheme.scaled(11, prefs))),
-                      ),
-                    if (!locked)
-                      IconButton(
-                        tooltip: AppStrings.btnSwap,
-                        icon: const Icon(Icons.swap_horiz_rounded, size: 16),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                        onPressed: () => _handleSwap(slot, state),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _operatorGridField(
-    List<_MatrixSlot> visible,
-    int rowIdx,
-    _MatrixSlot slot,
-    ProductionState state, {
-    required bool enabled,
-    required dynamic prefs,
-  }) {
-    final assigned = state.operatorsForMachine(slot.khata, slot.machineNo).map((o) => o.name).toList();
-    final all = state.activeOperators.map((o) => o.name).toList();
-    final options = {...assigned, ...all}.toList();
-
-    return Expanded(
-      flex: 9,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 3),
-        child: RawAutocomplete<String>(
-          textEditingController: slot.operatorCtrl,
-          focusNode: slot.focusNodes[0],
-          optionsBuilder: (TextEditingValue textVal) {
-            if (!enabled) return const Iterable<String>.empty();
-            final q = textVal.text.trim().toLowerCase();
-            if (q.isEmpty) return options;
-            return options.where((o) => o.toLowerCase().contains(q));
-          },
-          onSelected: (selection) {
-            slot.operatorCtrl.text = selection;
-            _moveGrid(visible, rowIdx, 0, 0, 1);
-          },
-          fieldViewBuilder: (ctx, ctrl, node, onFieldSubmitted) {
-            return Focus(
-              onKeyEvent: (_, ev) {
-                if (ev is! KeyDownEvent) return KeyEventResult.ignored;
-                if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
-                  _moveGrid(visible, rowIdx, 0, 1, 0);
-                  return KeyEventResult.handled;
-                }
-                if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
-                  _moveGrid(visible, rowIdx, 0, -1, 0);
-                  return KeyEventResult.handled;
-                }
-                if (ev.logicalKey == LogicalKeyboardKey.enter) {
-                  _moveGrid(visible, rowIdx, 0, 0, 1);
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
-              child: TextField(
-                controller: ctrl,
-                focusNode: node,
-                enabled: enabled,
-                style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
-                decoration: const InputDecoration(
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 6),
-                ),
-              ),
-            );
-          },
-          optionsViewBuilder: (ctx, onSelected, opts) {
-            return Align(
-              alignment: Alignment.topLeft,
-              child: Material(
-                elevation: 6,
-                borderRadius: BorderRadius.circular(prefs.borderRadius),
-                color: AppTheme.cardBg(ctx, prefs),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 180, maxWidth: 180),
-                  child: ListView.builder(
-                    padding: EdgeInsets.zero,
-                    shrinkWrap: true,
-                    itemCount: opts.length,
-                    itemBuilder: (_, i) {
-                      final opt = opts.elementAt(i);
-                      return InkWell(
-                        onTap: () => onSelected(opt),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                          child: Text(opt, style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs))),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _gridField(
-    List<_MatrixSlot> visible,
-    int rowIdx,
-    int colIdx,
-    TextEditingController ctrl,
-    FocusNode node,
-    int flex, {
-    required bool enabled,
-    required dynamic prefs,
-    bool digitsOnly = false,
-  }) {
-    return Expanded(
-      flex: flex,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 3),
-        child: Focus(
-          onKeyEvent: (_, ev) {
-            if (ev is! KeyDownEvent) return KeyEventResult.ignored;
-            if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
-              _moveGrid(visible, rowIdx, colIdx, 1, 0);
-              return KeyEventResult.handled;
-            }
-            if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
-              _moveGrid(visible, rowIdx, colIdx, -1, 0);
-              return KeyEventResult.handled;
-            }
-            if (ev.logicalKey == LogicalKeyboardKey.enter) {
-              _moveGrid(visible, rowIdx, colIdx, 0, 1);
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: TextField(
-            controller: ctrl,
-            focusNode: node,
-            enabled: enabled,
-            inputFormatters: digitsOnly ? [FilteringTextInputFormatter.digitsOnly] : null,
-            style: TextStyle(fontSize: AppTheme.scaled(11.5, prefs)),
-            decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 6)),
-          ),
-        ),
-      ),
-    );
-  }
 }
-

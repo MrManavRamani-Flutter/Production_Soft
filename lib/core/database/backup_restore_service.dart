@@ -21,6 +21,7 @@ class BackupPreview {
   final int machineCount;
   final int operatorCount;
   final int productionCount;
+  final int trashCount;
   final bool hasSettings;
 
   const BackupPreview({
@@ -32,6 +33,7 @@ class BackupPreview {
     this.machineCount = 0,
     this.operatorCount = 0,
     this.productionCount = 0,
+    this.trashCount = 0,
     this.hasSettings = false,
   });
 }
@@ -49,16 +51,18 @@ class BackupRestoreService {
     final operators = await _appDb.getOperators();
     final entries = await _appDb.getProductionEntries();
     final prefs = await _appDb.getPreferences();
+    final trash = await _appDb.getTrashItems();
 
     final payload = {
       BackupKeys.app: 'Production Pulse',
-      BackupKeys.version: '1.0.0',
+      BackupKeys.version: '1.1.0',
       BackupKeys.exportedAt: DateTime.now().toIso8601String(),
       BackupKeys.khatas: khatas.map((k) => k.toMap()).toList(),
       BackupKeys.machines: machines.map((m) => m.toMap()).toList(),
       BackupKeys.operators: operators.map((o) => o.toMap()).toList(),
       BackupKeys.production: entries.map((e) => e.toMap()).toList(),
       BackupKeys.settings: prefs.toMap(),
+      BackupKeys.trash: trash,
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
@@ -150,8 +154,9 @@ class BackupRestoreService {
         BackupKeys.legacyProduction,
         BackupKeys.legacyRecords,
       ]);
+      final trash = _pickList(data, [BackupKeys.trash]);
       final hasSettings = data[BackupKeys.settings] is Map || data[BackupKeys.legacySettings] is Map;
-      final total = khatas.length + machines.length + operators.length + production.length;
+      final total = khatas.length + machines.length + operators.length + production.length + trash.length;
       if (total == 0 && !hasSettings) {
         return const BackupPreview(
           isValid: false,
@@ -166,6 +171,7 @@ class BackupRestoreService {
         machineCount: machines.length,
         operatorCount: operators.length,
         productionCount: production.length,
+        trashCount: trash.length,
         hasSettings: hasSettings,
       );
     } catch (e) {
@@ -183,6 +189,7 @@ class BackupRestoreService {
     final currentProdCountRows = await db.rawQuery('SELECT COUNT(*) as c FROM ${DbTables.production}');
     final currentProdCount = (currentProdCountRows.first['c'] as num?)?.toInt() ?? 0;
     final effectiveMerge = merge && currentProdCount > 0;
+    AppPreferences activePrefs = await _appDb.getPreferences();
 
     await db.transaction((txn) async {
       if (!effectiveMerge) {
@@ -191,6 +198,7 @@ class BackupRestoreService {
         await txn.delete(DbTables.operators);
         await txn.delete(DbTables.production);
         await txn.delete(DbTables.settings);
+        await txn.delete(DbTables.trash);
       }
 
       // 1. Khatas
@@ -278,7 +286,7 @@ class BackupRestoreService {
       final rawSettings = data[BackupKeys.settings] ?? data[BackupKeys.legacySettings];
       if (rawSettings is Map && !effectiveMerge) {
         final sMap = Map<String, dynamic>.from(rawSettings);
-        final prefs = AppPreferences.fromMap({
+        activePrefs = AppPreferences.fromMap({
           ...sMap,
           SettingsCols.accentColorHex: sMap[SettingsCols.accentColorHex] ?? sMap['theme_color_hex'] ?? '#2563EB',
           SettingsCols.themeMode: sMap[SettingsCols.themeMode] ??
@@ -287,7 +295,7 @@ class BackupRestoreService {
               sMap[SettingsCols.lowStitchThreshold] ?? sMap['low_production_stitch_threshold'] ?? 300000,
           SettingsCols.editPin: sMap[SettingsCols.editPin] ?? sMap['edit_password'] ?? '1234',
         });
-        await txn.insert(DbTables.settings, prefs.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+        await txn.insert(DbTables.settings, activePrefs.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
       }
 
       // 5. Production Entries (normalize legacy emb_cal keys & slot deduplication)
@@ -330,8 +338,8 @@ class BackupRestoreService {
           totalStitch: stitch,
           rate: rate,
           heads: heads,
-          stitchDivider: 1000.0,
-          formulaMode: CalculationEngine.modeDividedHeadsFirst,
+          stitchDivider: activePrefs.stitchDivider,
+          formulaMode: activePrefs.stitchFormulaMode,
           calculationMethod: calcMethod,
           meter: meter,
           isBreakdown: isBreakdown,
@@ -372,6 +380,15 @@ class BackupRestoreService {
           continue;
         }
         await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
+      }
+
+      // 6. Trash items (on Full Overwrite, or if present in backup)
+      if (!effectiveMerge) {
+        for (final raw in _pickList(data, [BackupKeys.trash])) {
+          if (raw is! Map) continue;
+          final m = Map<String, dynamic>.from(raw)..remove(TrashCols.id);
+          await txn.insert(DbTables.trash, m);
+        }
       }
     });
   }

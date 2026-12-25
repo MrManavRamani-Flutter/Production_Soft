@@ -1,0 +1,176 @@
+import 'package:flutter/material.dart';
+import '../../../core/utils/calculation_engine.dart';
+import '../../../models/production_entry.dart';
+import '../../../providers/production_state.dart';
+
+/// Mutable state holder for a single row in the Batch Matrix Data Entry grid.
+class MatrixSlot {
+  final String khata;
+  final String machineNo;
+  final String shift;
+  final int defaultHeads;
+  ProductionEntry? saved;
+
+  final operatorCtrl = TextEditingController();
+  final frameCtrl = TextEditingController();
+  final tBreakCtrl = TextEditingController(text: '0');
+  final stitchCtrl = TextEditingController();
+  final designCtrl = TextEditingController();
+  final timeCtrl = TextEditingController(text: '00:00');
+  final itemCtrl = TextEditingController(text: 'None');
+  final meterCtrl = TextEditingController();
+  final headsCtrl = TextEditingController();
+  final rateCtrl = TextEditingController();
+  final notesCtrl = TextEditingController();
+
+  final List<FocusNode> focusNodes = List.generate(11, (_) => FocusNode());
+  final FocusNode saveFocusNode = FocusNode();
+  final ValueNotifier<double> liveAmount = ValueNotifier<double>(0.0);
+  final ValueNotifier<int> tick = ValueNotifier<int>(0);
+
+  bool isMeter = false;
+  bool isBreakdown = false;
+  bool isSample = false;
+  bool isEditingSaved = false;
+  bool isSaving = false;
+  bool suppressListeners = false;
+
+  MatrixSlot({
+    required this.khata,
+    required this.machineNo,
+    required this.shift,
+    required this.defaultHeads,
+  });
+
+  String get keyId => '${khata.toLowerCase()}|${machineNo.toUpperCase()}|${shift.toLowerCase()}';
+  bool get isLocked => saved != null && !isEditingSaved;
+
+  bool isColEnabled(int colIdx) {
+    if (isLocked) return false;
+    switch (colIdx) {
+      case 0: // Operator
+      case 6: // Item
+      case 8: // Heads
+      case 9: // Rate
+      case 10: // Notes
+        return true;
+      case 1: // Frame
+      case 2: // T.Break
+      case 4: // D.No
+      case 5: // Time
+        return !isBreakdown;
+      case 3: // Stitch
+        return !isBreakdown && !isMeter;
+      case 7: // Meter
+        return !isBreakdown && isMeter;
+      default:
+        return false;
+    }
+  }
+
+  int firstEnabledCol() {
+    for (int i = 0; i <= 10; i++) {
+      if (isColEnabled(i)) return i;
+    }
+    return 0;
+  }
+
+  int lastEnabledCol() {
+    for (int i = 10; i >= 0; i--) {
+      if (isColEnabled(i)) return i;
+    }
+    return 0;
+  }
+
+  bool get hasPendingInput =>
+      !isLocked &&
+      (stitchCtrl.text.trim().isNotEmpty ||
+          designCtrl.text.trim().isNotEmpty ||
+          meterCtrl.text.trim().isNotEmpty ||
+          isBreakdown);
+
+  void loadFromSaved(ProductionEntry? e, String autoOp, double defRate) {
+    suppressListeners = true;
+    try {
+      saved = e;
+      isEditingSaved = false;
+      if (e != null) {
+        operatorCtrl.text = e.operatorName;
+        frameCtrl.text = e.frame;
+        tBreakCtrl.text = '${e.threadBreakCount}';
+        stitchCtrl.text = e.totalStitch > 0 ? '${e.totalStitch}' : '';
+        designCtrl.text = e.designNo;
+        timeCtrl.text = e.embTime;
+        itemCtrl.text = e.itemType.isEmpty ? 'None' : e.itemType;
+        meterCtrl.text = e.meter > 0 ? e.meter.toString() : '';
+        headsCtrl.text = '${e.heads}';
+        rateCtrl.text = CalculationEngine.formatRate(e.rate);
+        notesCtrl.text = e.notes;
+        isMeter = e.isMeterMode;
+        isBreakdown = e.isBreakdown;
+        isSample = e.isSample;
+        liveAmount.value = e.finalAmount;
+      } else {
+        operatorCtrl.text = autoOp;
+        frameCtrl.clear();
+        tBreakCtrl.text = '0';
+        stitchCtrl.clear();
+        designCtrl.clear();
+        timeCtrl.text = '00:00';
+        itemCtrl.text = 'None';
+        meterCtrl.clear();
+        headsCtrl.text = '$defaultHeads';
+        rateCtrl.text = CalculationEngine.formatRate(defRate);
+        notesCtrl.clear();
+        isMeter = false;
+        isBreakdown = false;
+        isSample = false;
+        liveAmount.value = 0.0;
+      }
+    } finally {
+      suppressListeners = false;
+    }
+  }
+
+  void recalc(ProductionState state) {
+    if (isLocked) {
+      liveAmount.value = saved?.finalAmount ?? 0.0;
+      return;
+    }
+    if (isBreakdown) {
+      liveAmount.value = 0.0;
+      return;
+    }
+    final res = CalculationEngine.calculate(
+      totalStitch: int.tryParse(stitchCtrl.text.trim()) ?? 0,
+      rate: double.tryParse(rateCtrl.text.trim()) ?? 0.0,
+      heads: int.tryParse(headsCtrl.text.trim()) ?? 0,
+      stitchDivider: state.prefs.stitchDivider,
+      formulaMode: state.prefs.stitchFormulaMode,
+      calculationMethod: isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
+      meter: double.tryParse(meterCtrl.text.trim()) ?? 0.0,
+    );
+    liveAmount.value = res.finalAmount;
+  }
+
+  void dispose() {
+    operatorCtrl.dispose();
+    frameCtrl.dispose();
+    tBreakCtrl.dispose();
+    stitchCtrl.dispose();
+    designCtrl.dispose();
+    timeCtrl.dispose();
+    itemCtrl.dispose();
+    meterCtrl.dispose();
+    headsCtrl.dispose();
+    rateCtrl.dispose();
+    notesCtrl.dispose();
+    for (final f in focusNodes) {
+      f.dispose();
+    }
+    saveFocusNode.dispose();
+    liveAmount.dispose();
+    tick.dispose();
+  }
+}
+

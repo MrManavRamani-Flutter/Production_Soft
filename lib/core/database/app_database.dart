@@ -55,6 +55,7 @@ class AppDatabase {
       dbPath,
       version: DbSchema.databaseVersion,
       onCreate: (db, _) => _createTables(db),
+      onUpgrade: (db, _, __) => _createTables(db),
       onOpen: (db) => _createTables(db),
     );
   }
@@ -159,6 +160,16 @@ class AppDatabase {
         ${TrashCols.deletedAt} TEXT NOT NULL
       )
     ''');
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_prod_date ON ${DbTables.production}(${ProductionCols.date})',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_prod_slot ON ${DbTables.production}(${ProductionCols.khataName}, ${ProductionCols.machineNo}, ${ProductionCols.shift})',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_prod_op ON ${DbTables.production}(${ProductionCols.operatorName})',
+    );
   }
 
   /// Seeds real production data from bundled asset on first launch when DB is empty.
@@ -277,7 +288,33 @@ class AppDatabase {
     if (op.id == null) {
       return db.insert(DbTables.operators, map, conflictAlgorithm: ConflictAlgorithm.replace);
     }
-    await db.update(DbTables.operators, map, where: '${OperatorCols.id} = ?', whereArgs: [op.id]);
+    final oldRows = await db.query(
+      DbTables.operators,
+      where: '${OperatorCols.id} = ?',
+      whereArgs: [op.id],
+      limit: 1,
+    );
+    await db.transaction((txn) async {
+      await txn.update(DbTables.operators, map, where: '${OperatorCols.id} = ?', whereArgs: [op.id]);
+      if (oldRows.isNotEmpty) {
+        final oldName = (oldRows.first[OperatorCols.name] ?? '').toString().trim();
+        final newName = op.name.trim();
+        if (oldName.isNotEmpty && newName.isNotEmpty && oldName != newName) {
+          await txn.update(
+            DbTables.production,
+            {ProductionCols.operatorName: newName},
+            where: 'UPPER(${ProductionCols.operatorName}) = UPPER(?)',
+            whereArgs: [oldName],
+          );
+          await txn.update(
+            DbTables.machines,
+            {MachineCols.defaultOperator: newName},
+            where: 'UPPER(${MachineCols.defaultOperator}) = UPPER(?)',
+            whereArgs: [oldName],
+          );
+        }
+      }
+    });
     return op.id!;
   }
 
@@ -336,6 +373,16 @@ class AppDatabase {
       await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
       await txn.delete(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId]);
     });
+  }
+
+  Future<void> deleteTrashItem(int trashId) async {
+    final db = await database;
+    await db.delete(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId]);
+  }
+
+  Future<void> emptyTrash() async {
+    final db = await database;
+    await db.delete(DbTables.trash);
   }
 
   // --- Settings ---

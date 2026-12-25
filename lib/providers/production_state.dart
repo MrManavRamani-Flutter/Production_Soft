@@ -186,6 +186,16 @@ class ProductionState extends ChangeNotifier {
     await reloadAll();
   }
 
+  Future<void> deleteTrashItem(int trashId) async {
+    await _db.deleteTrashItem(trashId);
+    await reloadAll();
+  }
+
+  Future<void> emptyTrash() async {
+    await _db.emptyTrash();
+    await reloadAll();
+  }
+
   Future<void> saveKhata(KhataAccount k) async {
     await _db.saveKhata(k);
     await reloadAll();

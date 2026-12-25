@@ -9,6 +9,7 @@ import '../constants/app_strings.dart';
 import 'calculation_engine.dart';
 import 'date_parse_utils.dart';
 import 'production_analytics.dart';
+import 'rankings_pdf_builder.dart';
 
 class PdfColumnConfig {
   final bool showFrame;
@@ -79,6 +80,24 @@ class PdfReportConfig {
   final bool includeAmount;
   final PdfColumnConfig defaultColumns;
   final Map<String, PdfColumnConfig> khataColumns;
+  final RankingCalcMode rankingMode;
+  final PerformanceTier? performanceFilter;
+  final Set<String> rankingFields;
+
+  static const Set<String> defaultRankingFields = {
+    'rank',
+    'perf',
+    'operator',
+    'working_days',
+    'day',
+    'night',
+    'shifts',
+    'off',
+    'total_stitch',
+    'stitch_day',
+    'day_avg',
+    'night_avg',
+  };
 
   const PdfReportConfig({
     required this.headerTitle,
@@ -93,6 +112,9 @@ class PdfReportConfig {
     this.includeAmount = true,
     this.defaultColumns = const PdfColumnConfig(),
     this.khataColumns = const {},
+    this.rankingMode = RankingCalcMode.totalStitch,
+    this.performanceFilter,
+    this.rankingFields = defaultRankingFields,
   });
 }
 
@@ -286,82 +308,200 @@ abstract final class ProductionPdfBuilder {
     return doc.save();
   }
 
-  /// Generates an Operator Ranking & Attendance PDF matching active filters and With/Without Amount toggle.
+  /// Generates an Operator Ranking & Attendance PDF matching active filters,
+  /// ranking calculation mode, Red/Orange/Green performance tiers, and optional Khata-wise tables.
   static Future<Uint8List> buildOperatorRanking({
     required ProductionAnalyticsReport report,
     required AppPreferences prefs,
     required PdfReportConfig config,
+    List<ProductionEntry>? rawEntries,
   }) async {
     final doc = pw.Document();
     final numFmt = NumberFormat.decimalPattern('en_IN');
     final amtFmt = NumberFormat('#,##,##0.00');
     final accentPdf = _accentColor(prefs);
-    final rows = report.operatorRanks;
 
-    final totalShifts = rows.fold<int>(0, (s, r) => s + r.totalShifts);
-    final totalStitch = rows.fold<int>(0, (s, r) => s + r.totalStitch);
-    final totalAmount = rows.fold<double>(0.0, (s, r) => s + r.totalAmount);
+    List<OperatorAttendanceRank> prepareRows(List<OperatorAttendanceRank> input) {
+      var sorted = RankingsPdfBuilder.sortOperators(input, config.rankingMode);
+      if (config.performanceFilter != null) {
+        sorted = sorted
+            .where((r) => PerformanceClassifier.classify(r.avgStitchPerDay, prefs.lowStitchThreshold) == config.performanceFilter)
+            .toList();
+      }
+      return sorted;
+    }
+
+    final allRows = prepareRows(report.operatorRanks);
+    final totalShifts = allRows.fold<int>(0, (s, r) => s + r.totalShifts);
+    final totalStitch = allRows.fold<int>(0, (s, r) => s + r.totalStitch);
+    final totalAmount = allRows.fold<double>(0.0, (s, r) => s + r.totalAmount);
 
     final summaryBar = config.showSummaryBar
-        ? pw.Container(
-            padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: pw.BoxDecoration(
-              color: PdfColors.grey100,
-              border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
-              borderRadius: pw.BorderRadius.circular(2),
-            ),
-            child: pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Text('Period: ${report.periodLabel}', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                pw.Text('Operators: ${rows.length} | Total Shifts: $totalShifts', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                pw.Text('Total Stitch: ${numFmt.format(totalStitch)}', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
-                if (config.includeAmount)
-                  pw.Text('Total Amount: Rs. ${amtFmt.format(totalAmount)}',
-                      style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
-              ],
-            ),
+        ? pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Container(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.grey100,
+                  border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
+                  borderRadius: pw.BorderRadius.circular(2),
+                ),
+                child: pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Text('Period: ${report.periodLabel}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
+                    pw.Text('Ranked by: ${config.rankingMode.label}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold, color: accentPdf)),
+                    pw.Text('Operators: ${allRows.length} | Shifts: $totalShifts', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
+                    pw.Text('Total Stitch: ${numFmt.format(totalStitch)}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
+                    if (config.includeAmount)
+                      pw.Text('Amount: Rs. ${amtFmt.format(totalAmount)}',
+                          style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                  ],
+                ),
+              ),
+              pw.SizedBox(height: 3),
+              pw.Text(
+                'Guide: Stitch/Day = Total Stitch / Working Days  |  Day Avg = Day Stitch / Day Shifts  |  '
+                'Perf: Green (TOP) >= ${numFmt.format(PerformanceClassifier.highThreshold(prefs.lowStitchThreshold))}, '
+                'Orange (AVG) ${numFmt.format(prefs.lowStitchThreshold)}-${numFmt.format(PerformanceClassifier.highThreshold(prefs.lowStitchThreshold) - 1)}, '
+                'Red (LOW) < ${numFmt.format(prefs.lowStitchThreshold)}',
+                style: const pw.TextStyle(fontSize: 6.6, color: PdfColors.grey700),
+              ),
+            ],
           )
         : null;
 
-    final headers = [
-      '#',
-      'Rank',
-      'Day Rank',
-      'WorkDay Rank',
-      'Operator',
-      'Working Days',
-      'Day',
-      'Night',
-      'Shifts',
-      'Off',
-      'Total Stitch',
-      'Stitch / Day',
-      'Day Avg',
-      'Night Avg',
-      if (config.includeAmount) 'Total Amount',
-    ];
+    pw.Widget buildRankingTable(List<OperatorAttendanceRank> rows, {String? sectionTitle}) {
+      final f = config.rankingFields;
+      final cols = <(String, String, bool)>[
+        ('#', '#', false),
+        if (f.contains('rank')) ('rank', 'Rank', false),
+        if (f.contains('perf')) ('perf', 'Perf', false),
+        if (f.contains('day_rank')) ('day_rank', 'Day Rank', false),
+        if (f.contains('workday_rank')) ('workday_rank', 'WorkDay Rank', false),
+        ('operator', 'Operator', false),
+        if (f.contains('working_days')) ('working_days', 'W.Days', false),
+        if (f.contains('day')) ('day', 'Day', false),
+        if (f.contains('night')) ('night', 'Night', false),
+        if (f.contains('shifts')) ('shifts', 'Shifts', false),
+        if (f.contains('off')) ('off', 'Off', false),
+        if (f.contains('total_stitch')) ('total_stitch', 'Total Stitch', true),
+        if (f.contains('stitch_day')) ('stitch_day', 'Stitch / Day', true),
+        if (f.contains('day_avg')) ('day_avg', 'Day Avg', true),
+        if (f.contains('night_avg')) ('night_avg', 'Night Avg', true),
+        if (config.includeAmount) ('amount', 'Total Amount', true),
+      ];
 
-    final dataRows = <List<String>>[
-      for (var i = 0; i < rows.length; i++)
-        [
-          '${i + 1}',
-          '#${rows[i].rank}',
-          '#${rows[i].dayAvgRank}',
-          '#${rows[i].workingDayAvgRank}',
-          rows[i].operatorName,
-          '${rows[i].presentDays}',
-          '${rows[i].dayShifts}',
-          '${rows[i].nightShifts}',
-          '${rows[i].totalShifts}',
-          '${rows[i].offCount}',
-          numFmt.format(rows[i].totalStitch),
-          numFmt.format(rows[i].avgStitchPerDay.round()),
-          numFmt.format(rows[i].dayAvgStitch.round()),
-          numFmt.format(rows[i].nightAvgStitch.round()),
-          if (config.includeAmount) 'Rs. ${amtFmt.format(rows[i].totalAmount)}',
+      return pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          if (sectionTitle != null) ...[
+            pw.Container(
+              width: double.infinity,
+              padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              color: PdfColors.blueGrey50,
+              child: pw.Text(
+                '$sectionTitle (${rows.length} operators)',
+                style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: accentPdf),
+              ),
+            ),
+          ],
+          pw.Table(
+            border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+            children: [
+              pw.TableRow(
+                decoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
+                repeat: true,
+                children: cols
+                    .map((c) => pw.Padding(
+                          padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 3.5),
+                          child: pw.Text(
+                            c.$2,
+                            textAlign: c.$3 ? pw.TextAlign.right : pw.TextAlign.left,
+                            style: pw.TextStyle(fontSize: 6.8, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
+                          ),
+                        ))
+                    .toList(),
+              ),
+              for (int i = 0; i < rows.length; i++)
+                () {
+                  final r = rows[i];
+                  final tier = PerformanceClassifier.classify(r.avgStitchPerDay, prefs.lowStitchThreshold);
+                  final rowBg = config.highlightLowStitch
+                      ? switch (tier) {
+                          PerformanceTier.top => PdfColors.green50,
+                          PerformanceTier.average => PdfColors.orange50,
+                          PerformanceTier.low => PdfColors.red50,
+                        }
+                      : (i.isOdd ? PdfColors.grey100 : PdfColors.white);
+                  final tierPdfColor = switch (tier) {
+                    PerformanceTier.top => PdfColors.green800,
+                    PerformanceTier.average => PdfColors.orange800,
+                    PerformanceTier.low => PdfColors.red800,
+                  };
+
+                  return pw.TableRow(
+                    decoration: pw.BoxDecoration(color: rowBg),
+                    children: cols.map((c) {
+                      final val = switch (c.$1) {
+                        '#' => '${i + 1}',
+                        'rank' => '#${i + 1}',
+                        'perf' => tier.shortLabel,
+                        'day_rank' => '#${r.dayAvgRank}',
+                        'workday_rank' => '#${r.workingDayAvgRank}',
+                        'operator' => r.operatorName,
+                        'working_days' => '${r.presentDays}',
+                        'day' => '${r.dayShifts}',
+                        'night' => '${r.nightShifts}',
+                        'shifts' => '${r.totalShifts}',
+                        'off' => '${r.offCount}',
+                        'total_stitch' => numFmt.format(r.totalStitch),
+                        'stitch_day' => numFmt.format(r.avgStitchPerDay.round()),
+                        'day_avg' => numFmt.format(r.dayAvgStitch.round()),
+                        'night_avg' => numFmt.format(r.nightAvgStitch.round()),
+                        'amount' => 'Rs. ${amtFmt.format(r.totalAmount)}',
+                        _ => '',
+                      };
+                      return pw.Padding(
+                        padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 2.8),
+                        child: pw.Text(
+                          val,
+                          textAlign: c.$3 ? pw.TextAlign.right : pw.TextAlign.left,
+                          style: pw.TextStyle(
+                            fontSize: 6.7,
+                            color: c.$1 == 'perf' ? tierPdfColor : PdfColors.black,
+                            fontWeight: (c.$1 == 'perf' || c.$1 == 'rank' || c.$1 == 'operator')
+                                ? pw.FontWeight.bold
+                                : pw.FontWeight.normal,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  );
+                }(),
+            ],
+          ),
         ],
-    ];
+      );
+    }
+
+    final bodyWidgets = <pw.Widget>[];
+    if (config.khataWiseSeparate && rawEntries != null && rawEntries.isNotEmpty) {
+      final byKhata = <String, List<ProductionEntry>>{};
+      for (final e in rawEntries) {
+        byKhata.putIfAbsent(e.khataName, () => []).add(e);
+      }
+      for (final entry in byKhata.entries) {
+        final kReport = ProductionAnalytics.analyze(entry.value);
+        final kRows = prepareRows(kReport.operatorRanks);
+        if (kRows.isEmpty) continue;
+        bodyWidgets.add(buildRankingTable(kRows, sectionTitle: 'KHATA: ${entry.key}'));
+        bodyWidgets.add(pw.SizedBox(height: 10));
+      }
+    } else if (allRows.isNotEmpty) {
+      bodyWidgets.add(buildRankingTable(allRows));
+    }
 
     doc.addPage(
       pw.MultiPage(
@@ -369,21 +509,9 @@ abstract final class ProductionPdfBuilder {
         margin: const pw.EdgeInsets.fromLTRB(18, 16, 18, 18),
         header: (ctx) => _buildHeader(config, prefs, accentPdf, summaryBar),
         footer: (ctx) => _buildFooter(config, ctx),
-        build: (ctx) => [
-          if (rows.isEmpty)
-            pw.Center(child: pw.Padding(padding: const pw.EdgeInsets.all(24), child: pw.Text('No operator data matches the active filters.')))
-          else
-            pw.TableHelper.fromTextArray(
-              headers: headers,
-              data: dataRows,
-              headerStyle: pw.TextStyle(fontSize: 7.0, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
-              headerDecoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
-              cellStyle: const pw.TextStyle(fontSize: 6.8),
-              cellPadding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 3),
-              border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
-              oddRowDecoration: const pw.BoxDecoration(color: PdfColors.grey100),
-            ),
-        ],
+        build: (ctx) => bodyWidgets.isEmpty
+            ? [pw.Center(child: pw.Padding(padding: const pw.EdgeInsets.all(24), child: pw.Text('No operator data matches the active filters.')))]
+            : bodyWidgets,
       ),
     );
 
@@ -539,12 +667,21 @@ abstract final class ProductionPdfBuilder {
         for (var i = 0; i < rows.length; i++)
           () {
             final e = rows[i];
-            final isLow = config.highlightLowStitch &&
+            final hasStitchPerf = config.highlightLowStitch &&
                 !e.isBreakdown &&
+                !e.isSample &&
                 !e.isMeterMode &&
-                e.totalStitch > 0 &&
-                e.totalStitch < prefs.lowStitchThreshold;
-            final rowBg = isLow ? PdfColors.red50 : (i.isOdd ? PdfColors.grey100 : PdfColors.white);
+                e.totalStitch > 0;
+            final tier = hasStitchPerf
+                ? PerformanceClassifier.classify(e.totalStitch, prefs.lowStitchThreshold)
+                : null;
+            final isLow = tier == PerformanceTier.low;
+            final rowBg = switch (tier) {
+              PerformanceTier.low => PdfColors.red50,
+              PerformanceTier.average => PdfColors.orange50,
+              PerformanceTier.top => PdfColors.green50,
+              null => (i.isOdd ? PdfColors.grey100 : PdfColors.white),
+            };
 
             return pw.TableRow(
               decoration: pw.BoxDecoration(color: rowBg),

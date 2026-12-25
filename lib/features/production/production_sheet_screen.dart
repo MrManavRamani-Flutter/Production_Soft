@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -12,6 +13,7 @@ import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_pagination_bar.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
+import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
@@ -34,11 +36,13 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   String _shiftFilter = AppStrings.shiftAll;
   String _operatorFilter = AppStrings.allOperators;
   String _sampleFilter = 'Real'; // 'Real', 'Sample', 'All'
+  PerformanceTier? _perfFilter;
   bool _singleDateMode = true;
   DateTime? _singleDate;
   DateTime? _fromDate;
   DateTime? _toDate;
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
   bool _showFilters = false;
   int _page = 1;
   int _rowsPerPage = 25;
@@ -46,6 +50,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -58,6 +63,12 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
       if (_operatorFilter != AppStrings.allOperators && e.operatorName != _operatorFilter) return false;
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
+      if (_perfFilter != null) {
+        if (e.isBreakdown || e.isSample || e.isMeterMode || e.totalStitch <= 0) return false;
+        if (PerformanceClassifier.classify(e.totalStitch, state.prefs.lowStitchThreshold) != _perfFilter) {
+          return false;
+        }
+      }
       final d = DateParseUtils.dateOnly(e.date);
       if (_singleDateMode) {
         if (_singleDate != null && !DateParseUtils.isSameDay(d, _singleDate!)) return false;
@@ -98,7 +109,32 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
       knownOperators: state.activeOperators.map((o) => o.name).toList(),
     );
 
-    return Stack(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyD, meta: true): () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const BatchMatrixScreen()),
+            ),
+        const SingleActivator(LogicalKeyboardKey.keyD, control: true): () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const BatchMatrixScreen()),
+            ),
+        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () =>
+            showDialog(context: context, builder: (_) => const ProductionEntryDialog()),
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+            showDialog(context: context, builder: (_) => const ProductionEntryDialog()),
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyF, alt: true): () => setState(() => _showFilters = !_showFilters),
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_showFilters) setState(() => _showFilters = false);
+        },
+        const SingleActivator(LogicalKeyboardKey.pageUp): () {
+          if (safePage > 1) setState(() => _page = safePage - 1);
+        },
+        const SingleActivator(LogicalKeyboardKey.pageDown): () {
+          if (safePage < totalPages) setState(() => _page = safePage + 1);
+        },
+      },
+      child: Stack(
       children: [
         Column(
           children: [
@@ -116,14 +152,28 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                       MaterialPageRoute(builder: (_) => const BatchMatrixScreen()),
                     ),
                     icon: const Icon(Icons.grid_on_rounded, size: 16),
-                    label: Text(AppStrings.btnAddProduction, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(AppStrings.btnAddProduction, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
+                        const SizedBox(width: 6),
+                        ShortcutBadge(ShortcutLabels.combo('D'), prefs: prefs, inverted: true),
+                      ],
+                    ),
                     style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: () => showDialog(context: context, builder: (_) => const ProductionEntryDialog()),
                     icon: const Icon(Icons.add_rounded, size: 16),
-                    label: Text(AppStrings.btnQuickAdd, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(AppStrings.btnQuickAdd, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
+                        const SizedBox(width: 6),
+                        ShortcutBadge(ShortcutLabels.combo('N'), prefs: prefs),
+                      ],
+                    ),
                   ),
                   const SizedBox(width: 10),
                   SizedBox(
@@ -149,6 +199,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                       constraints: const BoxConstraints(maxWidth: 260),
                       child: TextField(
                         controller: _searchCtrl,
+                        focusNode: _searchFocus,
                         style: TextStyle(fontSize: AppTheme.scaled(12.5, prefs)),
                         onChanged: (_) => setState(() => _page = 1),
                         decoration: InputDecoration(
@@ -162,7 +213,13 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                                     _page = 1;
                                   }),
                                 )
-                              : null,
+                              : Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [ShortcutBadge(ShortcutLabels.combo('F'), prefs: prefs)],
+                                  ),
+                                ),
                           isDense: true,
                         ),
                       ),
@@ -172,7 +229,14 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   ElevatedButton.icon(
                     onPressed: () => setState(() => _showFilters = !_showFilters),
                     icon: Icon(_showFilters ? Icons.chevron_right_rounded : Icons.tune_rounded, size: 16),
-                    label: Text(_showFilters ? AppStrings.btnHideFilters : AppStrings.btnFilters, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_showFilters ? AppStrings.btnHideFilters : AppStrings.btnFilters, style: TextStyle(fontSize: AppTheme.scaled(12, prefs))),
+                        const SizedBox(width: 6),
+                        ShortcutBadge(_showFilters ? 'Esc' : 'Alt+F', prefs: prefs),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -244,6 +308,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
         ),
         if (_showFilters) _buildFilterDrawer(context, state, prefs, border),
       ],
+    ),
     );
   }
 
@@ -362,7 +427,9 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
             e.totalStitch > 0 ? NumberFormat.decimalPattern('en_IN').format(e.totalStitch) : '-',
             6,
             align: TextAlign.right,
-            color: lowStitch ? AppTheme.dangerRed : null,
+            color: (!e.isBreakdown && !e.isSample && !e.isMeterMode && e.totalStitch > 0)
+                ? PerformanceClassifier.classify(e.totalStitch, prefs.lowStitchThreshold).color
+                : (lowStitch ? AppTheme.dangerRed : null),
             weight: FontWeight.w600,
           ),
           cell(e.designNo.isEmpty ? '-' : e.designNo, 5, align: TextAlign.center),
@@ -510,6 +577,20 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   ],
                   onChanged: (v) => setState(() {
                     _sampleFilter = v ?? 'Real';
+                    _page = 1;
+                  }),
+                ),
+                const SizedBox(height: 10),
+                AppDropdown<PerformanceTier?>(
+                  label: 'Performance (Green / Orange / Red)',
+                  value: _perfFilter,
+                  prefs: prefs,
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('All Performance Tiers')),
+                    ...PerformanceTier.values.map((t) => DropdownMenuItem(value: t, child: Text(t.filterLabel))),
+                  ],
+                  onChanged: (v) => setState(() {
+                    _perfFilter = v;
                     _page = 1;
                   }),
                 ),

@@ -2,7 +2,7 @@
 /// Every table name, column name, and backup key is defined here as a constant
 /// so no raw string literals are duplicated across models, DAOs, or backup logic.
 abstract final class DbSchema {
-  static const int databaseVersion = 1;
+  static const int databaseVersion = 2;
   static const String databaseFileName = 'production_pulse.db';
 }
 
@@ -139,6 +139,7 @@ abstract final class BackupKeys {
   static const String operators = 'operators';
   static const String production = 'production_entries';
   static const String settings = 'app_settings';
+  static const String trash = 'deleted_entries';
   // Legacy emb_cal keys for seamless import
   static const String legacyAccounts = 'accounts';
   static const String legacyEmployees = 'employees';

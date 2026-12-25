@@ -1,10 +1,15 @@
 import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:production_pulse/core/database/app_database.dart';
 import 'package:production_pulse/core/database/backup_restore_service.dart';
 import 'package:production_pulse/core/utils/calculation_engine.dart';
 import 'package:production_pulse/core/utils/production_analytics.dart';
 import 'package:production_pulse/core/utils/production_pdf_builder.dart';
+import 'package:production_pulse/core/utils/rankings_pdf_builder.dart';
+import 'package:production_pulse/features/production/batch_matrix_screen.dart';
 import 'package:production_pulse/models/app_preferences.dart';
 import 'package:production_pulse/models/production_entry.dart';
 import 'package:production_pulse/providers/production_state.dart';
@@ -226,6 +231,113 @@ void main() {
     );
     expect(bytes.length, greaterThan(500));
     expect(String.fromCharCodes(bytes.sublist(0, 4)), '%PDF');
+  });
+
+  testWidgets('BatchMatrixScreen Enter skips disabled Meter from Item, reaches Save from Notes, and focuses next row after Save', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(
+          home: BatchMatrixScreen(initialDate: DateTime(2030, 1, 15)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Row 0 TextFields inside the grid ListView: 0:Op, 1:Frame, 2:TBreak, 3:Stitch, 4:DNo, 5:Time, 6:Item, 7:Meter(disabled), 8:Heads, 9:Rate, 10:Notes
+    final fields = find.descendant(of: find.byType(ListView), matching: find.byType(TextField));
+    expect(fields, findsWidgets);
+
+    // Fill required fields for Row 0: Operator (0), Stitch (3), D.No (4)
+    await tester.enterText(fields.at(0), 'RAJU');
+    await tester.enterText(fields.at(3), '350000');
+    await tester.enterText(fields.at(4), 'D-901');
+    await tester.pump();
+
+    // Focus Item (index 6) and press Enter -> should skip disabled Meter (7) and focus Heads (8)
+    await tester.tap(fields.at(6));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+
+    final headsWidget = tester.widget<TextField>(fields.at(8));
+    expect(headsWidget.focusNode?.hasFocus, isTrue, reason: 'Enter on Item must skip disabled Meter and focus Heads');
+
+    // Focus Notes (index 10) and press Enter -> should focus Save button
+    await tester.tap(fields.at(10));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+
+    final saveBtn = find.widgetWithText(ElevatedButton, 'Save').first;
+    expect(find.descendant(of: saveBtn, matching: find.text('↵')), findsOneWidget, reason: 'Enter on Notes must focus the Save button');
+
+    // Press Enter on Save button -> saves Row 0 and focuses Row 1 Operator (index 11)
+    await tester.runAsync(() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
+
+    expect(state.entries.any((e) => e.designNo == 'D-901'), isTrue, reason: 'Row 0 should be saved after pressing Enter on Save');
+    final row1Op = tester.widget<TextField>(fields.at(11));
+    expect(row1Op.focusNode?.hasFocus, isTrue, reason: 'After saving Row 0, next unlocked row Operator must be focused');
+  });
+
+  test('PerformanceClassifier, RankingCalcMode sorting, and Khata-wise Ranking PDF', () async {
+    expect(PerformanceClassifier.classify(250000, 300000), PerformanceTier.low);
+    expect(PerformanceClassifier.classify(350000, 300000), PerformanceTier.average);
+    expect(PerformanceClassifier.classify(500000, 300000), PerformanceTier.top);
+
+    final entries = [
+      ProductionEntry(
+        date: DateTime(2026, 12, 1),
+        createdAt: DateTime(2026, 12, 1),
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: 'Day',
+        operatorName: 'RAJU',
+        totalStitch: 500000,
+        heads: 23,
+        rate: 1.25,
+        finalAmount: 14375,
+      ),
+      ProductionEntry(
+        date: DateTime(2026, 12, 1),
+        createdAt: DateTime(2026, 12, 1),
+        khataName: '250 Area',
+        machineNo: 'M-09',
+        shift: 'Night',
+        operatorName: 'SINTU',
+        totalStitch: 220000,
+        heads: 38,
+        rate: 0.60,
+        finalAmount: 5016,
+      ),
+    ];
+    final report = ProductionAnalytics.analyze(entries, knownOperators: ['RAJU', 'SINTU']);
+    final byAvg = RankingsPdfBuilder.sortOperators(report.operatorRanks, RankingCalcMode.workDayAvg);
+    expect(byAvg.first.operatorName, 'RAJU');
+
+    final pdfBytes = await ProductionPdfBuilder.buildOperatorRanking(
+      report: report,
+      prefs: const AppPreferences(),
+      config: const PdfReportConfig(
+        headerTitle: 'Test Ranking',
+        khataWiseSeparate: true,
+        rankingMode: RankingCalcMode.workDayAvg,
+      ),
+      rawEntries: entries,
+    );
+    expect(pdfBytes.length, greaterThan(500));
+    expect(String.fromCharCodes(pdfBytes.sublist(0, 4)), '%PDF');
   });
 }
 

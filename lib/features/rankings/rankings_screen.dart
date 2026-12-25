@@ -1,21 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/production_analytics.dart';
+import '../../core/utils/rankings_pdf_builder.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
+import '../../core/widgets/app_excel_table.dart';
+import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 import '../masters/operator_detail_screen.dart';
 
-/// Dedicated Rankings & Operator Attendance screen with full Production filters,
-/// Day Avg Ranking, Working-Day Avg Stitch (Total Stitch / Working Days),
-/// Khata-wise, Day vs Night, and Machine-wise rankings in Excel format.
+/// Dedicated Rankings & Operator Attendance screen with single clean Rank column,
+/// user-selectable ranking calculation modes, customizable columns, and live PDF preview.
 class RankingsScreen extends StatefulWidget {
   const RankingsScreen({super.key});
 
@@ -34,11 +38,50 @@ class _RankingsScreenState extends State<RankingsScreen> {
   DateTime? _fromDate;
   DateTime? _toDate;
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
   int _tab = 0; // 0: Operator, 1: Day vs Night, 2: Khata, 3: Machine
+  RankingCalcMode _calcMode = RankingCalcMode.totalStitch;
+  PerformanceTier? _perfFilter;
+  bool _khataWiseSeparate = false;
+
+  static const List<RankingColumnSpec> _operatorCols = [
+    RankingColumnSpec(id: 'rank', label: 'Rank', flex: 2, centerAlign: true, locked: true),
+    RankingColumnSpec(id: 'perf', label: 'Perf', flex: 2, centerAlign: true),
+    RankingColumnSpec(id: 'operator', label: 'Operator', flex: 5, locked: true),
+    RankingColumnSpec(id: 'working_days', label: 'Working Days', flex: 3, centerAlign: true),
+    RankingColumnSpec(id: 'day', label: 'Day', flex: 2, centerAlign: true),
+    RankingColumnSpec(id: 'night', label: 'Night', flex: 2, centerAlign: true),
+    RankingColumnSpec(id: 'shifts', label: 'Shifts', flex: 2, centerAlign: true),
+    RankingColumnSpec(id: 'off', label: 'Off', flex: 2, centerAlign: true),
+    RankingColumnSpec(id: 'total_stitch', label: 'Total Stitch', flex: 4, rightAlign: true),
+    RankingColumnSpec(id: 'stitch_day', label: 'Stitch / Day', flex: 4, rightAlign: true),
+    RankingColumnSpec(id: 'day_avg', label: 'Day Avg', flex: 4, rightAlign: true),
+    RankingColumnSpec(id: 'night_avg', label: 'Night Avg', flex: 4, rightAlign: true),
+    RankingColumnSpec(id: 'total_amount', label: 'Total Amount', flex: 4, rightAlign: true),
+    RankingColumnSpec(id: 'day_rank', label: 'Day Rank', flex: 2, centerAlign: true),
+    RankingColumnSpec(id: 'workday_rank', label: 'WorkDay Rank', flex: 3, centerAlign: true),
+  ];
+
+  final Set<String> _enabledOpCols = {
+    'rank',
+    'perf',
+    'operator',
+    'working_days',
+    'day',
+    'night',
+    'shifts',
+    'off',
+    'total_stitch',
+    'stitch_day',
+    'day_avg',
+    'night_avg',
+    'total_amount',
+  };
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -68,6 +111,229 @@ class _RankingsScreenState extends State<RankingsScreen> {
     }).toList();
   }
 
+  void _resetFilters() {
+    setState(() {
+      _khataFilter = AppStrings.allKhatas;
+      _machineFilter = AppStrings.allMachines;
+      _shiftFilter = AppStrings.shiftAll;
+      _operatorFilter = AppStrings.allOperators;
+      _sampleFilter = 'Real';
+      _perfFilter = null;
+      _khataWiseSeparate = false;
+      _singleDate = null;
+      _fromDate = null;
+      _toDate = null;
+      _searchCtrl.clear();
+    });
+  }
+
+  String _filterSummary() {
+    final parts = <String>[
+      if (_khataFilter != AppStrings.allKhatas) 'Khata: $_khataFilter',
+      if (_machineFilter != AppStrings.allMachines) 'Machine: $_machineFilter',
+      if (_shiftFilter != AppStrings.shiftAll) 'Shift: $_shiftFilter',
+      if (_operatorFilter != AppStrings.allOperators) 'Operator: $_operatorFilter',
+      'Type: $_sampleFilter',
+    ];
+    return parts.join(' • ');
+  }
+
+  Future<void> _openFieldsDialog(AppPreferences prefs) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(ctx),
+          },
+          child: AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.view_column_rounded),
+                SizedBox(width: 8),
+                Text('Customize Operator Ranking Fields'),
+              ],
+            ),
+            content: SizedBox(
+              width: 420,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: _operatorCols.map((col) {
+                  final checked = _enabledOpCols.contains(col.id);
+                  return SizedBox(
+                    width: 195,
+                    child: CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(col.label, style: TextStyle(fontSize: AppTheme.scaled(12.5, prefs))),
+                      value: checked,
+                      onChanged: col.locked
+                          ? null
+                          : (v) {
+                              setDlg(() {
+                                if (v == true) {
+                                  _enabledOpCols.add(col.id);
+                                } else {
+                                  _enabledOpCols.remove(col.id);
+                                }
+                              });
+                              setState(() {});
+                            },
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  setDlg(() {
+                    _enabledOpCols
+                      ..clear()
+                      ..addAll(['rank', 'perf', 'operator', 'working_days', 'day', 'night', 'shifts', 'off', 'total_stitch', 'stitch_day', 'day_avg', 'night_avg', 'total_amount']);
+                  });
+                  setState(() {});
+                },
+                child: const Text('Reset Defaults'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Done (Esc)'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openPdfPreview(ProductionAnalyticsReport report, AppPreferences prefs) {
+    final fmt = NumberFormat.decimalPattern('en_IN');
+    final amtFmt = NumberFormat('#,##,##0.00');
+    final activeCols = _operatorCols.where((c) => _enabledOpCols.contains(c.id)).toList();
+
+    late final String title;
+    late final List<String> headers;
+    late final List<bool> rightAligns;
+    late final List<List<String>> pdfRows;
+
+    switch (_tab) {
+      case 0:
+        title = 'Operator Rankings & Attendance';
+        final sorted = _applyOpFilters(report.operatorRanks, prefs.lowStitchThreshold);
+        headers = activeCols.map((c) => c.label).toList();
+        rightAligns = activeCols.map((c) => c.rightAlign).toList();
+        pdfRows = [
+          for (int i = 0; i < sorted.length; i++)
+            activeCols.map((c) => _opCellValue(sorted[i], i + 1, c.id, fmt, amtFmt, prefs.lowStitchThreshold)).toList(),
+        ];
+        break;
+      case 1:
+        title = 'Day vs Night Shift Summary';
+        headers = ['Rank', 'Shift', 'Entries', 'Off', 'Top Operator', 'Total Stitch', 'Avg Stitch', 'Total Amount'];
+        rightAligns = [false, false, false, false, false, true, true, true];
+        pdfRows = report.shiftRanks
+            .map((r) => ['#${r.rank}', r.shift, '${r.entries}', '${r.offCount}', r.topOperator, fmt.format(r.totalStitch), fmt.format(r.avgStitch.round()), 'Rs.${amtFmt.format(r.totalAmount)}'])
+            .toList();
+        break;
+      case 2:
+        title = 'Khata-wise Rankings';
+        headers = ['Rank', 'Khata', 'Entries', 'Off', 'Total Stitch', 'Avg Stitch', 'Total Amount'];
+        rightAligns = [false, false, false, false, true, true, true];
+        pdfRows = report.khataRanks
+            .map((r) => ['#${r.rank}', r.khataName, '${r.entries}', '${r.offCount}', fmt.format(r.totalStitch), fmt.format(r.avgStitch.round()), 'Rs.${amtFmt.format(r.totalAmount)}'])
+            .toList();
+        break;
+      default:
+        title = 'Machine-wise Rankings';
+        headers = ['Rank', 'Khata', 'M.No', 'Entries', 'Total Stitch', 'Avg Stitch', 'Total Amount'];
+        rightAligns = [false, false, false, false, true, true, true];
+        pdfRows = report.machineRanks
+            .map((r) => ['#${r.rank}', r.khataName, r.machineNo, '${r.entries}', fmt.format(r.totalStitch), fmt.format(r.avgStitch.round()), 'Rs.${amtFmt.format(r.totalAmount)}'])
+            .toList();
+    }
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(24),
+        child: SizedBox(
+          width: 980,
+          height: 680,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.picture_as_pdf_rounded),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('$title — Live PDF Preview', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))),
+                    TextButton.icon(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      label: const Text('Close (Esc)'),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: PdfPreview(
+                  canChangeOrientation: false,
+                  canChangePageFormat: false,
+                  pdfFileName: 'ProductionPulse_${title.replaceAll(' ', '_')}.pdf',
+                  build: (_) => RankingsPdfBuilder.build(
+                    title: title,
+                    periodLabel: report.periodLabel,
+                    filterSummary: _filterSummary(),
+                    calcMode: _calcMode,
+                    prefs: prefs,
+                    headers: headers,
+                    rows: pdfRows,
+                    rightAligns: rightAligns,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<OperatorAttendanceRank> _applyOpFilters(List<OperatorAttendanceRank> input, int lowThreshold) {
+    var list = RankingsPdfBuilder.sortOperators(input, _calcMode);
+    if (_perfFilter != null) {
+      list = list
+          .where((r) => PerformanceClassifier.classify(r.avgStitchPerDay, lowThreshold) == _perfFilter)
+          .toList();
+    }
+    return list;
+  }
+
+  String _opCellValue(OperatorAttendanceRank r, int displayRank, String colId, NumberFormat fmt, NumberFormat amtFmt, int lowThreshold) {
+    return switch (colId) {
+      'rank' => '#$displayRank',
+      'perf' => PerformanceClassifier.classify(r.avgStitchPerDay, lowThreshold).shortLabel,
+      'operator' => r.operatorName,
+      'working_days' => '${r.presentDays}',
+      'day' => '${r.dayShifts}',
+      'night' => '${r.nightShifts}',
+      'shifts' => '${r.totalShifts}',
+      'off' => '${r.offCount}',
+      'total_stitch' => fmt.format(r.totalStitch),
+      'stitch_day' => fmt.format(r.avgStitchPerDay.round()),
+      'day_avg' => fmt.format(r.dayAvgStitch.round()),
+      'night_avg' => fmt.format(r.nightAvgStitch.round()),
+      'total_amount' => '₹${amtFmt.format(r.totalAmount)}',
+      'day_rank' => '#${r.dayAvgRank}',
+      'workday_rank' => '#${r.workingDayAvgRank}',
+      _ => '',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<ProductionState>();
@@ -81,311 +347,357 @@ class _RankingsScreenState extends State<RankingsScreen> {
           ? state.activeOperators.map((o) => o.name).toList()
           : [_operatorFilter],
     );
+    final sortedOps = _applyOpFilters(report.operatorRanks, prefs.lowStitchThreshold);
     final fmt = NumberFormat.decimalPattern('en_IN');
 
-    return Column(
-      children: [
-        // Filter Toolbar
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: AppTheme.cardBg(context, prefs),
-            border: Border(bottom: BorderSide(color: border)),
-          ),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.emoji_events_rounded, color: accent, size: 20),
-                  const SizedBox(width: 6),
-                  const Text('Rankings & Attendance', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyP, meta: true): () => _openPdfPreview(report, prefs),
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true): () => _openPdfPreview(report, prefs),
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyC, alt: true): () => _openFieldsDialog(prefs),
+        const SingleActivator(LogicalKeyboardKey.keyR, alt: true): _resetFilters,
+      },
+      child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.cardBg(context, prefs),
+              border: Border(bottom: BorderSide(color: border)),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.emoji_events_rounded, color: accent, size: 20),
+                    const SizedBox(width: 6),
+                    const Text('Rankings & Attendance', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  ],
+                ),
+                SizedBox(
+                  width: 135,
+                  child: AppDropdown<String>(
+                    label: '',
+                    value: _khataFilter,
+                    prefs: prefs,
+                    items: [
+                      const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
+                      ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
+                    ],
+                    onChanged: (v) => setState(() {
+                      _khataFilter = v ?? AppStrings.allKhatas;
+                      _machineFilter = AppStrings.allMachines;
+                    }),
+                  ),
+                ),
+                SizedBox(
+                  width: 130,
+                  child: AppDropdown<String>(
+                    label: '',
+                    value: _machineFilter,
+                    prefs: prefs,
+                    items: [
+                      const DropdownMenuItem(value: AppStrings.allMachines, child: Text(AppStrings.allMachines)),
+                      ...state.machinesForKhata(_khataFilter).map((m) => DropdownMenuItem(value: m.machineNo, child: Text(m.machineNo))),
+                    ],
+                    onChanged: (v) => setState(() => _machineFilter = v ?? AppStrings.allMachines),
+                  ),
+                ),
+                SizedBox(
+                  width: 115,
+                  child: AppDropdown<String>(
+                    label: '',
+                    value: _shiftFilter,
+                    prefs: prefs,
+                    items: const [
+                      DropdownMenuItem(value: AppStrings.shiftAll, child: Text(AppStrings.shiftAll)),
+                      DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
+                      DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
+                    ],
+                    onChanged: (v) => setState(() => _shiftFilter = v ?? AppStrings.shiftAll),
+                  ),
+                ),
+                SizedBox(
+                  width: 145,
+                  child: AppDropdown<String>(
+                    label: '',
+                    value: _operatorFilter,
+                    prefs: prefs,
+                    items: [
+                      const DropdownMenuItem(value: AppStrings.allOperators, child: Text(AppStrings.allOperators)),
+                      ...state.activeOperators.map((o) => DropdownMenuItem(value: o.name, child: Text(o.name))),
+                    ],
+                    onChanged: (v) => setState(() => _operatorFilter = v ?? AppStrings.allOperators),
+                  ),
+                ),
+                SizedBox(
+                  width: 115,
+                  child: AppDropdown<String>(
+                    label: '',
+                    value: _sampleFilter,
+                    prefs: prefs,
+                    items: const [
+                      DropdownMenuItem(value: 'Real', child: Text('Real Only')),
+                      DropdownMenuItem(value: 'Sample', child: Text('Sample Only')),
+                      DropdownMenuItem(value: 'All', child: Text('All')),
+                    ],
+                    onChanged: (v) => setState(() => _sampleFilter = v ?? 'Real'),
+                  ),
+                ),
+                SizedBox(
+                  width: 165,
+                  child: AppDropdown<RankingCalcMode>(
+                    label: '',
+                    value: _calcMode,
+                    prefs: prefs,
+                    items: RankingCalcMode.values
+                        .map((m) => DropdownMenuItem(value: m, child: Text('Rank: ${m.label}')))
+                        .toList(),
+                    onChanged: (v) => setState(() => _calcMode = v ?? RankingCalcMode.totalStitch),
+                  ),
+                ),
+                SizedBox(
+                  width: 145,
+                  child: AppDropdown<PerformanceTier?>(
+                    label: '',
+                    value: _perfFilter,
+                    prefs: prefs,
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('All Perf Tiers')),
+                      ...PerformanceTier.values.map((t) => DropdownMenuItem(value: t, child: Text(t.filterLabel))),
+                    ],
+                    onChanged: (v) => setState(() => _perfFilter = v),
+                  ),
+                ),
+                if (_tab == 0)
+                  FilterChip(
+                    label: const Text('Khata-wise'),
+                    selected: _khataWiseSeparate,
+                    onSelected: (v) => setState(() => _khataWiseSeparate = v),
+                  ),
+                SizedBox(
+                  width: 170,
+                  child: TextField(
+                    controller: _searchCtrl,
+                    focusNode: _searchFocus,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      hintText: 'Search...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 16),
+                      suffixIcon: Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [ShortcutBadge(ShortcutLabels.combo('F'), prefs: prefs)],
+                        ),
+                      ),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                ChoiceChip(label: const Text('Single Date'), selected: _singleDateMode, onSelected: (_) => setState(() => _singleDateMode = true)),
+                ChoiceChip(label: const Text('Range'), selected: !_singleDateMode, onSelected: (_) => setState(() => _singleDateMode = false)),
+                if (_singleDateMode)
+                  SizedBox(
+                    width: 165,
+                    child: AppDateField(value: _singleDate, hint: 'Single Date', prefs: prefs, allowClear: true, onChanged: (d) => setState(() => _singleDate = d)),
+                  )
+                else ...[
+                  SizedBox(
+                    width: 165,
+                    child: AppDateField(value: _fromDate, hint: 'From Date', prefs: prefs, allowClear: true, onChanged: (d) => setState(() => _fromDate = d)),
+                  ),
+                  SizedBox(
+                    width: 165,
+                    child: AppDateField(value: _toDate, hint: 'To Date', prefs: prefs, allowClear: true, onChanged: (d) => setState(() => _toDate = d)),
+                  ),
                 ],
-              ),
-              SizedBox(
-                width: 140,
-                child: AppDropdown<String>(
-                  label: '',
-                  value: _khataFilter,
-                  prefs: prefs,
-                  items: [
-                    const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
-                    ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
-                  ],
-                  onChanged: (v) => setState(() {
-                    _khataFilter = v ?? AppStrings.allKhatas;
-                    _machineFilter = AppStrings.allMachines;
-                  }),
-                ),
-              ),
-              SizedBox(
-                width: 140,
-                child: AppDropdown<String>(
-                  label: '',
-                  value: _machineFilter,
-                  prefs: prefs,
-                  items: [
-                    const DropdownMenuItem(value: AppStrings.allMachines, child: Text(AppStrings.allMachines)),
-                    ...state.machinesForKhata(_khataFilter).map((m) => DropdownMenuItem(value: m.machineNo, child: Text(m.machineNo))),
-                  ],
-                  onChanged: (v) => setState(() => _machineFilter = v ?? AppStrings.allMachines),
-                ),
-              ),
-              SizedBox(
-                width: 120,
-                child: AppDropdown<String>(
-                  label: '',
-                  value: _shiftFilter,
-                  prefs: prefs,
-                  items: const [
-                    DropdownMenuItem(value: AppStrings.shiftAll, child: Text(AppStrings.shiftAll)),
-                    DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
-                    DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
-                  ],
-                  onChanged: (v) => setState(() => _shiftFilter = v ?? AppStrings.shiftAll),
-                ),
-              ),
-              SizedBox(
-                width: 150,
-                child: AppDropdown<String>(
-                  label: '',
-                  value: _operatorFilter,
-                  prefs: prefs,
-                  items: [
-                    const DropdownMenuItem(value: AppStrings.allOperators, child: Text(AppStrings.allOperators)),
-                    ...state.activeOperators.map((o) => DropdownMenuItem(value: o.name, child: Text(o.name))),
-                  ],
-                  onChanged: (v) => setState(() => _operatorFilter = v ?? AppStrings.allOperators),
-                ),
-              ),
-              SizedBox(
-                width: 120,
-                child: AppDropdown<String>(
-                  label: '',
-                  value: _sampleFilter,
-                  prefs: prefs,
-                  items: const [
-                    DropdownMenuItem(value: 'Real', child: Text('Real Only')),
-                    DropdownMenuItem(value: 'Sample', child: Text('Sample Only')),
-                    DropdownMenuItem(value: 'All', child: Text('All')),
-                  ],
-                  onChanged: (v) => setState(() => _sampleFilter = v ?? 'Real'),
-                ),
-              ),
-              SizedBox(
-                width: 180,
-                child: TextField(
-                  controller: _searchCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    hintText: 'Search M.No, Op, D.No...',
-                    prefixIcon: Icon(Icons.search_rounded, size: 16),
-                    isDense: true,
+                if (_tab == 0)
+                  OutlinedButton.icon(
+                    onPressed: () => _openFieldsDialog(prefs),
+                    icon: const Icon(Icons.view_column_rounded, size: 16),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Fields (${_enabledOpCols.length})'),
+                        const SizedBox(width: 5),
+                        ShortcutBadge('Alt+C', prefs: prefs),
+                      ],
+                    ),
                   ),
-                ),
-              ),
-              ChoiceChip(
-                label: const Text('Single Date'),
-                selected: _singleDateMode,
-                onSelected: (_) => setState(() => _singleDateMode = true),
-              ),
-              ChoiceChip(
-                label: const Text('Range'),
-                selected: !_singleDateMode,
-                onSelected: (_) => setState(() => _singleDateMode = false),
-              ),
-              if (_singleDateMode)
-                SizedBox(
-                  width: 170,
-                  child: AppDateField(
-                    value: _singleDate,
-                    hint: 'Single Date',
-                    prefs: prefs,
-                    allowClear: true,
-                    onChanged: (d) => setState(() => _singleDate = d),
+                ElevatedButton.icon(
+                  onPressed: () => _openPdfPreview(report, prefs),
+                  icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('PDF Preview'),
+                      const SizedBox(width: 5),
+                      ShortcutBadge(ShortcutLabels.combo('P'), prefs: prefs, inverted: true),
+                    ],
                   ),
-                )
-              else ...[
-                SizedBox(
-                  width: 170,
-                  child: AppDateField(
-                    value: _fromDate,
-                    hint: 'From Date',
-                    prefs: prefs,
-                    allowClear: true,
-                    onChanged: (d) => setState(() => _fromDate = d),
-                  ),
+                  style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
                 ),
-                SizedBox(
-                  width: 170,
-                  child: AppDateField(
-                    value: _toDate,
-                    hint: 'To Date',
-                    prefs: prefs,
-                    allowClear: true,
-                    onChanged: (d) => setState(() => _toDate = d),
+                OutlinedButton.icon(
+                  onPressed: _resetFilters,
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Reset'),
+                      const SizedBox(width: 5),
+                      ShortcutBadge('Alt+R', prefs: prefs),
+                    ],
                   ),
                 ),
               ],
-              OutlinedButton.icon(
-                onPressed: () => setState(() {
-                  _khataFilter = AppStrings.allKhatas;
-                  _machineFilter = AppStrings.allMachines;
-                  _shiftFilter = AppStrings.shiftAll;
-                  _operatorFilter = AppStrings.allOperators;
-                  _sampleFilter = 'Real';
-                  _singleDate = null;
-                  _fromDate = null;
-                  _toDate = null;
-                  _searchCtrl.clear();
-                }),
-                icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: const Text('Reset'),
-              ),
-            ],
-          ),
-        ),
-        // KPI Strip
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          color: AppTheme.surfaceSubtle(context, prefs),
-          child: Wrap(
-            spacing: 16,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _kpiChip('Period: ${report.periodLabel}', accent),
-              _kpiChip('Overall Avg Stitch: ${fmt.format(report.overallAvgStitch.round())}', AppTheme.infoBlue),
-              if (report.operatorRanks.isNotEmpty)
-                _kpiChip('#1 Total: ${report.operatorRanks.first.operatorName}', AppTheme.warningAmber),
-              if (report.khataRanks.isNotEmpty)
-                _kpiChip('#1 Khata: ${report.khataRanks.first.khataName}', AppTheme.successGreen),
-              const SizedBox(width: 8),
-              SegmentedButton<int>(
-                segments: [
-                  ButtonSegment(value: 0, label: Text('Operators (${report.operatorRanks.length})')),
-                  const ButtonSegment(value: 1, label: Text('Day vs Night')),
-                  ButtonSegment(value: 2, label: Text('Khatas (${report.khataRanks.length})')),
-                  ButtonSegment(value: 3, label: Text('Machines (${report.machineRanks.length})')),
-                ],
-                selected: {_tab},
-                onSelectionChanged: (v) => setState(() => _tab = v.first),
-              ),
-            ],
-          ),
-        ),
-        // Excel Table Content
-        Expanded(
-          child: Container(
-            margin: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppTheme.cardBg(context, prefs),
-              border: Border.all(color: border),
-              borderRadius: BorderRadius.circular(prefs.borderRadius),
             ),
-            child: switch (_tab) {
-              0 => _buildOperatorTable(context, report.operatorRanks, prefs, border, accent),
-              1 => _buildShiftTable(context, report.shiftRanks, prefs, border, accent),
-              2 => _buildKhataTable(context, report.khataRanks, prefs, border, accent),
-              _ => _buildMachineTable(context, report.machineRanks, prefs, border, accent),
-            },
           ),
-        ),
-      ],
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            color: AppTheme.surfaceSubtle(context, prefs),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                AppKpiChip('Period: ${report.periodLabel}', accent),
+                AppKpiChip('Overall Avg Stitch: ${fmt.format(report.overallAvgStitch.round())}', AppTheme.infoBlue),
+                if (sortedOps.isNotEmpty)
+                  AppKpiChip('#1 (${_calcMode.label}): ${sortedOps.first.operatorName}', AppTheme.warningAmber),
+                if (report.khataRanks.isNotEmpty)
+                  AppKpiChip('#1 Khata: ${report.khataRanks.first.khataName}', AppTheme.successGreen),
+                const SizedBox(width: 8),
+                SegmentedButton<int>(
+                  segments: [
+                    ButtonSegment(value: 0, label: Text('Operators (${sortedOps.length})')),
+                    const ButtonSegment(value: 1, label: Text('Day vs Night')),
+                    ButtonSegment(value: 2, label: Text('Khatas (${report.khataRanks.length})')),
+                    ButtonSegment(value: 3, label: Text('Machines (${report.machineRanks.length})')),
+                  ],
+                  selected: {_tab},
+                  onSelectionChanged: (v) => setState(() => _tab = v.first),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.06),
+              border: Border(bottom: BorderSide(color: border)),
+            ),
+            child: Wrap(
+              spacing: 14,
+              runSpacing: 4,
+              children: [
+                Text(
+                  'Ranking by ${_calcMode.label}: ${switch (_calcMode) {
+                    RankingCalcMode.totalStitch => 'Highest total stitches across selected period',
+                    RankingCalcMode.workDayAvg => 'Total Stitch ÷ Working Days (daily consistency)',
+                    RankingCalcMode.dayAvg => 'Day Shift Stitch ÷ Day Shifts',
+                    RankingCalcMode.nightAvg => 'Night Shift Stitch ÷ Night Shifts',
+                    RankingCalcMode.totalAmount => 'Highest earned amount (Rs.)',
+                    RankingCalcMode.totalShifts => 'Most shifts worked (Day + Night)',
+                  }}',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: accent),
+                ),
+                Text(
+                  PerformanceClassifier.legendText(prefs.lowStitchThreshold),
+                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, prefs)),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Container(
+              margin: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppTheme.cardBg(context, prefs),
+                border: Border.all(color: border),
+                borderRadius: BorderRadius.circular(prefs.borderRadius),
+              ),
+              child: switch (_tab) {
+                0 => _khataWiseSeparate
+                    ? _buildKhataWiseOperatorTables(context, rows, prefs, border, accent)
+                    : _buildOperatorTable(context, sortedOps, prefs, border, accent),
+                1 => _buildShiftTable(context, report.shiftRanks, prefs, border, accent),
+                2 => _buildKhataTable(context, report.khataRanks, prefs, border, accent),
+                _ => _buildMachineTable(context, report.machineRanks, prefs, border, accent),
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _kpiChip(String text, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Text(text, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5, color: color)),
-    );
-  }
-
-  Widget _excelHeader(BuildContext context, List<(String, int, TextAlign)> cols, AppPreferences prefs, Color border) {
-    return Container(
-      height: AppTheme.rowHeight(prefs),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceSubtle(context, prefs),
-        border: Border(bottom: BorderSide(color: border, width: 1.2)),
-      ),
-      child: Row(
-        children: cols
-            .map((c) => Expanded(
-                  flex: c.$2,
-                  child: Container(
-                    alignment: c.$3 == TextAlign.right
-                        ? Alignment.centerRight
-                        : (c.$3 == TextAlign.center ? Alignment.center : Alignment.centerLeft),
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    decoration: BoxDecoration(border: Border(right: BorderSide(color: border.withValues(alpha: 0.45), width: 0.6))),
-                    child: Text(c.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
-                  ),
-                ))
-            .toList(),
-      ),
-    );
-  }
-
-  Widget _excelRow(BuildContext context, List<(String, int, TextAlign, Color?)> cells, int idx, AppPreferences prefs, Color border) {
-    final bg = idx.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35);
-    return Container(
-      height: AppTheme.rowHeight(prefs),
-      color: bg,
-      child: Row(
-        children: cells
-            .map((c) => Expanded(
-                  flex: c.$2,
-                  child: Container(
-                    height: double.infinity,
-                    alignment: c.$3 == TextAlign.right
-                        ? Alignment.centerRight
-                        : (c.$3 == TextAlign.center ? Alignment.center : Alignment.centerLeft),
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    decoration: BoxDecoration(border: Border(right: BorderSide(color: border.withValues(alpha: 0.4), width: 0.6), bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6))),
-                    child: Text(
-                      c.$1,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: c.$4, fontWeight: c.$4 != null ? FontWeight.w600 : null),
-                    ),
-                  ),
-                ))
-            .toList(),
-      ),
+  Widget _buildKhataWiseOperatorTables(BuildContext context, List<ProductionEntry> entries, AppPreferences prefs, Color border, Color accent) {
+    final byKhata = <String, List<ProductionEntry>>{};
+    for (final e in entries) {
+      byKhata.putIfAbsent(e.khataName, () => []).add(e);
+    }
+    if (byKhata.isEmpty) {
+      return const Center(child: Text('No operator data for active filters.'));
+    }
+    return ListView(
+      padding: const EdgeInsets.all(8),
+      children: byKhata.entries.map((entry) {
+        final kReport = ProductionAnalytics.analyze(entry.value);
+        final kOps = _applyOpFilters(kReport.operatorRanks, prefs.lowStitchThreshold);
+        if (kOps.isEmpty) return const SizedBox.shrink();
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          decoration: BoxDecoration(
+            border: Border.all(color: border),
+            borderRadius: BorderRadius.circular(prefs.borderRadius),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                color: accent.withValues(alpha: 0.12),
+                child: Text(
+                  '${entry.key} (${kOps.length} operators)',
+                  style: TextStyle(fontWeight: FontWeight.bold, color: accent, fontSize: 13),
+                ),
+              ),
+              SizedBox(
+                height: (kOps.length * AppTheme.rowHeight(prefs)) + AppTheme.rowHeight(prefs) + 4,
+                child: _buildOperatorTable(context, kOps, prefs, border, accent),
+              ),
+            ],
+          ),
+        );
+      }).toList(),
     );
   }
 
   Widget _buildOperatorTable(BuildContext context, List<OperatorAttendanceRank> rows, AppPreferences prefs, Color border, Color accent) {
     final fmt = NumberFormat.decimalPattern('en_IN');
+    final amtFmt = NumberFormat('#,##,##0.00');
+    final activeCols = _operatorCols.where((c) => _enabledOpCols.contains(c.id)).toList();
+
     return Column(
       children: [
-        _excelHeader(context, const [
-          ('Rank', 2, TextAlign.center),
-          ('Day Rank', 2, TextAlign.center),
-          ('WorkDay Rank', 3, TextAlign.center),
-          ('Operator', 5, TextAlign.left),
-          ('Working Days', 3, TextAlign.center),
-          ('Day', 2, TextAlign.center),
-          ('Night', 2, TextAlign.center),
-          ('Shifts', 2, TextAlign.center),
-          ('Off', 2, TextAlign.center),
-          ('Total Stitch', 4, TextAlign.right),
-          ('Stitch / Day', 4, TextAlign.right),
-          ('Day Avg', 4, TextAlign.right),
-          ('Night Avg', 4, TextAlign.right),
-          ('Total Amount', 4, TextAlign.right),
-        ], prefs, border),
+        AppExcelHeader(
+          columns: activeCols
+              .map((c) => ExcelColumnDef(c.label, c.flex, c.rightAlign ? TextAlign.right : (c.centerAlign ? TextAlign.center : TextAlign.left)))
+              .toList(),
+          prefs: prefs,
+          border: border,
+        ),
         Expanded(
           child: rows.isEmpty
               ? const Center(child: Text('No operator data for active filters.'))
@@ -393,26 +705,31 @@ class _RankingsScreenState extends State<RankingsScreen> {
                   itemCount: rows.length,
                   itemBuilder: (_, i) {
                     final r = rows[i];
-                    return InkWell(
+                    final displayRank = i + 1;
+                    final tier = PerformanceClassifier.classify(r.avgStitchPerDay, prefs.lowStitchThreshold);
+                    return AppExcelRow(
+                      index: i,
+                      prefs: prefs,
+                      border: border,
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: r.operatorName)),
                       ),
-                      child: _excelRow(context, [
-                        ('#${r.rank}', 2, TextAlign.center, r.rank <= 3 ? AppTheme.warningAmber : null),
-                        ('#${r.dayAvgRank}', 2, TextAlign.center, AppTheme.infoBlue),
-                        ('#${r.workingDayAvgRank}', 3, TextAlign.center, accent),
-                        (r.operatorName, 5, TextAlign.left, AppTheme.infoBlue),
-                        ('${r.presentDays}', 3, TextAlign.center, AppTheme.infoBlue),
-                        ('${r.dayShifts}', 2, TextAlign.center, null),
-                        ('${r.nightShifts}', 2, TextAlign.center, null),
-                        ('${r.totalShifts}', 2, TextAlign.center, null),
-                        ('${r.offCount}', 2, TextAlign.center, r.offCount > 0 ? AppTheme.dangerRed : null),
-                        (fmt.format(r.totalStitch), 4, TextAlign.right, null),
-                        (fmt.format(r.avgStitchPerDay.round()), 4, TextAlign.right, accent),
-                        (fmt.format(r.dayAvgStitch.round()), 4, TextAlign.right, null),
-                        (fmt.format(r.nightAvgStitch.round()), 4, TextAlign.right, null),
-                        ('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, TextAlign.right, AppTheme.successGreen),
-                      ], i, prefs, border),
+                      cells: activeCols.map((c) {
+                        final text = _opCellValue(r, displayRank, c.id, fmt, amtFmt, prefs.lowStitchThreshold);
+                        Color? color;
+                        if (c.id == 'rank' && displayRank <= 3) color = AppTheme.warningAmber;
+                        if (c.id == 'perf') color = tier.color;
+                        if (c.id == 'operator' || c.id == 'working_days') color = AppTheme.infoBlue;
+                        if (c.id == 'off' && r.offCount > 0) color = AppTheme.dangerRed;
+                        if (c.id == 'stitch_day') color = tier.color;
+                        if (c.id == 'total_amount') color = AppTheme.successGreen;
+                        return ExcelCellData(
+                          text,
+                          c.flex,
+                          align: c.rightAlign ? TextAlign.right : (c.centerAlign ? TextAlign.center : TextAlign.left),
+                          color: color,
+                        );
+                      }).toList(),
                     );
                   },
                 ),
@@ -425,31 +742,40 @@ class _RankingsScreenState extends State<RankingsScreen> {
     final fmt = NumberFormat.decimalPattern('en_IN');
     return Column(
       children: [
-        _excelHeader(context, const [
-          ('Rank', 2, TextAlign.center),
-          ('Shift', 3, TextAlign.left),
-          ('Entries', 3, TextAlign.center),
-          ('Off', 2, TextAlign.center),
-          ('Top Operator', 5, TextAlign.left),
-          ('Total Stitch', 4, TextAlign.right),
-          ('Avg Stitch', 4, TextAlign.right),
-          ('Total Amount', 4, TextAlign.right),
-        ], prefs, border),
+        AppExcelHeader(
+          columns: const [
+            ExcelColumnDef('Rank', 2, TextAlign.center),
+            ExcelColumnDef('Shift', 3, TextAlign.left),
+            ExcelColumnDef('Entries', 3, TextAlign.center),
+            ExcelColumnDef('Off', 2, TextAlign.center),
+            ExcelColumnDef('Top Operator', 5, TextAlign.left),
+            ExcelColumnDef('Total Stitch', 4, TextAlign.right),
+            ExcelColumnDef('Avg Stitch', 4, TextAlign.right),
+            ExcelColumnDef('Total Amount', 4, TextAlign.right),
+          ],
+          prefs: prefs,
+          border: border,
+        ),
         Expanded(
           child: ListView.builder(
             itemCount: rows.length,
             itemBuilder: (_, i) {
               final r = rows[i];
-              return _excelRow(context, [
-                ('#${r.rank}', 2, TextAlign.center, r.rank == 1 ? AppTheme.warningAmber : null),
-                (r.shift, 3, TextAlign.left, accent),
-                ('${r.entries}', 3, TextAlign.center, null),
-                ('${r.offCount}', 2, TextAlign.center, r.offCount > 0 ? AppTheme.dangerRed : null),
-                (r.topOperator, 5, TextAlign.left, null),
-                (fmt.format(r.totalStitch), 4, TextAlign.right, null),
-                (fmt.format(r.avgStitch.round()), 4, TextAlign.right, null),
-                ('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, TextAlign.right, AppTheme.successGreen),
-              ], i, prefs, border);
+              return AppExcelRow(
+                index: i,
+                prefs: prefs,
+                border: border,
+                cells: [
+                  ExcelCellData('#${r.rank}', 2, align: TextAlign.center, color: r.rank == 1 ? AppTheme.warningAmber : null),
+                  ExcelCellData(r.shift, 3, color: accent),
+                  ExcelCellData('${r.entries}', 3, align: TextAlign.center),
+                  ExcelCellData('${r.offCount}', 2, align: TextAlign.center, color: r.offCount > 0 ? AppTheme.dangerRed : null),
+                  ExcelCellData(r.topOperator, 5),
+                  ExcelCellData(fmt.format(r.totalStitch), 4, align: TextAlign.right),
+                  ExcelCellData(fmt.format(r.avgStitch.round()), 4, align: TextAlign.right),
+                  ExcelCellData('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, align: TextAlign.right, color: AppTheme.successGreen),
+                ],
+              );
             },
           ),
         ),
@@ -461,31 +787,38 @@ class _RankingsScreenState extends State<RankingsScreen> {
     final fmt = NumberFormat.decimalPattern('en_IN');
     return Column(
       children: [
-        _excelHeader(context, const [
-          ('Rank', 2, TextAlign.center),
-          ('Avg Rank', 2, TextAlign.center),
-          ('Khata', 5, TextAlign.left),
-          ('Entries', 3, TextAlign.center),
-          ('Off', 2, TextAlign.center),
-          ('Total Stitch', 4, TextAlign.right),
-          ('Avg Stitch', 4, TextAlign.right),
-          ('Total Amount', 4, TextAlign.right),
-        ], prefs, border),
+        AppExcelHeader(
+          columns: const [
+            ExcelColumnDef('Rank', 2, TextAlign.center),
+            ExcelColumnDef('Khata', 5, TextAlign.left),
+            ExcelColumnDef('Entries', 3, TextAlign.center),
+            ExcelColumnDef('Off', 2, TextAlign.center),
+            ExcelColumnDef('Total Stitch', 4, TextAlign.right),
+            ExcelColumnDef('Avg Stitch', 4, TextAlign.right),
+            ExcelColumnDef('Total Amount', 4, TextAlign.right),
+          ],
+          prefs: prefs,
+          border: border,
+        ),
         Expanded(
           child: ListView.builder(
             itemCount: rows.length,
             itemBuilder: (_, i) {
               final r = rows[i];
-              return _excelRow(context, [
-                ('#${r.rank}', 2, TextAlign.center, r.rank == 1 ? AppTheme.warningAmber : null),
-                ('#${r.avgRank}', 2, TextAlign.center, accent),
-                (r.khataName, 5, TextAlign.left, null),
-                ('${r.entries}', 3, TextAlign.center, null),
-                ('${r.offCount}', 2, TextAlign.center, r.offCount > 0 ? AppTheme.dangerRed : null),
-                (fmt.format(r.totalStitch), 4, TextAlign.right, null),
-                (fmt.format(r.avgStitch.round()), 4, TextAlign.right, null),
-                ('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, TextAlign.right, AppTheme.successGreen),
-              ], i, prefs, border);
+              return AppExcelRow(
+                index: i,
+                prefs: prefs,
+                border: border,
+                cells: [
+                  ExcelCellData('#${r.rank}', 2, align: TextAlign.center, color: r.rank == 1 ? AppTheme.warningAmber : null),
+                  ExcelCellData(r.khataName, 5),
+                  ExcelCellData('${r.entries}', 3, align: TextAlign.center),
+                  ExcelCellData('${r.offCount}', 2, align: TextAlign.center, color: r.offCount > 0 ? AppTheme.dangerRed : null),
+                  ExcelCellData(fmt.format(r.totalStitch), 4, align: TextAlign.right),
+                  ExcelCellData(fmt.format(r.avgStitch.round()), 4, align: TextAlign.right),
+                  ExcelCellData('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, align: TextAlign.right, color: AppTheme.successGreen),
+                ],
+              );
             },
           ),
         ),
@@ -497,31 +830,38 @@ class _RankingsScreenState extends State<RankingsScreen> {
     final fmt = NumberFormat.decimalPattern('en_IN');
     return Column(
       children: [
-        _excelHeader(context, const [
-          ('Rank', 2, TextAlign.center),
-          ('Avg Rank', 2, TextAlign.center),
-          ('Khata', 4, TextAlign.left),
-          ('M.No', 3, TextAlign.center),
-          ('Entries', 3, TextAlign.center),
-          ('Total Stitch', 4, TextAlign.right),
-          ('Avg Stitch', 4, TextAlign.right),
-          ('Total Amount', 4, TextAlign.right),
-        ], prefs, border),
+        AppExcelHeader(
+          columns: const [
+            ExcelColumnDef('Rank', 2, TextAlign.center),
+            ExcelColumnDef('Khata', 4, TextAlign.left),
+            ExcelColumnDef('M.No', 3, TextAlign.center),
+            ExcelColumnDef('Entries', 3, TextAlign.center),
+            ExcelColumnDef('Total Stitch', 4, TextAlign.right),
+            ExcelColumnDef('Avg Stitch', 4, TextAlign.right),
+            ExcelColumnDef('Total Amount', 4, TextAlign.right),
+          ],
+          prefs: prefs,
+          border: border,
+        ),
         Expanded(
           child: ListView.builder(
             itemCount: rows.length,
             itemBuilder: (_, i) {
               final r = rows[i];
-              return _excelRow(context, [
-                ('#${r.rank}', 2, TextAlign.center, r.rank <= 3 ? AppTheme.warningAmber : null),
-                ('#${r.avgRank}', 2, TextAlign.center, accent),
-                (r.khataName, 4, TextAlign.left, null),
-                (r.machineNo, 3, TextAlign.center, accent),
-                ('${r.entries}', 3, TextAlign.center, null),
-                (fmt.format(r.totalStitch), 4, TextAlign.right, null),
-                (fmt.format(r.avgStitch.round()), 4, TextAlign.right, null),
-                ('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, TextAlign.right, AppTheme.successGreen),
-              ], i, prefs, border);
+              return AppExcelRow(
+                index: i,
+                prefs: prefs,
+                border: border,
+                cells: [
+                  ExcelCellData('#${r.rank}', 2, align: TextAlign.center, color: r.rank <= 3 ? AppTheme.warningAmber : null),
+                  ExcelCellData(r.khataName, 4),
+                  ExcelCellData(r.machineNo, 3, align: TextAlign.center, color: accent),
+                  ExcelCellData('${r.entries}', 3, align: TextAlign.center),
+                  ExcelCellData(fmt.format(r.totalStitch), 4, align: TextAlign.right),
+                  ExcelCellData(fmt.format(r.avgStitch.round()), 4, align: TextAlign.right),
+                  ExcelCellData('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, align: TextAlign.right, color: AppTheme.successGreen),
+                ],
+              );
             },
           ),
         ),
@@ -529,4 +869,3 @@ class _RankingsScreenState extends State<RankingsScreen> {
     );
   }
 }
-

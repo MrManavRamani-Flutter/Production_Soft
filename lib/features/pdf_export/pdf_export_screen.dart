@@ -10,6 +10,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/utils/production_pdf_builder.dart';
+import '../../core/utils/rankings_pdf_builder.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
@@ -51,6 +52,9 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   bool _autoHideEmptyItemMeter = true;
   bool _includeAmount = true;
   String _reportType = 'production'; // 'production' | 'operator_ranking'
+  RankingCalcMode _rankingMode = RankingCalcMode.totalStitch;
+  PerformanceTier? _performanceFilter;
+  final Set<String> _rankingFields = Set<String>.from(PdfReportConfig.defaultRankingFields);
 
   // Column customization (Default + Khata-wise overrides)
   String _selectedColKhata = AppStrings.allKhatas;
@@ -116,6 +120,12 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       if (_operatorFilter != AppStrings.allOperators && e.operatorName != _operatorFilter) return false;
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
+      if (_reportType == 'production' && _performanceFilter != null) {
+        if (e.isBreakdown || e.isSample || e.isMeterMode) return false;
+        if (PerformanceClassifier.classify(e.totalStitch, state.prefs.lowStitchThreshold) != _performanceFilter) {
+          return false;
+        }
+      }
       final d = DateParseUtils.dateOnly(e.date);
       if (_singleDateMode) {
         if (_singleDate != null && !DateParseUtils.isSameDay(d, _singleDate!)) return false;
@@ -168,6 +178,9 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         includeAmount: _includeAmount,
         defaultColumns: _defaultCols,
         khataColumns: _khataCols,
+        rankingMode: _rankingMode,
+        performanceFilter: _performanceFilter,
+        rankingFields: _rankingFields,
       );
 
   Future<void> _saveFinalPdf(List<ProductionEntry> rows, ProductionState state) async {
@@ -181,6 +194,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
             ),
             prefs: state.prefs,
             config: _config(),
+            rawEntries: rows,
           )
         : await ProductionPdfBuilder.build(
             rows: rows,
@@ -431,32 +445,99 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                         ),
                       ],
                       const SizedBox(height: 12),
-                      Divider(color: border),
-                      const SizedBox(height: 6),
-                      Text('2. PDF Columns & Khata-wise Fields', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
-                      const SizedBox(height: 6),
-                      AppDropdown<String>(
-                        label: 'Customize Columns For',
-                        value: _selectedColKhata,
+                      AppDropdown<PerformanceTier?>(
+                        label: 'Performance Filter (Green / Orange / Red)',
+                        value: _performanceFilter,
                         prefs: prefs,
                         items: [
-                          const DropdownMenuItem(value: AppStrings.allKhatas, child: Text('Default (All Khatas)')),
-                          ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text('${k.name} (Custom)'))),
+                          const DropdownMenuItem(value: null, child: Text('All Performance Tiers')),
+                          ...PerformanceTier.values.map((t) => DropdownMenuItem(value: t, child: Text(t.filterLabel))),
                         ],
-                        onChanged: (v) => setState(() => _selectedColKhata = v ?? AppStrings.allKhatas),
-                      ),
-                      const SizedBox(height: 6),
-                      SwitchListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Auto-hide Empty Item / Meter'),
-                        value: _autoHideEmptyItemMeter,
                         onChanged: (v) {
-                          setState(() => _autoHideEmptyItemMeter = v);
+                          setState(() => _performanceFilter = v);
                           _triggerPreview(immediate: true);
                         },
                       ),
-                      Wrap(
+                      const SizedBox(height: 10),
+                      Divider(color: border),
+                      const SizedBox(height: 6),
+                      Text(
+                        _reportType == 'operator_ranking'
+                            ? '2. Ranking Mode & Visible Fields'
+                            : '2. PDF Columns & Khata-wise Fields',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: accent),
+                      ),
+                      const SizedBox(height: 6),
+                      if (_reportType == 'operator_ranking') ...[
+                        AppDropdown<RankingCalcMode>(
+                          label: 'Ranking Calculation Mode',
+                          value: _rankingMode,
+                          prefs: prefs,
+                          items: RankingCalcMode.values
+                              .map((m) => DropdownMenuItem(value: m, child: Text(m.label)))
+                              .toList(),
+                          onChanged: (v) {
+                            setState(() => _rankingMode = v ?? RankingCalcMode.totalStitch);
+                            _triggerPreview(immediate: true);
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final item in const [
+                              ('rank', 'Rank'),
+                              ('perf', 'Perf (R/O/G)'),
+                              ('working_days', 'W.Days'),
+                              ('day', 'Day'),
+                              ('night', 'Night'),
+                              ('shifts', 'Shifts'),
+                              ('off', 'Off'),
+                              ('total_stitch', 'Total Stitch'),
+                              ('stitch_day', 'Stitch/Day'),
+                              ('day_avg', 'Day Avg'),
+                              ('night_avg', 'Night Avg'),
+                              ('day_rank', 'Day Rank'),
+                              ('workday_rank', 'WorkDay Rank'),
+                            ])
+                              _colChip(item.$2, _rankingFields.contains(item.$1), (v) {
+                                setState(() {
+                                  if (v) {
+                                    _rankingFields.add(item.$1);
+                                  } else {
+                                    _rankingFields.remove(item.$1);
+                                  }
+                                  _previewVersion++;
+                                });
+                              }),
+                          ],
+                        ),
+                      ] else ...[
+                        AppDropdown<String>(
+                          label: 'Customize Columns For',
+                          value: _selectedColKhata,
+                          prefs: prefs,
+                          items: [
+                            const DropdownMenuItem(value: AppStrings.allKhatas, child: Text('Default (All Khatas)')),
+                            ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text('${k.name} (Custom)'))),
+                          ],
+                          onChanged: (v) => setState(() => _selectedColKhata = v ?? AppStrings.allKhatas),
+                        ),
+                        const SizedBox(height: 6),
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Auto-hide Empty Item / Meter'),
+                          value: _autoHideEmptyItemMeter,
+                          onChanged: (v) {
+                            setState(() => _autoHideEmptyItemMeter = v);
+                            _triggerPreview(immediate: true);
+                          },
+                        ),
+                      ],
+                      if (_reportType != 'operator_ranking')
+                        Wrap(
                         spacing: 6,
                         runSpacing: 4,
                         children: [
@@ -519,7 +600,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                       SwitchListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Highlight Low Stitch (Light Red)'),
+                        title: const Text('Highlight Performance (Green / Orange / Red)'),
                         value: _highlightLowStitch,
                         onChanged: (v) {
                           setState(() => _highlightLowStitch = v);
@@ -562,6 +643,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                     ),
                     prefs: prefs,
                     config: _config(),
+                    rawEntries: rows,
                   )
                 : ProductionPdfBuilder.build(
                     rows: rows,

@@ -16,6 +16,8 @@ class AppTextField extends StatefulWidget {
   final ValueChanged<String>? onChanged;
   final bool readOnly;
   final FocusNode? focusNode;
+  final TextInputAction textInputAction;
+  final ValueChanged<String>? onFieldSubmitted;
 
   const AppTextField({
     super.key,
@@ -30,6 +32,8 @@ class AppTextField extends StatefulWidget {
     this.onChanged,
     this.readOnly = false,
     this.focusNode,
+    this.textInputAction = TextInputAction.next,
+    this.onFieldSubmitted,
   });
 
   @override
@@ -63,9 +67,11 @@ class _AppTextFieldState extends State<AppTextField> {
             focusNode: widget.focusNode,
             readOnly: widget.readOnly,
             keyboardType: widget.keyboardType,
+            textInputAction: widget.textInputAction,
             inputFormatters: widget.inputFormatters,
             validator: widget.validator,
             onChanged: widget.onChanged,
+            onFieldSubmitted: widget.onFieldSubmitted ?? (_) => FocusScope.of(context).nextFocus(),
             style: TextStyle(
               fontSize: AppTheme.scaled(13, widget.prefs),
               fontWeight: FontWeight.w600,

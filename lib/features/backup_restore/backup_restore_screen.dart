@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +12,7 @@ import '../../core/database/backup_restore_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
+import '../../core/widgets/shortcut_badge.dart';
 import '../../providers/production_state.dart';
 
 /// Upgraded full-screen Backup, Restore (.json / .db), and Excel-format Trash recovery center.
@@ -96,6 +98,16 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   Future<void> _runRestore(ProductionState state, {required bool merge}) async {
     if (_pendingJson == null) return;
+    if (!merge) {
+      final ok = await showConfirmDialog(
+        context,
+        title: 'Confirm Full Overwrite?',
+        message: 'This will replace ALL current Khatas, Machines, Operators, Production Entries, and Trash with the backup file. Continue?',
+        confirmLabel: 'Overwrite All',
+        confirmColor: AppTheme.dangerRed,
+      );
+      if (!ok || !mounted) return;
+    }
     setState(() => _busy = true);
     try {
       await state.restoreBackupJson(_pendingJson!, merge: merge);
@@ -115,7 +127,22 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
 
-    return Column(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
+          if (!_busy) _exportBackup(state);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
+          if (!_busy) _exportBackup(state);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyO, meta: true): () {
+          if (!_busy) _pickRestoreFile(state);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true): () {
+          if (!_busy) _pickRestoreFile(state);
+        },
+      },
+      child: Column(
       children: [
         // Top Header & Live Database Stats Strip
         Container(
@@ -167,7 +194,14 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                             ElevatedButton.icon(
                               onPressed: _busy ? null : () => _exportBackup(state),
                               icon: const Icon(Icons.download_rounded, size: 18),
-                              label: const Text(AppStrings.btnCreateBackup),
+                              label: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text(AppStrings.btnCreateBackup),
+                                  const SizedBox(width: 6),
+                                  ShortcutBadge(ShortcutLabels.combo('S'), prefs: prefs, inverted: true),
+                                ],
+                              ),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: accent,
                                 foregroundColor: AppTheme.contrastText(accent),
@@ -198,7 +232,14 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                             OutlinedButton.icon(
                               onPressed: _busy ? null : () => _pickRestoreFile(state),
                               icon: const Icon(Icons.folder_open_rounded, size: 18),
-                              label: const Text(AppStrings.btnChooseRestore),
+                              label: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text(AppStrings.btnChooseRestore),
+                                  const SizedBox(width: 6),
+                                  ShortcutBadge(ShortcutLabels.combo('O'), prefs: prefs),
+                                ],
+                              ),
                               style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
                             ),
                             if (_preview != null) ...[
@@ -295,6 +336,23 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                   icon: const Icon(Icons.restore_rounded, size: 15),
                                   label: const Text('Restore All'),
                                 ),
+                                const SizedBox(width: 6),
+                                TextButton.icon(
+                                  onPressed: () async {
+                                    final ok = await showConfirmDialog(
+                                      context,
+                                      title: 'Empty Trash?',
+                                      message: 'Permanently delete all ${state.trash.length} entries in Trash? This cannot be undone.',
+                                      confirmLabel: 'Empty Trash',
+                                      confirmColor: AppTheme.dangerRed,
+                                    );
+                                    if (!ok) return;
+                                    await state.emptyTrash();
+                                    if (context.mounted) AppSnackBar.showSuccess(context, message: 'Trash emptied.');
+                                  },
+                                  icon: const Icon(Icons.delete_forever_rounded, size: 15, color: AppTheme.dangerRed),
+                                  label: const Text('Empty Trash', style: TextStyle(color: AppTheme.dangerRed)),
+                                ),
                               ],
                             ],
                           ),
@@ -333,8 +391,10 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                 final bg = i.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.3);
                                 return Container(
                                   height: AppTheme.rowHeight(prefs),
-                                  color: bg,
-                                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.4)))),
+                                  decoration: BoxDecoration(
+                                    color: bg,
+                                    border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.4))),
+                                  ),
                                   child: Row(
                                     children: [
                                       Expanded(flex: 1, child: Center(child: Text('${i + 1}', style: TextStyle(color: AppTheme.textSecondary(context, prefs))))),
@@ -342,18 +402,31 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                       Expanded(flex: 3, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text((item['deleted_at'] ?? '').toString(), overflow: TextOverflow.ellipsis))),
                                       Expanded(
                                         flex: 2,
-                                        child: Center(
-                                          child: TextButton.icon(
-                                            onPressed: () async {
-                                              final id = (item['id'] as num?)?.toInt();
-                                              if (id != null) {
-                                                await state.restoreFromTrash(id);
-                                                if (context.mounted) AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
-                                              }
-                                            },
-                                            icon: const Icon(Icons.restore_from_trash_rounded, size: 16),
-                                            label: const Text('Restore'),
-                                          ),
+                                        child: Row(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            TextButton.icon(
+                                              onPressed: () async {
+                                                final id = (item['id'] as num?)?.toInt();
+                                                if (id != null) {
+                                                  await state.restoreFromTrash(id);
+                                                  if (context.mounted) AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
+                                                }
+                                              },
+                                              icon: const Icon(Icons.restore_from_trash_rounded, size: 16),
+                                              label: const Text('Restore'),
+                                            ),
+                                            IconButton(
+                                              tooltip: 'Delete Permanently',
+                                              icon: const Icon(Icons.delete_forever_outlined, size: 16, color: AppTheme.dangerRed),
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                              onPressed: () async {
+                                                final id = (item['id'] as num?)?.toInt();
+                                                if (id != null) await state.deleteTrashItem(id);
+                                              },
+                                            ),
+                                          ],
                                         ),
                                       ),
                                     ],
@@ -372,6 +445,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
           ),
         ),
       ],
+    ),
     );
   }
 

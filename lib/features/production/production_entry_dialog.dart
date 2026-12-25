@@ -10,6 +10,7 @@ import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/app_text_field.dart';
+import '../../core/widgets/shortcut_badge.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 
@@ -238,8 +239,25 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     final items = {...prefs.designItems, 'None'}.toList()..sort();
     final preview = _preview(state);
 
-    return AlertDialog(
-      title: Text(widget.existing == null ? 'Add Production Entry' : 'Edit Production Entry'),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => _submit(state),
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () => _submit(state),
+        const SingleActivator(LogicalKeyboardKey.numpadEnter, meta: true): () => _submit(state),
+        const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true): () => _submit(state),
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () => _submit(state),
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () => _submit(state),
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(context, false),
+      },
+      child: AlertDialog(
+        title: Row(
+          children: [
+            Expanded(child: Text(widget.existing == null ? 'Add Production Entry' : 'Edit Production Entry')),
+            ShortcutHintItem(keys: '↵', label: 'Next', prefs: prefs),
+            const SizedBox(width: 10),
+            ShortcutHintItem(keys: ShortcutLabels.combo('↵'), label: 'Save', prefs: prefs),
+          ],
+        ),
       content: SizedBox(
         width: 720,
         child: SingleChildScrollView(
@@ -421,7 +439,16 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Expanded(flex: 2, child: AppTextField(label: AppStrings.colNotes, controller: _notesCtrl, prefs: prefs)),
+                  Expanded(
+                    flex: 2,
+                    child: AppTextField(
+                      label: AppStrings.colNotes,
+                      controller: _notesCtrl,
+                      prefs: prefs,
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) => _submit(state),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -462,14 +489,32 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text(AppStrings.btnCancel)),
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(AppStrings.btnCancel),
+              const SizedBox(width: 6),
+              ShortcutBadge('Esc', prefs: prefs),
+            ],
+          ),
+        ),
         ElevatedButton.icon(
           onPressed: () => _submit(state),
           icon: const Icon(Icons.save_rounded, size: 16),
-          label: Text(widget.existing == null ? AppStrings.btnSave : AppStrings.btnUpdate),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(widget.existing == null ? AppStrings.btnSave : AppStrings.btnUpdate),
+              const SizedBox(width: 6),
+              ShortcutBadge(ShortcutLabels.combo('↵'), prefs: prefs, inverted: true),
+            ],
+          ),
           style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
         ),
       ],
+    ),
     );
   }
 }

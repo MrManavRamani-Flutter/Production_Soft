@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../models/app_preferences.dart';
 import '../theme/app_theme.dart';
+import 'shortcut_badge.dart';
 
 /// Reusable pagination bar supporting 25 / 50 / 100 / All rows per page.
 class AppPaginationBar extends StatelessWidget {
@@ -72,7 +73,9 @@ class AppPaginationBar extends StatelessWidget {
                 },
               ),
               const SizedBox(width: 12),
+              ShortcutBadge('PgUp', prefs: prefs),
               IconButton(
+                tooltip: 'Previous Page (PgUp)',
                 icon: const Icon(Icons.chevron_left_rounded, size: 18),
                 onPressed: currentPage > 1 ? () => onPageChanged(currentPage - 1) : null,
               ),
@@ -92,9 +95,11 @@ class AppPaginationBar extends StatelessWidget {
                 ),
               ),
               IconButton(
+                tooltip: 'Next Page (PgDn)',
                 icon: const Icon(Icons.chevron_right_rounded, size: 18),
                 onPressed: currentPage < totalPages ? () => onPageChanged(currentPage + 1) : null,
               ),
+              ShortcutBadge('PgDn', prefs: prefs),
             ],
           ),
         ],
