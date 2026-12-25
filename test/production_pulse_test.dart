@@ -17,6 +17,7 @@ import 'package:production_pulse/core/widgets/grid_autocomplete_cell.dart';
 import 'package:production_pulse/core/widgets/time_colon_formatter.dart';
 import 'package:production_pulse/core/widgets/upper_case_formatter.dart';
 import 'package:production_pulse/features/production/batch_matrix_screen.dart';
+import 'package:production_pulse/features/production/production_entry_dialog.dart';
 import 'package:production_pulse/features/rankings/rankings_screen.dart';
 import 'package:production_pulse/models/app_preferences.dart';
 import 'package:production_pulse/models/production_entry.dart';
@@ -781,6 +782,7 @@ void main() {
 
     // Click Save button on Row 1
     await tester.tap(find.text(AppStrings.btnSave).first);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
     await tester.pumpAndSettle();
 
     // Inline conflict banner must explicitly name the matching entry (Khata, M.No, D.No, Stitch)
@@ -886,10 +888,194 @@ void main() {
     await tester.enterText(listFields.at(4), 'D-501');
     await tester.pump();
     await tester.tap(find.text(AppStrings.btnSave).first);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
     await tester.pumpAndSettle();
 
     // Row 1 unsaved draft must still be preserved!
     expect(tester.widget<TextField>(listFields.at(11 + 4)).controller?.text, 'D-555');
+  });
+
+  test('ProductionState remembers latest Heads & Rate separately by Khata, Machine, and Day/Night shift', () async {
+    final state = ProductionState();
+    await state.initialize();
+
+    final prevDate = DateTime(2030, 7, 10);
+    final nextDate = DateTime(2030, 7, 11);
+
+    // Beads M-01 Day -> Heads 20, Rate 1.85
+    await state.saveEntry(ProductionEntry(
+      date: prevDate,
+      createdAt: prevDate,
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'RAJU',
+      totalStitch: 320000,
+      designNo: 'D-701',
+      heads: 20,
+      rate: 1.85,
+    ));
+
+    // Beads M-01 Night -> Heads 22, Rate 1.45
+    await state.saveEntry(ProductionEntry(
+      date: prevDate,
+      createdAt: prevDate,
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftNight,
+      operatorName: 'GOPAL',
+      totalStitch: 310000,
+      designNo: 'D-702',
+      heads: 22,
+      rate: 1.45,
+    ));
+
+    // Same M-01 in different Khata (400) -> Heads 28, Rate 2.10
+    await state.saveEntry(ProductionEntry(
+      date: prevDate,
+      createdAt: prevDate,
+      khataName: '400',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'CHANDAN',
+      totalStitch: 300000,
+      designNo: 'D-703',
+      heads: 28,
+      rate: 2.10,
+    ));
+
+    // Save a later Breakdown (Rate 0) on Beads M-01 Day -> must NOT erase remembered 1.85 rate
+    await state.saveEntry(ProductionEntry(
+      date: nextDate,
+      createdAt: nextDate,
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'NONE',
+      heads: 20,
+      rate: 0.0,
+      isBreakdown: true,
+    ));
+
+    final futureDate = DateTime(2030, 7, 12);
+    final beadsM1Day = state.rememberedDefaultsFor(khata: 'Beads', machineNo: 'M-01', shift: AppStrings.shiftDay, beforeOrOnDate: futureDate);
+    final beadsM1Night = state.rememberedDefaultsFor(khata: 'Beads', machineNo: 'M-01', shift: AppStrings.shiftNight, beforeOrOnDate: futureDate);
+    final k400M1Day = state.rememberedDefaultsFor(khata: '400', machineNo: 'M-01', shift: AppStrings.shiftDay, beforeOrOnDate: futureDate);
+
+    expect(beadsM1Day.heads, 20);
+    expect(beadsM1Day.rate, closeTo(1.85, 0.001));
+    expect(beadsM1Night.heads, 22);
+    expect(beadsM1Night.rate, closeTo(1.45, 0.001));
+    expect(k400M1Day.heads, 28);
+    expect(k400M1Day.rate, closeTo(2.10, 0.001));
+  });
+
+  testWidgets('BatchMatrixScreen & ProductionEntryDialog display and apply remembered Heads & Rate by Khata/Machine/Shift', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+    final day1 = DateTime(2030, 8, 1);
+    final day2 = DateTime(2030, 8, 2);
+
+    // Pick first Khata + M-01 cleanly
+    final sortedKhatas = state.activeKhatas.toList()..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    final firstKhata = sortedKhatas.first.name;
+    final firstMachine = state.machinesForKhata(firstKhata).first.machineNo;
+
+    await tester.runAsync(() async {
+      await state.saveEntry(ProductionEntry(
+        date: day1,
+        createdAt: day1,
+        khataName: firstKhata,
+        machineNo: firstMachine,
+        shift: AppStrings.shiftDay,
+        operatorName: 'RAJU',
+        totalStitch: 320000,
+        designNo: 'D-801',
+        heads: 19,
+        rate: 1.95,
+      ));
+      await state.saveEntry(ProductionEntry(
+        date: day1,
+        createdAt: day1,
+        khataName: firstKhata,
+        machineNo: firstMachine,
+        shift: AppStrings.shiftNight,
+        operatorName: 'GOPAL',
+        totalStitch: 320000,
+        designNo: 'D-802',
+        heads: 21,
+        rate: 1.55,
+      ));
+    });
+
+    // 1. Open BatchMatrixScreen on day2 -> Day row must show hints Heads: 19, Rate: 1.95
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(home: BatchMatrixScreen(initialDate: day2)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fields = find.descendant(of: find.byType(ListView).first, matching: find.byType(TextField));
+    expect(tester.widget<TextField>(fields.at(8)).decoration?.hintText, '19');
+    expect(tester.widget<TextField>(fields.at(9)).decoration?.hintText, '1.95');
+
+    // Switch to Night filter -> must show hints Heads: 21, Rate: 1.55
+    await tester.tap(find.widgetWithText(ChoiceChip, AppStrings.shiftNight));
+    await tester.pumpAndSettle();
+    final nightFields = find.descendant(of: find.byType(ListView).first, matching: find.byType(TextField));
+    expect(tester.widget<TextField>(nightFields.at(8)).decoration?.hintText, '21');
+    expect(tester.widget<TextField>(nightFields.at(9)).decoration?.hintText, '1.55');
+
+    // Save Night row leaving Heads & Rate blank -> saved DB entry must inherit Heads: 21, Rate: 1.55
+    await tester.enterText(nightFields.at(0), 'GOPAL');
+    await tester.enterText(nightFields.at(3), '300000');
+    await tester.enterText(nightFields.at(4), 'D-803');
+    await tester.pump();
+    final saveBtn = find.widgetWithText(ElevatedButton, AppStrings.btnSave).first;
+    await tester.ensureVisible(saveBtn);
+    await tester.runAsync(() async {
+      await tester.tap(saveBtn);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
+
+    final savedNight = state.entries.firstWhere((e) => e.designNo == 'D-803');
+    expect(savedNight.heads, 21);
+    expect(savedNight.rate, closeTo(1.55, 0.001));
+
+    // 2. Verify ProductionEntryDialog also switches Heads & Rate hints on Day <-> Night
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(
+          home: Scaffold(
+            body: ProductionEntryDialog(
+              initialDate: day2,
+              initialKhata: firstKhata,
+              initialMachine: firstMachine,
+              initialShift: AppStrings.shiftDay,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == '19'), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == '1.95'), findsOneWidget);
+
+    // Switch Shift from Day to Night in ProductionEntryDialog -> hints update to 21 and 1.55
+    await tester.tap(find.text(AppStrings.shiftDay).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppStrings.shiftNight).last);
+    await tester.pumpAndSettle();
+    expect(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == '21'), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == '1.55'), findsOneWidget);
   });
 }
 

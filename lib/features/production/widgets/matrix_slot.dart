@@ -8,7 +8,7 @@ class MatrixSlot {
   final String khata;
   final String machineNo;
   final String shift;
-  final int defaultHeads;
+  int defaultHeads;
   double defaultRate;
   ProductionEntry? saved;
 
@@ -99,9 +99,15 @@ class MatrixSlot {
           meterCtrl.text.trim().isNotEmpty ||
           isBreakdown);
 
-  void loadFromSaved(ProductionEntry? e, String autoOp, double defRate) {
+  void loadFromSaved(
+    ProductionEntry? e,
+    String autoOp,
+    double defRate, {
+    int? defHeads,
+  }) {
     suppressListeners = true;
-    defaultRate = defRate;
+    if (defHeads != null && defHeads > 0) defaultHeads = defHeads;
+    if (defRate > 0) defaultRate = defRate;
     try {
       saved = e;
       isEditingSaved = false;

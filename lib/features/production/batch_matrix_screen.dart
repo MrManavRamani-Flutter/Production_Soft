@@ -41,6 +41,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   final ValueNotifier<MatrixSlot?> _focusedSlot = ValueNotifier<MatrixSlot?>(null);
   bool _savingAll = false;
   String _mastersSignature = '';
+  String _entriesSignature = '';
   String? _conflictMessage;
   ProductionEntry? _conflictEntry;
   String? _highlightedSlotKey;
@@ -66,10 +67,16 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       _selectedKhata = AppStrings.allKhatas;
     }
     final sig = '${state.activeKhatas.map((k) => k.name).join(",")}|${state.activeMachines.map((m) => "${m.khataName}:${m.machineNo}:${m.headCapacity}:${m.defaultOperator}").join(",")}';
+    final entrySig = '${identityHashCode(state.entries)}|${state.entries.length}|${state.prefs.defaultRate}|${state.prefs.stitchDivider}|${state.prefs.stitchFormulaMode}';
     if (_mastersSignature.isNotEmpty && sig != _mastersSignature) {
       _buildSlots();
+    } else if (_entriesSignature.isNotEmpty && entrySig != _entriesSignature) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncFromProvider(preserveUnsaved: true);
+      });
     }
     _mastersSignature = sig;
+    _entriesSignature = entrySig;
   }
 
   @override
@@ -142,10 +149,10 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       slot.lastDesignText = currentText;
       final dno = currentText.trim();
       if (dno.isNotEmpty && (slot.saved == null || dno.toLowerCase() != slot.saved!.designNo.toLowerCase())) {
-        final match = state.latestForDesign(dno, khata: slot.khata, machineNo: slot.machineNo);
+        final match = state.latestForDesign(dno, khata: slot.khata, machineNo: slot.machineNo, shift: slot.shift);
         if (match != null) {
           slot.suppressListeners = true;
-          slot.rateCtrl.text = CalculationEngine.formatRate(match.rate);
+          if (match.rate > 0) slot.rateCtrl.text = CalculationEngine.formatRate(match.rate);
           if (match.itemType.isNotEmpty) slot.itemCtrl.text = match.itemType.toUpperCase();
           if (match.embTime.isNotEmpty && match.embTime != '00:00') slot.timeCtrl.text = match.embTime;
           slot.suppressListeners = false;
@@ -169,14 +176,26 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     }
     final targets = onlySlot != null ? [onlySlot] : _slots;
     for (final s in targets) {
+      final remembered = state.rememberedDefaultsFor(
+        khata: s.khata,
+        machineNo: s.machineNo,
+        shift: s.shift,
+        beforeOrOnDate: _selectedDate,
+        isSample: s.isSample,
+      );
       if (preserveUnsaved && s != onlySlot && !s.isLocked && (s.hasPendingInput || s.isEditingSaved)) {
+        s.defaultHeads = remembered.heads;
+        s.defaultRate = remembered.rate;
+        s.recalc(state);
+        s.tick.value++;
         continue;
       }
       final match = bySlotKey['$selectedIso|${s.keyId}'];
       s.loadFromSaved(
         match,
         state.autoOperatorFor(s.khata, s.machineNo),
-        state.prefs.defaultRate,
+        remembered.rate,
+        defHeads: remembered.heads,
       );
       s.tick.value++;
     }
@@ -301,7 +320,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
           _highlightedSlotKey = null;
         });
       }
-      _syncFromProvider(preserveUnsaved: true, onlySlot: slot);
+      _syncFromProvider(preserveUnsaved: true);
       if (showFeedback) {
         AppSnackBar.showSuccess(context, message: AppStrings.msgSaved);
         _focusNextUnlockedSlot(prevVisible, prevIdx, savedSlot: slot);

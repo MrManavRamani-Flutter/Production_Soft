@@ -63,6 +63,19 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
   late final TextEditingController _notesCtrl;
   final FocusNode _operatorFocus = FocusNode();
   int _defaultHeadsHint = 12;
+  double _defaultRateHint = 1.25;
+
+  void _refreshRememberedDefaults(ProductionState state) {
+    final remembered = state.rememberedDefaultsFor(
+      khata: _khata,
+      machineNo: _machineNo,
+      shift: _shift,
+      beforeOrOnDate: _date,
+      isSample: _isSample,
+    );
+    _defaultHeadsHint = remembered.heads;
+    _defaultRateHint = remembered.rate;
+  }
 
   @override
   void initState() {
@@ -88,8 +101,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     _isBreakdown = e?.isBreakdown ?? false;
     _isSample = e?.isSample ?? false;
 
-    final matchedM = machines.where((m) => m.machineNo == _machineNo).firstOrNull;
-    _defaultHeadsHint = matchedM?.headCapacity ?? state.prefs.defaultHeads;
+    _refreshRememberedDefaults(state);
     _operatorCtrl = TextEditingController(text: _operator);
     _frameCtrl = TextEditingController(text: e?.frame ?? '');
     _tBreakCtrl = TextEditingController(text: e != null && e.threadBreakCount > 0 ? '${e.threadBreakCount}' : '');
@@ -122,7 +134,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
       _headsCtrl.text.trim().isEmpty ? _defaultHeadsHint : (int.tryParse(_headsCtrl.text.trim()) ?? 0);
 
   double _effectiveRate(ProductionState state) =>
-      _rateCtrl.text.trim().isEmpty ? state.prefs.defaultRate : (double.tryParse(_rateCtrl.text.trim()) ?? 0.0);
+      _rateCtrl.text.trim().isEmpty ? _defaultRateHint : (double.tryParse(_rateCtrl.text.trim()) ?? 0.0);
 
   CalculationResult _preview(ProductionState state) {
     return CalculationEngine.calculate(
@@ -349,7 +361,12 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                           value: _date,
                           prefs: prefs,
                           onChanged: (picked) {
-                            if (picked != null && mounted) setState(() => _date = picked);
+                            if (picked != null && mounted) {
+                              setState(() {
+                                _date = picked;
+                                _refreshRememberedDefaults(state);
+                              });
+                            }
                           },
                         ),
                       ],
@@ -370,14 +387,14 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                           if (ms.isEmpty) {
                             _machineNo = '';
                             _defaultHeadsHint = state.prefs.defaultHeads;
+                            _defaultRateHint = state.prefs.defaultRate;
                             _operator = '';
                             _operatorCtrl.clear();
                           } else {
                             if (!ms.any((m) => m.machineNo == _machineNo)) {
                               _machineNo = ms.first.machineNo;
                             }
-                            final chosen = ms.firstWhere((m) => m.machineNo == _machineNo);
-                            _defaultHeadsHint = chosen.headCapacity;
+                            _refreshRememberedDefaults(state);
                             _operator = state.autoOperatorFor(v, _machineNo);
                             _operatorCtrl.text = _operator;
                           }
@@ -394,10 +411,9 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                       items: machineNos.map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
                       onChanged: (v) {
                         if (v == null) return;
-                        final mObj = machineObjs.where((m) => m.machineNo == v).firstOrNull;
                         setState(() {
                           _machineNo = v;
-                          if (mObj != null) _defaultHeadsHint = mObj.headCapacity;
+                          _refreshRememberedDefaults(state);
                           _operator = state.autoOperatorFor(_khata, v);
                           _operatorCtrl.text = _operator;
                         });
@@ -414,7 +430,10 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                         DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
                         DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
                       ],
-                      onChanged: (v) => setState(() => _shift = v ?? _shift),
+                      onChanged: (v) => setState(() {
+                        _shift = v ?? _shift;
+                        _refreshRememberedDefaults(state);
+                      }),
                     ),
                   ),
                 ],
@@ -468,9 +487,9 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                       enabled: !_isBreakdown,
                       uppercase: true,
                       onChanged: (val) {
-                        final match = state.latestForDesign(val, khata: _khata, machineNo: _machineNo);
+                        final match = state.latestForDesign(val, khata: _khata, machineNo: _machineNo, shift: _shift);
                         if (match != null && widget.existing == null) {
-                          _rateCtrl.text = CalculationEngine.formatRate(match.rate);
+                          if (match.rate > 0) _rateCtrl.text = CalculationEngine.formatRate(match.rate);
                           if (match.itemType.isNotEmpty) {
                             _itemType = items.firstWhere(
                               (x) => x.toUpperCase() == match.itemType.toUpperCase(),
@@ -540,7 +559,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                     child: AppTextField(
                       label: AppStrings.colRate,
                       controller: _rateCtrl,
-                      hintText: CalculationEngine.formatRate(prefs.defaultRate),
+                      hintText: CalculationEngine.formatRate(_defaultRateHint),
                       prefs: prefs,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       onChanged: (_) => setState(() {}),
@@ -611,9 +630,18 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                   ),
                   InkWell(
                     borderRadius: BorderRadius.circular(prefs.borderRadius),
-                    onTap: () => setState(() => _isSample = !_isSample),
+                    onTap: () => setState(() {
+                      _isSample = !_isSample;
+                      _refreshRememberedDefaults(state);
+                    }),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Checkbox(value: _isSample, onChanged: (v) => setState(() => _isSample = v ?? false)),
+                      Checkbox(
+                        value: _isSample,
+                        onChanged: (v) => setState(() {
+                          _isSample = v ?? false;
+                          _refreshRememberedDefaults(state);
+                        }),
+                      ),
                       const Text('Sample (Exclude from Real Prod.)'),
                       const SizedBox(width: 6),
                     ]),

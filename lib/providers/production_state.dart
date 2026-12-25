@@ -82,18 +82,114 @@ class ProductionState extends ChangeNotifier {
     return m?.defaultOperator ?? '';
   }
 
-  /// Auto-suggests latest rate, item, and time for a given [designNo] in [khata]/[machineNo].
+  /// Resolves remembered Heads & Rate for a given [khata], [machineNo], and [shift]
+  /// on or before [beforeOrOnDate], preferring exact `(khata, machineNo, shift)` matches
+  /// with non-breakdown positive values, then falling back cleanly through machine & shift history.
+  ({int heads, double rate}) rememberedDefaultsFor({
+    required String khata,
+    required String machineNo,
+    required String shift,
+    DateTime? beforeOrOnDate,
+    bool isSample = false,
+  }) {
+    final kTarget = khata.trim().toLowerCase();
+    final mTarget = machineNo.trim().toUpperCase();
+    final sTarget = shift.trim().toLowerCase();
+    final cutoff = beforeOrOnDate != null ? DateParseUtils.dateOnly(beforeOrOnDate) : null;
+
+    final machineObj = activeMachines
+            .where((x) => x.khataName.trim().toLowerCase() == kTarget && x.machineNo.trim().toUpperCase() == mTarget)
+            .firstOrNull ??
+        machines
+            .where((x) => x.khataName.trim().toLowerCase() == kTarget && x.machineNo.trim().toUpperCase() == mTarget)
+            .firstOrNull;
+
+    T? findMetric<T>(
+      bool Function(ProductionEntry e) scope,
+      T? Function(ProductionEntry e) selector,
+    ) {
+      for (final strictDate in [if (cutoff != null) true, false]) {
+        for (final nonBreakdownOnly in [true, false]) {
+          for (final matchSampleOnly in [true, false]) {
+            for (final e in _entries) {
+              if (nonBreakdownOnly && e.isBreakdown) continue;
+              if (matchSampleOnly && e.isSample != isSample) continue;
+              if (strictDate && cutoff != null && DateParseUtils.dateOnly(e.date).isAfter(cutoff)) continue;
+              if (!scope(e)) continue;
+              final val = selector(e);
+              if (val != null) return val;
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    int? headsOf(ProductionEntry e) => e.heads > 0 ? e.heads : null;
+    double? rateOf(ProductionEntry e) => e.rate > 0 ? e.rate : null;
+
+    bool sameKhataMachineShift(ProductionEntry e) =>
+        e.khataName.trim().toLowerCase() == kTarget &&
+        e.machineNo.trim().toUpperCase() == mTarget &&
+        e.shift.trim().toLowerCase() == sTarget;
+
+    bool sameKhataMachine(ProductionEntry e) =>
+        e.khataName.trim().toLowerCase() == kTarget &&
+        e.machineNo.trim().toUpperCase() == mTarget;
+
+    bool sameKhataShift(ProductionEntry e) =>
+        e.khataName.trim().toLowerCase() == kTarget &&
+        e.shift.trim().toLowerCase() == sTarget;
+
+    bool sameKhata(ProductionEntry e) => e.khataName.trim().toLowerCase() == kTarget;
+
+    final resolvedHeads = findMetric(sameKhataMachineShift, headsOf) ??
+        findMetric(sameKhataMachine, headsOf) ??
+        machineObj?.headCapacity ??
+        _prefs.defaultHeads;
+
+    final resolvedRate = findMetric(sameKhataMachineShift, rateOf) ??
+        findMetric(sameKhataMachine, rateOf) ??
+        findMetric(sameKhataShift, rateOf) ??
+        findMetric(sameKhata, rateOf) ??
+        _prefs.defaultRate;
+
+    return (heads: resolvedHeads, rate: resolvedRate);
+  }
+
+  /// Auto-suggests latest rate, item, and time for a given [designNo] in [khata]/[machineNo]/[shift].
   ProductionEntry? latestForDesign(
     String designNo, {
     required String khata,
     required String machineNo,
+    String? shift,
   }) {
     final d = designNo.trim().toLowerCase();
     if (d.isEmpty) return null;
+    final kTarget = khata.trim().toLowerCase();
+    final mTarget = machineNo.trim().toUpperCase();
+    final sTarget = shift?.trim().toLowerCase();
+
+    if (sTarget != null && sTarget.isNotEmpty) {
+      for (final e in _entries) {
+        if (e.designNo.trim().toLowerCase() == d &&
+            e.khataName.trim().toLowerCase() == kTarget &&
+            e.machineNo.trim().toUpperCase() == mTarget &&
+            e.shift.trim().toLowerCase() == sTarget) {
+          return e;
+        }
+      }
+    }
     for (final e in _entries) {
       if (e.designNo.trim().toLowerCase() == d &&
-          e.khataName.trim().toLowerCase() == khata.trim().toLowerCase() &&
-          e.machineNo.trim().toUpperCase() == machineNo.trim().toUpperCase()) {
+          e.khataName.trim().toLowerCase() == kTarget &&
+          e.machineNo.trim().toUpperCase() == mTarget) {
+        return e;
+      }
+    }
+    for (final e in _entries) {
+      if (e.designNo.trim().toLowerCase() == d &&
+          e.khataName.trim().toLowerCase() == kTarget) {
         return e;
       }
     }

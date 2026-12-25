@@ -267,8 +267,8 @@ class MatrixSlotRow extends StatelessWidget {
                   ),
                 ),
                 _gridField(context, rowIdx, 7, slot.meterCtrl, slot.focusNodes[7], 5, enabled: !locked && !slot.isBreakdown && slot.isMeter, decimalOnly: true, prefs: prefs, hint: 'MTR'),
-                _gridField(context, rowIdx, 8, slot.headsCtrl, slot.focusNodes[8], 4, enabled: !locked, digitsOnly: true, prefs: prefs, hint: '${slot.defaultHeads}'),
-                _gridField(context, rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 5, enabled: !locked, decimalOnly: true, prefs: prefs, hint: CalculationEngine.formatRate(slot.defaultRate)),
+                _gridField(context, rowIdx, 8, slot.headsCtrl, slot.focusNodes[8], 4, enabled: !locked, digitsOnly: true, prefs: prefs, hint: '${slot.defaultHeads}', hintAlpha: 0.72),
+                _gridField(context, rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 5, enabled: !locked, decimalOnly: true, prefs: prefs, hint: CalculationEngine.formatRate(slot.defaultRate), hintAlpha: 0.72),
                 Expanded(
                   flex: 7,
                   child: ValueListenableBuilder<double>(
@@ -418,10 +418,17 @@ class MatrixSlotRow extends StatelessWidget {
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 22, minHeight: 24),
                     onPressed: () {
+                      final remembered = state.rememberedDefaultsFor(
+                        khata: slot.khata,
+                        machineNo: slot.machineNo,
+                        shift: slot.shift,
+                        isSample: slot.isSample,
+                      );
                       slot.loadFromSaved(
                         slot.saved,
                         state.autoOperatorFor(slot.khata, slot.machineNo),
-                        state.prefs.defaultRate,
+                        remembered.rate,
+                        defHeads: remembered.heads,
                       );
                       slot.tick.value++;
                       totalsTick.value++;
@@ -453,6 +460,7 @@ class MatrixSlotRow extends StatelessWidget {
     required bool enabled,
     required AppPreferences prefs,
     String? hint,
+    double hintAlpha = 0.55,
     bool digitsOnly = false,
     bool decimalOnly = false,
     bool uppercase = false,
@@ -497,7 +505,7 @@ class MatrixSlotRow extends StatelessWidget {
               hintText: hint,
               hintStyle: TextStyle(
                 fontSize: AppTheme.scaled(10.5, prefs),
-                color: AppTheme.textSecondary(context, prefs).withValues(alpha: enabled ? 0.55 : 0.28),
+                color: AppTheme.textSecondary(context, prefs).withValues(alpha: enabled ? hintAlpha : 0.28),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: radius,
