@@ -17,6 +17,7 @@ import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 import '../masters/operator_detail_screen.dart';
 import 'widgets/rankings_filter_bar.dart';
+import 'widgets/rankings_summary_tables.dart';
 
 /// Dedicated Rankings & Operator Attendance screen with single clean Rank column,
 /// user-selectable ranking calculation modes, customizable columns, and live PDF preview.
@@ -44,12 +45,15 @@ class _RankingsScreenState extends State<RankingsScreen> {
   int? _selectedRowIndex;
   RankingCalcMode _calcMode = RankingCalcMode.totalStitch;
   PerformanceTier? _perfFilter;
-  bool _khataWiseSeparate = false;
+  bool _machineWiseOperators = false;
+  String _groupBy = 'none'; // 'none' | 'khata' | 'machine'
 
   static const List<RankingColumnSpec> _operatorCols = [
     RankingColumnSpec(id: 'rank', label: 'Rank', flex: 2, centerAlign: true, locked: true),
     RankingColumnSpec(id: 'perf', label: 'Perf', flex: 2, centerAlign: true),
     RankingColumnSpec(id: 'operator', label: 'Operator', flex: 5, locked: true),
+    RankingColumnSpec(id: 'khata', label: 'Khata', flex: 3, centerAlign: true),
+    RankingColumnSpec(id: 'machine', label: 'M.No', flex: 4, centerAlign: true),
     RankingColumnSpec(id: 'working_days', label: 'Working Days', flex: 3, centerAlign: true),
     RankingColumnSpec(id: 'day', label: 'Day', flex: 2, centerAlign: true),
     RankingColumnSpec(id: 'night', label: 'Night', flex: 2, centerAlign: true),
@@ -73,6 +77,10 @@ class _RankingsScreenState extends State<RankingsScreen> {
     _enabledOpCols = Set<String>.from(
       saved.isNotEmpty ? saved : AppPreferences.defaultRankingFields,
     );
+    // Upgrade legacy saved lists that predate Khata & M.No columns so machines are visible immediately.
+    if (saved.isNotEmpty && !saved.contains('machine')) {
+      _enabledOpCols.addAll(['khata', 'machine']);
+    }
   }
 
   @override
@@ -135,6 +143,34 @@ class _RankingsScreenState extends State<RankingsScreen> {
     }).toList();
   }
 
+  Map<String, List<String>> _scopedOperatorMachines(ProductionState state) {
+    final out = <String, List<String>>{};
+    for (final o in state.activeOperators) {
+      if (_operatorFilter != AppStrings.allOperators &&
+          o.name.trim().toUpperCase() != _operatorFilter.trim().toUpperCase()) {
+        continue;
+      }
+      final list = o.assignedMachines.where((raw) {
+        final parts = raw.split('::');
+        if (parts.length != 2) return false;
+        if (_machineFilter != AppStrings.allMachines) {
+          final mParts = _machineFilter.split('::');
+          if (mParts.length == 2) {
+            return parts[0].trim().toLowerCase() == mParts[0].trim().toLowerCase() &&
+                parts[1].trim().toUpperCase() == mParts[1].trim().toUpperCase();
+          }
+          return parts[1].trim().toUpperCase() == _machineFilter.trim().toUpperCase();
+        }
+        if (_khataFilter != AppStrings.allKhatas) {
+          return parts[0].trim().toLowerCase() == _khataFilter.trim().toLowerCase();
+        }
+        return true;
+      }).toList();
+      out[o.name.trim().toUpperCase()] = list;
+    }
+    return out;
+  }
+
   void _resetFilters() {
     setState(() {
       _khataFilter = AppStrings.allKhatas;
@@ -143,7 +179,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
       _operatorFilter = AppStrings.allOperators;
       _sampleFilter = 'Real';
       _perfFilter = null;
-      _khataWiseSeparate = false;
+      _machineWiseOperators = false;
+      _groupBy = 'none';
       _singleDate = null;
       _fromDate = null;
       _toDate = null;
@@ -160,7 +197,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
       if (_operatorFilter != AppStrings.allOperators) 'Operator: $_operatorFilter',
       'Type: $_sampleFilter',
       if (_perfFilter != null) 'Perf: ${_perfFilter!.filterLabel}',
-      if (_khataWiseSeparate && _tab == 0) 'Khata-wise',
+      if (_tab == 0 && _machineWiseOperators) 'Mode: Op + Machine',
+      if (_tab == 0 && _groupBy != 'none') 'Group: ${_groupBy == 'khata' ? 'Khata-wise' : 'Machine-wise'}',
       if (_singleDateMode && _singleDate != null) 'Date: ${DateParseUtils.formatDmy(_singleDate!)}',
       if (!_singleDateMode && (_fromDate != null || _toDate != null))
         'Date: ${_fromDate != null ? DateParseUtils.formatDmy(_fromDate!) : '...'}–${_toDate != null ? DateParseUtils.formatDmy(_toDate!) : '...'}',
@@ -241,42 +279,57 @@ class _RankingsScreenState extends State<RankingsScreen> {
     );
   }
 
+  List<RankingColumnSpec> _activeOperatorCols({bool forMachineGroup = false, bool forKhataGroup = false}) {
+    return _operatorCols.where((c) {
+      if (forMachineGroup && (c.id == 'machine' || c.id == 'khata')) return false;
+      if (forKhataGroup && c.id == 'khata') return false;
+      if (_machineWiseOperators && (c.id == 'machine' || c.id == 'khata')) return true;
+      return _enabledOpCols.contains(c.id);
+    }).toList();
+  }
+
   void _openPdfPreview(ProductionAnalyticsReport report, List<ProductionEntry> filteredEntries, AppPreferences prefs) {
     final fmt = NumberFormat.decimalPattern('en_IN');
     final amtFmt = NumberFormat('#,##,##0.00');
-    final activeCols = _operatorCols.where((c) => _enabledOpCols.contains(c.id)).toList();
+    final activeCols = _activeOperatorCols(
+      forMachineGroup: _tab == 0 && _groupBy == 'machine',
+      forKhataGroup: _tab == 0 && _groupBy == 'khata',
+    );
 
     late final String title;
     late final List<String> headers;
     late final List<bool> rightAligns;
-    late final List<List<String>> pdfRows;
+    List<List<String>> pdfRows = const [];
+    List<({String title, List<List<String>> rows})>? pdfSections;
 
     switch (_tab) {
       case 0:
-        if (_khataWiseSeparate) {
-          title = 'Operator Rankings (Khata-wise)';
-          headers = ['Khata', ...activeCols.map((c) => c.label)];
-          rightAligns = [false, ...activeCols.map((c) => c.rightAlign)];
-          final byKhata = <String, List<ProductionEntry>>{};
-          for (final e in filteredEntries) {
-            byKhata.putIfAbsent(e.khataName, () => []).add(e);
-          }
-          pdfRows = [];
-          for (final entry in byKhata.entries) {
-            final kReport = ProductionAnalytics.analyze(entry.value, sampleMode: _sampleFilter);
-            final kOps = _applyOpFilters(kReport.operatorRanks, prefs.lowStitchThreshold);
-            for (int i = 0; i < kOps.length; i++) {
-              pdfRows.add([
-                entry.key,
-                ...activeCols.map((c) => _opCellValue(kOps[i], i + 1, c.id, fmt, amtFmt, prefs.lowStitchThreshold, forPdf: true)),
-              ]);
-            }
-          }
+        headers = activeCols.map((c) => c.label).toList();
+        rightAligns = activeCols.map((c) => c.rightAlign).toList();
+        if (_groupBy != 'none') {
+          final isMachineGroup = _groupBy == 'machine';
+          title = isMachineGroup
+              ? 'Operator Rankings (Machine-wise)'
+              : (_machineWiseOperators ? 'Operator Rankings (Khata-wise • Op + M.No)' : 'Operator Rankings (Khata-wise)');
+          final groups = _buildGroupedOperatorList(filteredEntries, prefs);
+          pdfSections = [
+            for (final g in groups)
+              (
+                title: '${g.label} (${g.ops.length})',
+                rows: [
+                  for (int i = 0; i < g.ops.length; i++)
+                    activeCols
+                        .map((c) => _opCellValue(g.ops[i], i + 1, c.id, fmt, amtFmt, prefs.lowStitchThreshold, forPdf: true))
+                        .toList(),
+                ],
+              ),
+          ];
         } else {
-          title = 'Operator Rankings & Attendance';
-          final sorted = _applyOpFilters(report.operatorRanks, prefs.lowStitchThreshold);
-          headers = activeCols.map((c) => c.label).toList();
-          rightAligns = activeCols.map((c) => c.rightAlign).toList();
+          title = _machineWiseOperators
+              ? 'Machine-wise Operator Rankings (Op + M.No)'
+              : 'Operator Rankings & Attendance';
+          final source = _machineWiseOperators ? report.machineOperatorRanks : report.operatorRanks;
+          final sorted = _applyOpFilters(source, prefs.lowStitchThreshold);
           pdfRows = [
             for (int i = 0; i < sorted.length; i++)
               activeCols.map((c) => _opCellValue(sorted[i], i + 1, c.id, fmt, amtFmt, prefs.lowStitchThreshold, forPdf: true)).toList(),
@@ -347,6 +400,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                     headers: headers,
                     rows: pdfRows,
                     rightAligns: rightAligns,
+                    sections: pdfSections,
                   ),
                 ),
               ),
@@ -380,6 +434,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
       'rank' => '#$displayRank',
       'perf' => PerformanceClassifier.classify(r.avgStitchPerDay, lowThreshold).shortLabel,
       'operator' => r.operatorName,
+      'khata' => r.khataName.isEmpty ? '-' : r.khataName,
+      'machine' => r.machineNo.isEmpty ? '-' : r.machineNo,
       'working_days' => '${r.presentDays}',
       'day' => '${r.dayShifts}',
       'night' => '${r.nightShifts}',
@@ -421,9 +477,11 @@ class _RankingsScreenState extends State<RankingsScreen> {
     final report = ProductionAnalytics.analyze(
       rows,
       knownOperators: _scopedKnownOperators(state),
+      knownOperatorMachines: _scopedOperatorMachines(state),
       sampleMode: _sampleFilter,
     );
-    final sortedOps = _applyOpFilters(report.operatorRanks, prefs.lowStitchThreshold);
+    final baseOpList = _machineWiseOperators ? report.machineOperatorRanks : report.operatorRanks;
+    final sortedOps = _applyOpFilters(baseOpList, prefs.lowStitchThreshold);
     final fmt = NumberFormat.decimalPattern('en_IN');
 
     final activeCount = switch (_tab) {
@@ -450,7 +508,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
           if (ev is! KeyDownEvent || _searchFocus.hasFocus) return KeyEventResult.ignored;
           if (ev.logicalKey == LogicalKeyboardKey.arrowDown &&
               activeCount > 0 &&
-              !(_tab == 0 && _khataWiseSeparate)) {
+              !(_tab == 0 && _groupBy != 'none')) {
             final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, activeCount - 1);
             setState(() => _selectedRowIndex = next);
             ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
@@ -458,7 +516,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
           }
           if (ev.logicalKey == LogicalKeyboardKey.arrowUp &&
               activeCount > 0 &&
-              !(_tab == 0 && _khataWiseSeparate)) {
+              !(_tab == 0 && _groupBy != 'none')) {
             final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, activeCount - 1);
             setState(() => _selectedRowIndex = next);
             ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
@@ -466,7 +524,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
           }
           if ((ev.logicalKey == LogicalKeyboardKey.enter || ev.logicalKey == LogicalKeyboardKey.numpadEnter) &&
               _tab == 0 &&
-              !_khataWiseSeparate &&
+              _groupBy == 'none' &&
               _selectedRowIndex != null &&
               _selectedRowIndex! < sortedOps.length) {
             final focused = FocusManager.instance.primaryFocus?.context?.widget;
@@ -506,7 +564,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
             sampleFilter: _sampleFilter,
             calcMode: _calcMode,
             perfFilter: _perfFilter,
-            khataWiseSeparate: _khataWiseSeparate,
+            machineWiseOperators: _machineWiseOperators,
+            groupBy: _groupBy,
             singleDateMode: _singleDateMode,
             singleDate: _singleDate,
             fromDate: _fromDate,
@@ -543,8 +602,12 @@ class _RankingsScreenState extends State<RankingsScreen> {
               _perfFilter = v;
               _selectedRowIndex = null;
             }),
-            onKhataWiseChanged: (v) => setState(() {
-              _khataWiseSeparate = v;
+            onMachineWiseChanged: (v) => setState(() {
+              _machineWiseOperators = v;
+              _selectedRowIndex = null;
+            }),
+            onGroupByChanged: (v) => setState(() {
+              _groupBy = v;
               _selectedRowIndex = null;
             }),
             onSingleDateModeChanged: (v) => setState(() {
@@ -584,13 +647,16 @@ class _RankingsScreenState extends State<RankingsScreen> {
                 AppKpiChip('Period: ${report.periodLabel}', accent),
                 AppKpiChip('Overall Avg Stitch: ${fmt.format(report.overallAvgStitch.round())}', AppTheme.infoBlue),
                 if (sortedOps.isNotEmpty)
-                  AppKpiChip('#1 (${_calcMode.label}): ${sortedOps.first.operatorName}', AppTheme.warningAmber),
+                  AppKpiChip(
+                    '#1 (${_calcMode.label}): ${sortedOps.first.operatorName}${_machineWiseOperators ? ' (${sortedOps.first.khataName} • ${sortedOps.first.machineNo})' : ''}',
+                    AppTheme.warningAmber,
+                  ),
                 if (report.khataRanks.isNotEmpty)
                   AppKpiChip('#1 Khata: ${report.khataRanks.first.khataName}', AppTheme.successGreen),
                 const SizedBox(width: 8),
                 SegmentedButton<int>(
                   segments: [
-                    ButtonSegment(value: 0, label: Text('Operators (${sortedOps.length})')),
+                    ButtonSegment(value: 0, label: Text('${_machineWiseOperators ? 'Op + M.No' : 'Operators'} (${sortedOps.length})')),
                     const ButtonSegment(value: 1, label: Text('Day vs Night')),
                     ButtonSegment(value: 2, label: Text('Khatas (${report.khataRanks.length})')),
                     ButtonSegment(value: 3, label: Text('Machines (${report.machineRanks.length})')),
@@ -642,12 +708,36 @@ class _RankingsScreenState extends State<RankingsScreen> {
                 borderRadius: BorderRadius.circular(prefs.borderRadius),
               ),
               child: switch (_tab) {
-                0 => _khataWiseSeparate
-                    ? _buildKhataWiseOperatorTables(context, rows, prefs, border, accent)
+                0 => _groupBy != 'none'
+                    ? _buildGroupedOperatorTables(context, rows, prefs, border, accent)
                     : _buildOperatorTable(context, sortedOps, prefs, border, accent),
-                1 => _buildShiftTable(context, report.shiftRanks, prefs, border, accent),
-                2 => _buildKhataTable(context, report.khataRanks, prefs, border, accent),
-                _ => _buildMachineTable(context, report.machineRanks, prefs, border, accent),
+                1 => RankingsShiftTable(
+                    rows: report.shiftRanks,
+                    prefs: prefs,
+                    border: border,
+                    accent: accent,
+                    scrollController: _tableScroll,
+                    selectedRowIndex: _selectedRowIndex,
+                    onSelectRow: (i) => setState(() => _selectedRowIndex = i),
+                  ),
+                2 => RankingsKhataTable(
+                    rows: report.khataRanks,
+                    prefs: prefs,
+                    border: border,
+                    accent: accent,
+                    scrollController: _tableScroll,
+                    selectedRowIndex: _selectedRowIndex,
+                    onSelectRow: (i) => setState(() => _selectedRowIndex = i),
+                  ),
+                _ => RankingsMachineTable(
+                    rows: report.machineRanks,
+                    prefs: prefs,
+                    border: border,
+                    accent: accent,
+                    scrollController: _tableScroll,
+                    selectedRowIndex: _selectedRowIndex,
+                    onSelectRow: (i) => setState(() => _selectedRowIndex = i),
+                  ),
               },
             ),
           ),
@@ -657,17 +747,33 @@ class _RankingsScreenState extends State<RankingsScreen> {
     );
   }
 
-  Widget _buildKhataWiseOperatorTables(BuildContext context, List<ProductionEntry> entries, AppPreferences prefs, Color border, Color accent) {
-    final byKhata = <String, List<ProductionEntry>>{};
+  List<({String label, List<OperatorAttendanceRank> ops})> _buildGroupedOperatorList(
+    List<ProductionEntry> entries,
+    AppPreferences prefs,
+  ) {
+    final byGroup = <String, List<ProductionEntry>>{};
+    final isMachineGroup = _groupBy == 'machine';
     for (final e in entries) {
-      byKhata.putIfAbsent(e.khataName, () => []).add(e);
+      final key = isMachineGroup
+          ? '${e.khataName.trim()} • ${e.machineNo.trim().toUpperCase()}'
+          : e.khataName.trim();
+      byGroup.putIfAbsent(key, () => []).add(e);
     }
-    final groups = <({String khata, List<OperatorAttendanceRank> ops})>[];
-    for (final entry in byKhata.entries) {
-      final kReport = ProductionAnalytics.analyze(entry.value, sampleMode: _sampleFilter);
-      final kOps = _applyOpFilters(kReport.operatorRanks, prefs.lowStitchThreshold);
-      if (kOps.isNotEmpty) groups.add((khata: entry.key, ops: kOps));
+    final keys = byGroup.keys.toList();
+    if (isMachineGroup) keys.sort();
+    final groups = <({String label, List<OperatorAttendanceRank> ops})>[];
+    for (final key in keys) {
+      final kReport = ProductionAnalytics.analyze(byGroup[key]!, sampleMode: _sampleFilter);
+      final src = _machineWiseOperators ? kReport.machineOperatorRanks : kReport.operatorRanks;
+      final kOps = _applyOpFilters(src, prefs.lowStitchThreshold);
+      if (kOps.isNotEmpty) groups.add((label: key, ops: kOps));
     }
+    return groups;
+  }
+
+  Widget _buildGroupedOperatorTables(BuildContext context, List<ProductionEntry> entries, AppPreferences prefs, Color border, Color accent) {
+    final isMachineGroup = _groupBy == 'machine';
+    final groups = _buildGroupedOperatorList(entries, prefs);
     if (groups.isEmpty) {
       return const Center(child: Text('No operator data for active filters.'));
     }
@@ -688,13 +794,21 @@ class _RankingsScreenState extends State<RankingsScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 color: accent.withValues(alpha: 0.12),
                 child: Text(
-                  '${g.khata} (${g.ops.length} operators)',
+                  '${g.label} (${g.ops.length} ${_machineWiseOperators || !isMachineGroup ? 'entries' : 'operators'})',
                   style: TextStyle(fontWeight: FontWeight.bold, color: accent, fontSize: 13),
                 ),
               ),
               SizedBox(
                 height: (g.ops.length * AppTheme.rowHeight(prefs)) + AppTheme.rowHeight(prefs) + 4,
-                child: _buildOperatorTable(context, g.ops, prefs, border, accent),
+                child: _buildOperatorTable(
+                  context,
+                  g.ops,
+                  prefs,
+                  border,
+                  accent,
+                  forMachineGroup: isMachineGroup,
+                  forKhataGroup: _groupBy == 'khata',
+                ),
               ),
             ],
           ),
@@ -703,10 +817,18 @@ class _RankingsScreenState extends State<RankingsScreen> {
     );
   }
 
-  Widget _buildOperatorTable(BuildContext context, List<OperatorAttendanceRank> rows, AppPreferences prefs, Color border, Color accent) {
+  Widget _buildOperatorTable(
+    BuildContext context,
+    List<OperatorAttendanceRank> rows,
+    AppPreferences prefs,
+    Color border,
+    Color accent, {
+    bool forMachineGroup = false,
+    bool forKhataGroup = false,
+  }) {
     final fmt = NumberFormat.decimalPattern('en_IN');
     final amtFmt = NumberFormat('#,##,##0.00');
-    final activeCols = _operatorCols.where((c) => _enabledOpCols.contains(c.id)).toList();
+    final activeCols = _activeOperatorCols(forMachineGroup: forMachineGroup, forKhataGroup: forKhataGroup);
 
     return Column(
       children: [
@@ -721,7 +843,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
           child: rows.isEmpty
               ? const Center(child: Text('No operator data for active filters.'))
               : ListView.builder(
-                  controller: _khataWiseSeparate ? null : _tableScroll,
+                  controller: _groupBy != 'none' ? null : _tableScroll,
                   itemExtent: AppTheme.rowHeight(prefs),
                   itemCount: rows.length,
                   itemBuilder: (_, i) {
@@ -732,9 +854,9 @@ class _RankingsScreenState extends State<RankingsScreen> {
                       index: i,
                       prefs: prefs,
                       border: border,
-                      selected: !_khataWiseSeparate && _selectedRowIndex == i,
+                      selected: _groupBy == 'none' && _selectedRowIndex == i,
                       onTap: () {
-                        if (!_khataWiseSeparate) setState(() => _selectedRowIndex = i);
+                        if (_groupBy == 'none') setState(() => _selectedRowIndex = i);
                         Navigator.of(context).push(
                           MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: r.operatorName)),
                         );
@@ -745,6 +867,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                         if (c.id == 'rank' && displayRank <= 3) color = AppTheme.warningAmber;
                         if (c.id == 'perf') color = tier.color;
                         if (c.id == 'operator' || c.id == 'working_days') color = AppTheme.infoBlue;
+                        if (c.id == 'machine') color = accent;
                         if (c.id == 'off' && r.offCount > 0) color = AppTheme.dangerRed;
                         if (c.id == 'stitch_day') color = tier.color;
                         if (c.id == 'total_amount') color = AppTheme.successGreen;
@@ -753,160 +876,12 @@ class _RankingsScreenState extends State<RankingsScreen> {
                           c.flex,
                           align: c.rightAlign ? TextAlign.right : (c.centerAlign ? TextAlign.center : TextAlign.left),
                           color: color,
+                          weight: c.id == 'machine' ? FontWeight.w600 : null,
                         );
                       }).toList(),
                     );
                   },
                 ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildShiftTable(BuildContext context, List<ShiftSummary> rows, AppPreferences prefs, Color border, Color accent) {
-    final fmt = NumberFormat.decimalPattern('en_IN');
-    return Column(
-      children: [
-        AppExcelHeader(
-          columns: const [
-            ExcelColumnDef('Rank', 2, TextAlign.center),
-            ExcelColumnDef('Shift', 3, TextAlign.left),
-            ExcelColumnDef('Entries', 3, TextAlign.center),
-            ExcelColumnDef('Off', 2, TextAlign.center),
-            ExcelColumnDef('Top Operator', 5, TextAlign.left),
-            ExcelColumnDef('Total Stitch', 4, TextAlign.right),
-            ExcelColumnDef('Avg Stitch', 4, TextAlign.right),
-            ExcelColumnDef('Total Amount', 4, TextAlign.right),
-          ],
-          prefs: prefs,
-          border: border,
-        ),
-        Expanded(
-          child: rows.isEmpty
-              ? const Center(child: Text('No shift data for active filters.'))
-              : ListView.builder(
-            controller: _tableScroll,
-            itemExtent: AppTheme.rowHeight(prefs),
-            itemCount: rows.length,
-            itemBuilder: (_, i) {
-              final r = rows[i];
-              return AppExcelRow(
-                index: i,
-                prefs: prefs,
-                border: border,
-                selected: _selectedRowIndex == i,
-                onTap: () => setState(() => _selectedRowIndex = i),
-                cells: [
-                  ExcelCellData('#${r.rank}', 2, align: TextAlign.center, color: r.rank == 1 ? AppTheme.warningAmber : null),
-                  ExcelCellData(r.shift, 3, color: accent),
-                  ExcelCellData('${r.entries}', 3, align: TextAlign.center),
-                  ExcelCellData('${r.offCount}', 2, align: TextAlign.center, color: r.offCount > 0 ? AppTheme.dangerRed : null),
-                  ExcelCellData(r.topOperator, 5),
-                  ExcelCellData(fmt.format(r.totalStitch), 4, align: TextAlign.right),
-                  ExcelCellData(fmt.format(r.avgStitch.round()), 4, align: TextAlign.right),
-                  ExcelCellData('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, align: TextAlign.right, color: AppTheme.successGreen),
-                ],
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildKhataTable(BuildContext context, List<KhataRank> rows, AppPreferences prefs, Color border, Color accent) {
-    final fmt = NumberFormat.decimalPattern('en_IN');
-    return Column(
-      children: [
-        AppExcelHeader(
-          columns: const [
-            ExcelColumnDef('Rank', 2, TextAlign.center),
-            ExcelColumnDef('Khata', 5, TextAlign.left),
-            ExcelColumnDef('Entries', 3, TextAlign.center),
-            ExcelColumnDef('Off', 2, TextAlign.center),
-            ExcelColumnDef('Total Stitch', 4, TextAlign.right),
-            ExcelColumnDef('Avg Stitch', 4, TextAlign.right),
-            ExcelColumnDef('Total Amount', 4, TextAlign.right),
-          ],
-          prefs: prefs,
-          border: border,
-        ),
-        Expanded(
-          child: rows.isEmpty
-              ? const Center(child: Text('No Khata data for active filters.'))
-              : ListView.builder(
-            controller: _tableScroll,
-            itemExtent: AppTheme.rowHeight(prefs),
-            itemCount: rows.length,
-            itemBuilder: (_, i) {
-              final r = rows[i];
-              return AppExcelRow(
-                index: i,
-                prefs: prefs,
-                border: border,
-                selected: _selectedRowIndex == i,
-                onTap: () => setState(() => _selectedRowIndex = i),
-                cells: [
-                  ExcelCellData('#${r.rank}', 2, align: TextAlign.center, color: r.rank == 1 ? AppTheme.warningAmber : null),
-                  ExcelCellData(r.khataName, 5),
-                  ExcelCellData('${r.entries}', 3, align: TextAlign.center),
-                  ExcelCellData('${r.offCount}', 2, align: TextAlign.center, color: r.offCount > 0 ? AppTheme.dangerRed : null),
-                  ExcelCellData(fmt.format(r.totalStitch), 4, align: TextAlign.right),
-                  ExcelCellData(fmt.format(r.avgStitch.round()), 4, align: TextAlign.right),
-                  ExcelCellData('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, align: TextAlign.right, color: AppTheme.successGreen),
-                ],
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMachineTable(BuildContext context, List<MachineRank> rows, AppPreferences prefs, Color border, Color accent) {
-    final fmt = NumberFormat.decimalPattern('en_IN');
-    return Column(
-      children: [
-        AppExcelHeader(
-          columns: const [
-            ExcelColumnDef('Rank', 2, TextAlign.center),
-            ExcelColumnDef('Khata', 4, TextAlign.left),
-            ExcelColumnDef('M.No', 3, TextAlign.center),
-            ExcelColumnDef('Entries', 3, TextAlign.center),
-            ExcelColumnDef('Total Stitch', 4, TextAlign.right),
-            ExcelColumnDef('Avg Stitch', 4, TextAlign.right),
-            ExcelColumnDef('Total Amount', 4, TextAlign.right),
-          ],
-          prefs: prefs,
-          border: border,
-        ),
-        Expanded(
-          child: rows.isEmpty
-              ? const Center(child: Text('No machine data for active filters.'))
-              : ListView.builder(
-            controller: _tableScroll,
-            itemExtent: AppTheme.rowHeight(prefs),
-            itemCount: rows.length,
-            itemBuilder: (_, i) {
-              final r = rows[i];
-              return AppExcelRow(
-                index: i,
-                prefs: prefs,
-                border: border,
-                selected: _selectedRowIndex == i,
-                onTap: () => setState(() => _selectedRowIndex = i),
-                cells: [
-                  ExcelCellData('#${r.rank}', 2, align: TextAlign.center, color: r.rank <= 3 ? AppTheme.warningAmber : null),
-                  ExcelCellData(r.khataName, 4),
-                  ExcelCellData(r.machineNo, 3, align: TextAlign.center, color: accent),
-                  ExcelCellData('${r.entries}', 3, align: TextAlign.center),
-                  ExcelCellData(fmt.format(r.totalStitch), 4, align: TextAlign.right),
-                  ExcelCellData(fmt.format(r.avgStitch.round()), 4, align: TextAlign.right),
-                  ExcelCellData('₹${NumberFormat('#,##,##0.00').format(r.totalAmount)}', 4, align: TextAlign.right, color: AppTheme.successGreen),
-                ],
-              );
-            },
-          ),
         ),
       ],
     );

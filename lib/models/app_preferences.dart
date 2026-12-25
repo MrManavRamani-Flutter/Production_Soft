@@ -33,6 +33,8 @@ class AppPreferences {
     'rank',
     'perf',
     'operator',
+    'khata',
+    'machine',
     'working_days',
     'day',
     'night',

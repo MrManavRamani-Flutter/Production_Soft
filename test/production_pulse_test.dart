@@ -16,6 +16,7 @@ import 'package:production_pulse/core/widgets/app_dropdown.dart';
 import 'package:production_pulse/core/widgets/grid_autocomplete_cell.dart';
 import 'package:production_pulse/core/widgets/time_colon_formatter.dart';
 import 'package:production_pulse/core/widgets/upper_case_formatter.dart';
+import 'package:production_pulse/features/pdf_export/pdf_export_screen.dart';
 import 'package:production_pulse/features/production/batch_matrix_screen.dart';
 import 'package:production_pulse/features/production/production_entry_dialog.dart';
 import 'package:production_pulse/features/rankings/rankings_screen.dart';
@@ -1076,6 +1077,238 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == '21'), findsOneWidget);
     expect(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == '1.55'), findsOneWidget);
+  });
+
+  test('ProductionAnalytics computes machine-wise operator splits and combined M.No labels accurately', () {
+    final d1 = DateTime(2026, 12, 1);
+    final d2 = DateTime(2026, 12, 2);
+    final entries = [
+      // RAMU works M-01 on d1 and d2, plus M-02 on d1
+      ProductionEntry(
+        date: d1,
+        createdAt: d1,
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: AppStrings.shiftDay,
+        operatorName: 'RAMU',
+        totalStitch: 400000,
+        finalAmount: 500,
+      ),
+      ProductionEntry(
+        date: d2,
+        createdAt: d2,
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: AppStrings.shiftDay,
+        operatorName: 'RAMU',
+        totalStitch: 500000,
+        finalAmount: 625,
+      ),
+      ProductionEntry(
+        date: d1,
+        createdAt: d1,
+        khataName: 'Beads',
+        machineNo: 'M-02',
+        shift: AppStrings.shiftNight,
+        operatorName: 'RAMU',
+        totalStitch: 300000,
+        finalAmount: 375,
+      ),
+      // SHYAM works 400 M-05 on d1
+      ProductionEntry(
+        date: d1,
+        createdAt: d1,
+        khataName: '400',
+        machineNo: 'M-05',
+        shift: AppStrings.shiftDay,
+        operatorName: 'SHYAM',
+        totalStitch: 450000,
+        finalAmount: 560,
+      ),
+    ];
+
+    final report = ProductionAnalytics.analyze(
+      entries,
+      knownOperators: const ['RAMU', 'SHYAM'],
+      knownOperatorMachines: const {
+        'RAMU': ['Beads::M-01', 'Beads::M-02'],
+        'SHYAM': ['400::M-05'],
+      },
+    );
+
+    // Combined operator ranks include Khata & M.No labels
+    expect(report.operatorRanks.length, 2);
+    final ramuCombined = report.operatorRanks.firstWhere((o) => o.operatorName == 'RAMU');
+    expect(ramuCombined.khataName, 'Beads');
+    expect(ramuCombined.machineNo, 'M-01, M-02');
+    expect(ramuCombined.totalStitch, 1200000);
+    expect(ramuCombined.presentDays, 2);
+    expect(ramuCombined.avgStitchPerDay, closeTo(600000, 0.1));
+
+    // Machine-wise operator ranks split RAMU into (Beads, M-01) and (Beads, M-02)
+    expect(report.machineOperatorRanks.length, 3);
+    final ramuM01 = report.machineOperatorRanks.firstWhere(
+      (o) => o.operatorName == 'RAMU' && o.machineNo == 'M-01',
+    );
+    final ramuM02 = report.machineOperatorRanks.firstWhere(
+      (o) => o.operatorName == 'RAMU' && o.machineNo == 'M-02',
+    );
+    expect(ramuM01.rank, 1);
+    expect(ramuM01.presentDays, 2);
+    expect(ramuM01.totalStitch, 900000);
+    expect(ramuM01.avgStitchPerDay, closeTo(450000, 0.1));
+
+    expect(ramuM02.presentDays, 1);
+    expect(ramuM02.totalStitch, 300000);
+    expect(ramuM02.avgStitchPerDay, closeTo(300000, 0.1));
+    expect(ramuM02.rank, 3);
+  });
+
+  test('PDF builders generate valid PDF bytes for machine-wise and sectioned operator rankings', () async {
+    final d1 = DateTime(2026, 12, 1);
+    final entries = [
+      ProductionEntry(
+        date: d1,
+        createdAt: d1,
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: AppStrings.shiftDay,
+        operatorName: 'RAMU',
+        totalStitch: 480000,
+        finalAmount: 600,
+      ),
+      ProductionEntry(
+        date: d1,
+        createdAt: d1,
+        khataName: '400',
+        machineNo: 'M-05',
+        shift: AppStrings.shiftNight,
+        operatorName: 'SHYAM',
+        totalStitch: 360000,
+        finalAmount: 450,
+      ),
+    ];
+    final report = ProductionAnalytics.analyze(
+      entries,
+      knownOperators: const ['RAMU', 'SHYAM'],
+      knownOperatorMachines: const {
+        'RAMU': ['Beads::M-01'],
+        'SHYAM': ['400::M-05'],
+      },
+    );
+    const prefs = AppPreferences();
+
+    for (final groupBy in ['machine', 'khata']) {
+      final bytes = await ProductionPdfBuilder.buildOperatorRanking(
+        report: report,
+        prefs: prefs,
+        config: PdfReportConfig(
+          headerTitle: 'PRODUCTION PULSE',
+          machineWiseOperators: true,
+          rankingGroupBy: groupBy,
+        ),
+        rawEntries: entries,
+      );
+      expect(bytes.length, greaterThan(100));
+      expect(String.fromCharCodes(bytes.take(4)), '%PDF');
+    }
+
+    final previewBytes = await RankingsPdfBuilder.build(
+      title: 'Machine-wise Operator Ranking',
+      periodLabel: '01-12-2026',
+      filterSummary: 'All Khatas',
+      calcMode: RankingCalcMode.totalStitch,
+      prefs: prefs,
+      headers: const ['Rank', 'Operator', 'M.No', 'Total Stitch'],
+      rows: const [],
+      rightAligns: const [false, false, false, true],
+      sections: const [
+        (
+          title: 'Beads • M-01 (1 entries)',
+          rows: [
+            ['#1', 'RAMU', 'M-01', '4,80,000'],
+          ],
+        ),
+      ],
+    );
+    expect(previewBytes.length, greaterThan(100));
+    expect(String.fromCharCodes(previewBytes.take(4)), '%PDF');
+  });
+
+  testWidgets('RankingsScreen supports Op+M.No & Machine-wise grouping and PdfExportScreen switches to Operator Ranking', (tester) async {
+    tester.view.physicalSize = const Size(1500, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: const MaterialApp(home: Scaffold(body: RankingsScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('M.No'), findsWidgets);
+    expect(find.text('Khata'), findsWidgets);
+
+    // Switch Operator mode to Op + M.No (Per Machine)
+    await tester.tap(find.text('Op: Combined (+M.No)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Op + M.No (Per Machine)').last);
+    await tester.pumpAndSettle();
+    expect(find.text('M.No'), findsWidgets);
+    expect(find.text('Khata'), findsWidgets);
+
+    // Switch Table grouping to Group: Machine-wise
+    await tester.tap(find.text('Table: Single List'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Group: Machine-wise').last);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('• M-'), findsWidgets);
+
+    // Now test PdfExportScreen switching to Operator Ranking & Attendance
+    const printingChannel = MethodChannel('net.nfet.printing');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(printingChannel, (call) async {
+      if (call.method == 'printingInfo') {
+        return <String, dynamic>{
+          'directPrint': false,
+          'dynamicLayout': false,
+          'canPrint': false,
+          'canConvertHtml': false,
+          'canShare': false,
+          'canRaster': false,
+        };
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(printingChannel, null);
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: const MaterialApp(home: Scaffold(body: PdfExportScreen())),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    await tester.tap(find.text('Production Sheet (Khata-wise)'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('Operator Ranking & Attendance').last);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 350)));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('2. Ranking Mode & Visible Fields'), findsOneWidget);
+    expect(find.text('Operator Ranking Mode'), findsOneWidget);
   });
 }
 

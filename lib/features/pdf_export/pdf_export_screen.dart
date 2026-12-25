@@ -58,6 +58,8 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   String _reportType = 'production'; // 'production' | 'operator_ranking'
   RankingCalcMode _rankingMode = RankingCalcMode.totalStitch;
   PerformanceTier? _performanceFilter;
+  bool _machineWiseOperators = false;
+  String _rankingGroupBy = 'khata'; // 'none' | 'khata' | 'machine'
   final Set<String> _rankingFields = Set<String>.from(PdfReportConfig.defaultRankingFields);
 
   // Column customization (Default + Khata-wise overrides)
@@ -95,6 +97,9 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
           _rankingFields
             ..clear()
             ..addAll((decoded['rankingFields'] as List).map((e) => e.toString()));
+          if (!_rankingFields.contains('machine')) {
+            _rankingFields.addAll(['khata', 'machine']);
+          }
         }
       } catch (_) {}
     }
@@ -243,7 +248,38 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         rankingMode: _rankingMode,
         performanceFilter: _performanceFilter,
         rankingFields: _rankingFields,
+        machineWiseOperators: _machineWiseOperators,
+        rankingGroupBy: _rankingGroupBy,
+        sampleMode: _sampleFilter,
       );
+
+  Map<String, List<String>> _scopedOperatorMachines(ProductionState state) {
+    final out = <String, List<String>>{};
+    for (final o in state.activeOperators) {
+      if (_operatorFilter != AppStrings.allOperators &&
+          o.name.trim().toUpperCase() != _operatorFilter.trim().toUpperCase()) {
+        continue;
+      }
+      final list = o.assignedMachines.where((raw) {
+        final parts = raw.split('::');
+        if (parts.length != 2) return false;
+        if (_machineFilter != AppStrings.allMachines) {
+          final mParts = _machineFilter.split('::');
+          if (mParts.length == 2) {
+            return parts[0].trim().toLowerCase() == mParts[0].trim().toLowerCase() &&
+                parts[1].trim().toUpperCase() == mParts[1].trim().toUpperCase();
+          }
+          return parts[1].trim().toUpperCase() == _machineFilter.trim().toUpperCase();
+        }
+        if (_khataFilter != AppStrings.allKhatas) {
+          return parts[0].trim().toLowerCase() == _khataFilter.trim().toLowerCase();
+        }
+        return true;
+      }).toList();
+      out[o.name.trim().toUpperCase()] = list;
+    }
+    return out;
+  }
 
   Future<void> _saveFinalPdf(List<ProductionEntry> rows, ProductionState state) async {
     final bytes = _reportType == 'operator_ranking'
@@ -251,6 +287,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
             report: ProductionAnalytics.analyze(
               rows,
               knownOperators: _scopedKnownOperators(state),
+              knownOperatorMachines: _scopedOperatorMachines(state),
               sampleMode: _sampleFilter,
             ),
             prefs: state.prefs,
@@ -299,13 +336,17 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         ? ProductionAnalytics.analyze(
             rows,
             knownOperators: _scopedKnownOperators(state),
+            knownOperatorMachines: _scopedOperatorMachines(state),
             sampleMode: _sampleFilter,
           )
         : null;
+    final opSourceList = rankingReport == null
+        ? const <OperatorAttendanceRank>[]
+        : (_machineWiseOperators ? rankingReport.machineOperatorRanks : rankingReport.operatorRanks);
     final effectiveCount = _reportType == 'operator_ranking'
         ? (_performanceFilter == null
-            ? rankingReport!.operatorRanks.length
-            : rankingReport!.operatorRanks
+            ? opSourceList.length
+            : opSourceList
                 .where((r) => PerformanceClassifier.classify(r.avgStitchPerDay, prefs.lowStitchThreshold) == _performanceFilter)
                 .length)
         : rows.length;
@@ -386,7 +427,9 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                 ),
               ),
               Expanded(
-                child: SingleChildScrollView(
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: SingleChildScrollView(
                   padding: const EdgeInsets.all(14),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -521,7 +564,9 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                         },
                       ),
                       const SizedBox(height: 10),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
                         children: [
                           ChoiceChip(
                             label: const Text('Single Date'),
@@ -531,7 +576,6 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                               _previewVersion++;
                             }),
                           ),
-                          const SizedBox(width: 8),
                           ChoiceChip(
                             label: const Text('Date Range'),
                             selected: !_singleDateMode,
@@ -604,6 +648,35 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                       ),
                       const SizedBox(height: 6),
                       if (_reportType == 'operator_ranking') ...[
+                        AppDropdown<bool>(
+                          label: 'Operator Ranking Mode',
+                          value: _machineWiseOperators,
+                          prefs: prefs,
+                          items: const [
+                            DropdownMenuItem(value: false, child: Text('Operator-wise (Combined + M.No)')),
+                            DropdownMenuItem(value: true, child: Text('Machine-wise (Op + M.No Pairs)')),
+                          ],
+                          onChanged: (v) {
+                            setState(() => _machineWiseOperators = v ?? false);
+                            _triggerPreview(immediate: true);
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        AppDropdown<String>(
+                          label: 'Ranking Tables Grouping',
+                          value: _rankingGroupBy,
+                          prefs: prefs,
+                          items: const [
+                            DropdownMenuItem(value: 'none', child: Text('Single Combined Table')),
+                            DropdownMenuItem(value: 'khata', child: Text('Khata-wise Separate Tables')),
+                            DropdownMenuItem(value: 'machine', child: Text('Machine-wise Separate Tables')),
+                          ],
+                          onChanged: (v) {
+                            setState(() => _rankingGroupBy = v ?? 'khata');
+                            _triggerPreview(immediate: true);
+                          },
+                        ),
+                        const SizedBox(height: 8),
                         AppDropdown<RankingCalcMode>(
                           label: 'Ranking Calculation Mode',
                           value: _rankingMode,
@@ -624,6 +697,8 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                             for (final item in const [
                               ('rank', 'Rank'),
                               ('perf', 'Perf (R/O/G)'),
+                              ('khata', 'Khata'),
+                              ('machine', 'M.No'),
                               ('working_days', 'W.Days'),
                               ('day', 'Day'),
                               ('night', 'Night'),
@@ -756,6 +831,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                     ],
                   ),
                 ),
+                ),
               ),
             ],
           ),
@@ -774,6 +850,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                     report: ProductionAnalytics.analyze(
                       rows,
                       knownOperators: _scopedKnownOperators(state),
+                      knownOperatorMachines: _scopedOperatorMachines(state),
                       sampleMode: _sampleFilter,
                     ),
                     prefs: prefs,

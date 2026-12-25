@@ -42,6 +42,8 @@ class OperatorAttendanceRank {
   final int dayAvgRank;
   final int workingDayAvgRank;
   final String operatorName;
+  final String khataName;
+  final String machineNo;
   final int presentDays;
   final int dayShifts;
   final int nightShifts;
@@ -62,6 +64,8 @@ class OperatorAttendanceRank {
     required this.dayAvgRank,
     required this.workingDayAvgRank,
     required this.operatorName,
+    this.khataName = '',
+    this.machineNo = '',
     required this.presentDays,
     required this.dayShifts,
     required this.nightShifts,
@@ -147,6 +151,7 @@ class MachineRank {
 class ProductionAnalyticsReport {
   final String periodLabel;
   final List<OperatorAttendanceRank> operatorRanks;
+  final List<OperatorAttendanceRank> machineOperatorRanks;
   final List<ShiftSummary> shiftRanks;
   final List<KhataRank> khataRanks;
   final List<MachineRank> machineRanks;
@@ -155,6 +160,7 @@ class ProductionAnalyticsReport {
   const ProductionAnalyticsReport({
     required this.periodLabel,
     required this.operatorRanks,
+    this.machineOperatorRanks = const [],
     required this.shiftRanks,
     required this.khataRanks,
     required this.machineRanks,
@@ -163,9 +169,68 @@ class ProductionAnalyticsReport {
 }
 
 abstract final class ProductionAnalytics {
+  static List<OperatorAttendanceRank> _buildOperatorRankList(
+    Iterable<_OpAcc> values, {
+    required bool includeZeroWork,
+  }) {
+    final opList = values
+        .where((a) => a.totalShifts > 0 || a.offCount > 0 || includeZeroWork)
+        .toList();
+
+    final byAvg = [...opList]..sort((a, b) => b.avgStitch.compareTo(a.avgStitch));
+    final avgRankMap = <String, int>{
+      for (var i = 0; i < byAvg.length; i++) byAvg[i].sortKey: i + 1,
+    };
+    final byDayAvg = [...opList]..sort((a, b) => b.dayAvgStitch.compareTo(a.dayAvgStitch));
+    final dayAvgRankMap = <String, int>{
+      for (var i = 0; i < byDayAvg.length; i++) byDayAvg[i].sortKey: i + 1,
+    };
+    final byWorkDayAvg = [...opList]..sort((a, b) => b.avgStitchPerDay.compareTo(a.avgStitchPerDay));
+    final workDayAvgRankMap = <String, int>{
+      for (var i = 0; i < byWorkDayAvg.length; i++) byWorkDayAvg[i].sortKey: i + 1,
+    };
+
+    opList.sort((a, b) {
+      final c = b.totalStitch.compareTo(a.totalStitch);
+      if (c != 0) return c;
+      final kCmp = a.khataLabel.compareTo(b.khataLabel);
+      if (kCmp != 0) return kCmp;
+      final mCmp = a.machineLabel.compareTo(b.machineLabel);
+      if (mCmp != 0) return mCmp;
+      return a.name.compareTo(b.name);
+    });
+
+    return [
+      for (var i = 0; i < opList.length; i++)
+        OperatorAttendanceRank(
+          rank: i + 1,
+          avgRank: avgRankMap[opList[i].sortKey] ?? (i + 1),
+          dayAvgRank: dayAvgRankMap[opList[i].sortKey] ?? (i + 1),
+          workingDayAvgRank: workDayAvgRankMap[opList[i].sortKey] ?? (i + 1),
+          operatorName: opList[i].name,
+          khataName: opList[i].khataLabel,
+          machineNo: opList[i].machineLabel,
+          presentDays: opList[i].dates.length,
+          dayShifts: opList[i].dayShifts,
+          nightShifts: opList[i].nightShifts,
+          totalShifts: opList[i].totalShifts,
+          offCount: opList[i].offCount,
+          totalStitch: opList[i].totalStitch,
+          dayStitch: opList[i].dayStitch,
+          nightStitch: opList[i].nightStitch,
+          avgStitch: opList[i].avgStitch,
+          avgStitchPerDay: opList[i].avgStitchPerDay,
+          dayAvgStitch: opList[i].dayAvgStitch,
+          nightAvgStitch: opList[i].nightAvgStitch,
+          totalAmount: opList[i].totalAmount,
+        ),
+    ];
+  }
+
   static ProductionAnalyticsReport analyze(
     List<ProductionEntry> entries, {
     List<String> knownOperators = const [],
+    Map<String, List<String>> knownOperatorMachines = const {},
     String sampleMode = 'Real',
   }) {
     final real = switch (sampleMode) {
@@ -180,18 +245,17 @@ abstract final class ProductionAnalytics {
     final overallTotalStitch = activeEntries.fold<int>(0, (s, e) => s + e.totalStitch);
     final overallAvgStitch = activeEntries.isEmpty ? 0.0 : overallTotalStitch / activeEntries.length;
 
-    // 1. Operator Attendance & Ranking
+    // 1A. Combined Operator Ranking (with worked / assigned Khata & Machine summary)
     final opMap = <String, _OpAcc>{};
-    for (final op in knownOperators) {
-      final clean = op.trim();
-      if (clean.isNotEmpty && clean.toLowerCase() != 'none') {
-        opMap.putIfAbsent(clean.toUpperCase(), () => _OpAcc(clean));
-      }
-    }
-    for (final e in real) {
-      final name = e.operatorName.trim();
-      if (name.isEmpty || name.toLowerCase() == 'none') continue;
-      final acc = opMap.putIfAbsent(name.toUpperCase(), () => _OpAcc(name));
+    // 1B. Machine-wise Operator Ranking (split per Khata + Machine + Operator)
+    final machineOpMap = <String, _OpAcc>{};
+
+    void recordInto(_OpAcc acc, ProductionEntry e) {
+      final k = e.khataName.trim();
+      final m = e.machineNo.trim().toUpperCase();
+      if (k.isNotEmpty) acc.khatas.add(k);
+      if (m.isNotEmpty) acc.machines.add(m);
+      if (k.isNotEmpty && m.isNotEmpty) acc.khataMachinePairs.add('$k::$m');
       if (e.isBreakdown) {
         acc.offCount++;
       } else {
@@ -208,49 +272,53 @@ abstract final class ProductionAnalytics {
       }
     }
 
-    final opList = opMap.values
-        .where((a) => a.totalShifts > 0 || a.offCount > 0 || knownOperators.isNotEmpty)
-        .toList();
+    for (final op in knownOperators) {
+      final clean = op.trim();
+      if (clean.isEmpty || clean.toLowerCase() == 'none') continue;
+      final upper = clean.toUpperCase();
+      final acc = opMap.putIfAbsent(upper, () => _OpAcc(clean, sortKey: upper));
+      final assigned = knownOperatorMachines[upper] ?? const <String>[];
+      for (final raw in assigned) {
+        final parts = raw.split('::');
+        if (parts.length != 2) continue;
+        final k = parts[0].trim();
+        final m = parts[1].trim().toUpperCase();
+        if (k.isEmpty || m.isEmpty) continue;
+        acc.assignedKhatas.add(k);
+        acc.assignedMachines.add(m);
+        final mKey = '${k.toLowerCase()}|$m|$upper';
+        machineOpMap.putIfAbsent(
+          mKey,
+          () => _OpAcc(clean, sortKey: mKey, fixedKhata: k, fixedMachine: m),
+        );
+      }
+    }
 
-    // Compute avgRank, dayAvgRank, workingDayAvgRank
-    final byAvg = [...opList]..sort((a, b) => b.avgStitch.compareTo(a.avgStitch));
-    final avgRankMap = <String, int>{
-      for (var i = 0; i < byAvg.length; i++) byAvg[i].name.toUpperCase(): i + 1,
-    };
-    final byDayAvg = [...opList]..sort((a, b) => b.dayAvgStitch.compareTo(a.dayAvgStitch));
-    final dayAvgRankMap = <String, int>{
-      for (var i = 0; i < byDayAvg.length; i++) byDayAvg[i].name.toUpperCase(): i + 1,
-    };
-    final byWorkDayAvg = [...opList]..sort((a, b) => b.avgStitchPerDay.compareTo(a.avgStitchPerDay));
-    final workDayAvgRankMap = <String, int>{
-      for (var i = 0; i < byWorkDayAvg.length; i++) byWorkDayAvg[i].name.toUpperCase(): i + 1,
-    };
+    for (final e in real) {
+      final name = e.operatorName.trim();
+      if (name.isEmpty || name.toLowerCase() == 'none') continue;
+      final upper = name.toUpperCase();
+      final acc = opMap.putIfAbsent(upper, () => _OpAcc(name, sortKey: upper));
+      recordInto(acc, e);
 
-    // Sort by totalStitch desc for main rank
-    opList.sort((a, b) => b.totalStitch.compareTo(a.totalStitch));
-    final operatorRanks = <OperatorAttendanceRank>[
-      for (var i = 0; i < opList.length; i++)
-        OperatorAttendanceRank(
-          rank: i + 1,
-          avgRank: avgRankMap[opList[i].name.toUpperCase()] ?? (i + 1),
-          dayAvgRank: dayAvgRankMap[opList[i].name.toUpperCase()] ?? (i + 1),
-          workingDayAvgRank: workDayAvgRankMap[opList[i].name.toUpperCase()] ?? (i + 1),
-          operatorName: opList[i].name,
-          presentDays: opList[i].dates.length,
-          dayShifts: opList[i].dayShifts,
-          nightShifts: opList[i].nightShifts,
-          totalShifts: opList[i].totalShifts,
-          offCount: opList[i].offCount,
-          totalStitch: opList[i].totalStitch,
-          dayStitch: opList[i].dayStitch,
-          nightStitch: opList[i].nightStitch,
-          avgStitch: opList[i].avgStitch,
-          avgStitchPerDay: opList[i].avgStitchPerDay,
-          dayAvgStitch: opList[i].dayAvgStitch,
-          nightAvgStitch: opList[i].nightAvgStitch,
-          totalAmount: opList[i].totalAmount,
-        ),
-    ];
+      final k = e.khataName.trim();
+      final m = e.machineNo.trim().toUpperCase();
+      final mKey = '${k.toLowerCase()}|$m|$upper';
+      final mAcc = machineOpMap.putIfAbsent(
+        mKey,
+        () => _OpAcc(name, sortKey: mKey, fixedKhata: k, fixedMachine: m),
+      );
+      recordInto(mAcc, e);
+    }
+
+    final operatorRanks = _buildOperatorRankList(
+      opMap.values,
+      includeZeroWork: knownOperators.isNotEmpty,
+    );
+    final machineOperatorRanks = _buildOperatorRankList(
+      machineOpMap.values,
+      includeZeroWork: knownOperators.isNotEmpty,
+    );
 
     // 2. Day vs Night Shift Ranking
     final shiftAccs = <String, _ShiftAcc>{
@@ -351,6 +419,7 @@ abstract final class ProductionAnalytics {
     return ProductionAnalyticsReport(
       periodLabel: periodLabel,
       operatorRanks: operatorRanks,
+      machineOperatorRanks: machineOperatorRanks,
       shiftRanks: shiftRanks,
       khataRanks: khataRanks,
       machineRanks: machineRanks,
@@ -374,6 +443,14 @@ abstract final class ProductionAnalytics {
 
 class _OpAcc {
   final String name;
+  final String sortKey;
+  final String? fixedKhata;
+  final String? fixedMachine;
+  final Set<String> khatas = {};
+  final Set<String> machines = {};
+  final Set<String> khataMachinePairs = {};
+  final Set<String> assignedKhatas = {};
+  final Set<String> assignedMachines = {};
   final Set<String> dates = {};
   int dayShifts = 0;
   int nightShifts = 0;
@@ -383,7 +460,36 @@ class _OpAcc {
   int nightStitch = 0;
   double totalAmount = 0.0;
 
-  _OpAcc(this.name);
+  _OpAcc(
+    this.name, {
+    required this.sortKey,
+    this.fixedKhata,
+    this.fixedMachine,
+  });
+
+  String get khataLabel {
+    if (fixedKhata != null) return fixedKhata!;
+    final src = khatas.isNotEmpty ? khatas : assignedKhatas;
+    if (src.isEmpty) return '-';
+    final list = src.toList()..sort();
+    return list.join(', ');
+  }
+
+  String get machineLabel {
+    if (fixedMachine != null) return fixedMachine!;
+    if (machines.isEmpty) {
+      if (assignedMachines.isEmpty) return '-';
+      final list = assignedMachines.toList()..sort();
+      return list.join(', ');
+    }
+    if (khatas.length <= 1 || khataMachinePairs.length == machines.length) {
+      final list = machines.toList()..sort();
+      return list.join(', ');
+    }
+    final list = khataMachinePairs.toList()..sort();
+    return list.map((p) => p.replaceAll('::', ' ')).join(', ');
+  }
+
   int get totalShifts => dayShifts + nightShifts;
   double get avgStitch => totalShifts == 0 ? 0.0 : totalStitch / totalShifts;
   double get avgStitchPerDay => dates.isEmpty ? 0.0 : totalStitch / dates.length;

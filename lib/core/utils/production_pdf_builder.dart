@@ -111,11 +111,16 @@ class PdfReportConfig {
   final RankingCalcMode rankingMode;
   final PerformanceTier? performanceFilter;
   final Set<String> rankingFields;
+  final bool machineWiseOperators;
+  final String rankingGroupBy; // 'none' | 'khata' | 'machine'
+  final String sampleMode;
 
   static const Set<String> defaultRankingFields = {
     'rank',
     'perf',
     'operator',
+    'khata',
+    'machine',
     'working_days',
     'day',
     'night',
@@ -143,6 +148,9 @@ class PdfReportConfig {
     this.rankingMode = RankingCalcMode.totalStitch,
     this.performanceFilter,
     this.rankingFields = defaultRankingFields,
+    this.machineWiseOperators = false,
+    this.rankingGroupBy = '',
+    this.sampleMode = 'Real',
   });
 }
 
@@ -359,10 +367,14 @@ abstract final class ProductionPdfBuilder {
       return sorted;
     }
 
-    final allRows = prepareRows(report.operatorRanks);
+    final sourceList = config.machineWiseOperators ? report.machineOperatorRanks : report.operatorRanks;
+    final allRows = prepareRows(sourceList);
     final totalShifts = allRows.fold<int>(0, (s, r) => s + r.totalShifts);
     final totalStitch = allRows.fold<int>(0, (s, r) => s + r.totalStitch);
     final totalAmount = allRows.fold<double>(0.0, (s, r) => s + r.totalAmount);
+    final effectiveGroup = config.rankingGroupBy.isNotEmpty
+        ? config.rankingGroupBy
+        : (config.khataWiseSeparate ? 'khata' : 'none');
 
     final summaryBar = config.showSummaryBar
         ? pw.Column(
@@ -379,8 +391,8 @@ abstract final class ProductionPdfBuilder {
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
                     pw.Text('Period: ${report.periodLabel}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
-                    pw.Text('Ranked by: ${config.rankingMode.label}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold, color: accentPdf)),
-                    pw.Text('Operators: ${allRows.length} | Shifts: $totalShifts', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
+                    pw.Text('Ranked by: ${config.rankingMode.label}${config.machineWiseOperators ? ' (Op + M.No)' : ''}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold, color: accentPdf)),
+                    pw.Text('${config.machineWiseOperators ? 'Op-Machine' : 'Operators'}: ${allRows.length} | Shifts: $totalShifts', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
                     pw.Text('Total Stitch: ${numFmt.format(totalStitch)}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
                     if (config.includeAmount)
                       pw.Text('Amount: Rs. ${amtFmt.format(totalAmount)}',
@@ -402,6 +414,8 @@ abstract final class ProductionPdfBuilder {
 
     pw.Widget buildRankingTable(List<OperatorAttendanceRank> rows, {String? sectionTitle}) {
       final f = config.rankingFields;
+      final showMachineCol = f.contains('machine') || config.machineWiseOperators;
+      final showKhataCol = f.contains('khata') || config.machineWiseOperators;
       final cols = <(String, String, bool)>[
         ('#', '#', false),
         if (f.contains('rank')) ('rank', 'Rank', false),
@@ -409,6 +423,8 @@ abstract final class ProductionPdfBuilder {
         if (f.contains('day_rank')) ('day_rank', 'Day Rank', false),
         if (f.contains('workday_rank')) ('workday_rank', 'WorkDay Rank', false),
         ('operator', 'Operator', false),
+        if (showKhataCol && effectiveGroup != 'khata' && effectiveGroup != 'machine') ('khata', 'Khata', false),
+        if (showMachineCol && effectiveGroup != 'machine') ('machine', 'M.No', false),
         if (f.contains('working_days')) ('working_days', 'W.Days', false),
         if (f.contains('day')) ('day', 'Day', false),
         if (f.contains('night')) ('night', 'Night', false),
@@ -430,7 +446,7 @@ abstract final class ProductionPdfBuilder {
               padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
               color: PdfColors.blueGrey50,
               child: pw.Text(
-                '$sectionTitle (${rows.length} operators)',
+                '$sectionTitle (${rows.length} entries)',
                 style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: accentPdf),
               ),
             ),
@@ -479,6 +495,8 @@ abstract final class ProductionPdfBuilder {
                         'day_rank' => '#${r.dayAvgRank}',
                         'workday_rank' => '#${r.workingDayAvgRank}',
                         'operator' => r.operatorName,
+                        'khata' => r.khataName.isEmpty ? '-' : r.khataName,
+                        'machine' => r.machineNo.isEmpty ? '-' : r.machineNo,
                         'working_days' => '${r.presentDays}',
                         'day' => '${r.dayShifts}',
                         'night' => '${r.nightShifts}',
@@ -499,7 +517,7 @@ abstract final class ProductionPdfBuilder {
                           style: pw.TextStyle(
                             fontSize: 6.7,
                             color: c.$1 == 'perf' ? tierPdfColor : PdfColors.black,
-                            fontWeight: (c.$1 == 'perf' || c.$1 == 'rank' || c.$1 == 'operator')
+                            fontWeight: (c.$1 == 'perf' || c.$1 == 'rank' || c.$1 == 'operator' || c.$1 == 'machine')
                                 ? pw.FontWeight.bold
                                 : pw.FontWeight.normal,
                           ),
@@ -515,14 +533,28 @@ abstract final class ProductionPdfBuilder {
     }
 
     final bodyWidgets = <pw.Widget>[];
-    if (config.khataWiseSeparate && rawEntries != null && rawEntries.isNotEmpty) {
+    if (effectiveGroup == 'machine' && rawEntries != null && rawEntries.isNotEmpty) {
+      final byMachine = <String, List<ProductionEntry>>{};
+      for (final e in rawEntries) {
+        final key = '${e.khataName.trim()} • ${e.machineNo.trim().toUpperCase()}';
+        byMachine.putIfAbsent(key, () => []).add(e);
+      }
+      final keys = byMachine.keys.toList()..sort();
+      for (final k in keys) {
+        final mReport = ProductionAnalytics.analyze(byMachine[k]!, sampleMode: config.sampleMode);
+        final mRows = prepareRows(config.machineWiseOperators ? mReport.machineOperatorRanks : mReport.operatorRanks);
+        if (mRows.isEmpty) continue;
+        bodyWidgets.add(buildRankingTable(mRows, sectionTitle: 'MACHINE: $k'));
+        bodyWidgets.add(pw.SizedBox(height: 10));
+      }
+    } else if (effectiveGroup == 'khata' && rawEntries != null && rawEntries.isNotEmpty) {
       final byKhata = <String, List<ProductionEntry>>{};
       for (final e in rawEntries) {
         byKhata.putIfAbsent(e.khataName, () => []).add(e);
       }
       for (final entry in byKhata.entries) {
-        final kReport = ProductionAnalytics.analyze(entry.value);
-        final kRows = prepareRows(kReport.operatorRanks);
+        final kReport = ProductionAnalytics.analyze(entry.value, sampleMode: config.sampleMode);
+        final kRows = prepareRows(config.machineWiseOperators ? kReport.machineOperatorRanks : kReport.operatorRanks);
         if (kRows.isEmpty) continue;
         bodyWidgets.add(buildRankingTable(kRows, sectionTitle: 'KHATA: ${entry.key}'));
         bodyWidgets.add(pw.SizedBox(height: 10));

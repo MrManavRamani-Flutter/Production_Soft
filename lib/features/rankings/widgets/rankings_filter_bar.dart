@@ -26,7 +26,8 @@ class RankingsFilterBar extends StatelessWidget {
   final String sampleFilter;
   final RankingCalcMode calcMode;
   final PerformanceTier? perfFilter;
-  final bool khataWiseSeparate;
+  final bool machineWiseOperators;
+  final String groupBy; // 'none' | 'khata' | 'machine'
   final bool singleDateMode;
   final DateTime? singleDate;
   final DateTime? fromDate;
@@ -41,7 +42,8 @@ class RankingsFilterBar extends StatelessWidget {
   final ValueChanged<String> onSampleChanged;
   final ValueChanged<RankingCalcMode> onCalcModeChanged;
   final ValueChanged<PerformanceTier?> onPerfChanged;
-  final ValueChanged<bool> onKhataWiseChanged;
+  final ValueChanged<bool> onMachineWiseChanged;
+  final ValueChanged<String> onGroupByChanged;
   final ValueChanged<bool> onSingleDateModeChanged;
   final ValueChanged<DateTime?> onSingleDateChanged;
   final ValueChanged<DateTime?> onFromDateChanged;
@@ -66,7 +68,8 @@ class RankingsFilterBar extends StatelessWidget {
     required this.sampleFilter,
     required this.calcMode,
     required this.perfFilter,
-    required this.khataWiseSeparate,
+    required this.machineWiseOperators,
+    required this.groupBy,
     required this.singleDateMode,
     required this.singleDate,
     required this.fromDate,
@@ -81,7 +84,8 @@ class RankingsFilterBar extends StatelessWidget {
     required this.onSampleChanged,
     required this.onCalcModeChanged,
     required this.onPerfChanged,
-    required this.onKhataWiseChanged,
+    required this.onMachineWiseChanged,
+    required this.onGroupByChanged,
     required this.onSingleDateModeChanged,
     required this.onSingleDateChanged,
     required this.onFromDateChanged,
@@ -305,12 +309,35 @@ class RankingsFilterBar extends StatelessWidget {
                   onChanged: onPerfChanged,
                 ),
               ),
-              if (tab == 0)
-                FilterChip(
-                  label: const Text('Khata-wise'),
-                  selected: khataWiseSeparate,
-                  onSelected: onKhataWiseChanged,
+              if (tab == 0) ...[
+                SizedBox(
+                  width: 175,
+                  child: AppDropdown<bool>(
+                    label: '',
+                    value: machineWiseOperators,
+                    prefs: prefs,
+                    items: const [
+                      DropdownMenuItem(value: false, child: Text('Op: Combined (+M.No)')),
+                      DropdownMenuItem(value: true, child: Text('Op + M.No (Per Machine)')),
+                    ],
+                    onChanged: (v) => onMachineWiseChanged(v ?? false),
+                  ),
                 ),
+                SizedBox(
+                  width: 155,
+                  child: AppDropdown<String>(
+                    label: '',
+                    value: groupBy,
+                    prefs: prefs,
+                    items: const [
+                      DropdownMenuItem(value: 'none', child: Text('Table: Single List')),
+                      DropdownMenuItem(value: 'khata', child: Text('Group: Khata-wise')),
+                      DropdownMenuItem(value: 'machine', child: Text('Group: Machine-wise')),
+                    ],
+                    onChanged: (v) => onGroupByChanged(v ?? 'none'),
+                  ),
+                ),
+              ],
               ChoiceChip(
                 label: const Text('Single Date'),
                 selected: singleDateMode,
