@@ -27,6 +27,8 @@ class AppPaginationBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
+    const allowedSizes = {25, 50, 100, -1};
+    final safeRowsPerPage = allowedSizes.contains(rowsPerPage) ? rowsPerPage : 25;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
@@ -47,8 +49,10 @@ class AppPaginationBar extends StatelessWidget {
               color: AppTheme.textSecondary(context, prefs),
             ),
           ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
                 'Rows:',
@@ -57,11 +61,16 @@ class AppPaginationBar extends StatelessWidget {
                   color: AppTheme.textSecondary(context, prefs),
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               DropdownButton<int>(
-                value: rowsPerPage,
+                value: safeRowsPerPage,
                 underline: const SizedBox.shrink(),
                 dropdownColor: AppTheme.cardBg(context, prefs),
+                style: TextStyle(
+                  fontSize: AppTheme.scaled(12, prefs),
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textPrimary(context, prefs),
+                ),
                 items: const [
                   DropdownMenuItem(value: 25, child: Text('25')),
                   DropdownMenuItem(value: 50, child: Text('50')),
@@ -72,7 +81,7 @@ class AppPaginationBar extends StatelessWidget {
                   if (v != null) onRowsPerPageChanged(v);
                 },
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
               ShortcutBadge('PgUp', prefs: prefs),
               IconButton(
                 tooltip: 'Previous Page (PgUp)',

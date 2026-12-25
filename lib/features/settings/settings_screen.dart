@@ -8,6 +8,7 @@ import '../../core/utils/hotkey_catalog.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/app_text_field.dart';
+import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../providers/production_state.dart';
@@ -32,19 +33,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _newItemCtrl = TextEditingController();
   Timer? _debounce;
   bool _justSaved = false;
+  AppPreferences? _lastSyncedPrefs;
 
   static const _palette = [
     '#2563EB', '#059669', '#7C3AED', '#EA580C',
     '#0891B2', '#DB2777', '#4F46E5', '#D97706', '#1E293B',
   ];
 
+  String _formatDivider(double d) => d % 1 == 0 ? d.toStringAsFixed(0) : d.toString();
+
   @override
   void initState() {
     super.initState();
     final p = context.read<ProductionState>().prefs;
+    _lastSyncedPrefs = p;
     _companyCtrl = TextEditingController(text: p.companyName);
     _hexCtrl = TextEditingController(text: p.accentColorHex);
-    _dividerCtrl = TextEditingController(text: p.stitchDivider.toStringAsFixed(0));
+    _dividerCtrl = TextEditingController(text: _formatDivider(p.stitchDivider));
     _thresholdCtrl = TextEditingController(text: '${p.lowStitchThreshold}');
     _rateCtrl = TextEditingController(text: p.defaultRate.toString());
     _headsCtrl = TextEditingController(text: '${p.defaultHeads}');
@@ -55,10 +60,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.didChangeDependencies();
     final p = context.read<ProductionState>().prefs;
     if (_debounce?.isActive ?? false) return;
-    if (_companyCtrl.text != p.companyName && !FocusScope.of(context).hasFocus) {
+    if (_lastSyncedPrefs != p) {
+      _lastSyncedPrefs = p;
       _companyCtrl.text = p.companyName;
       _hexCtrl.text = p.accentColorHex;
-      _dividerCtrl.text = p.stitchDivider.toStringAsFixed(0);
+      _dividerCtrl.text = _formatDivider(p.stitchDivider);
       _thresholdCtrl.text = '${p.lowStitchThreshold}';
       _rateCtrl.text = p.defaultRate.toString();
       _headsCtrl.text = '${p.defaultHeads}';
@@ -83,19 +89,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _debounce = Timer(const Duration(milliseconds: 350), () async {
       if (!mounted) return;
       final prefs = state.prefs;
-      final div = double.tryParse(_dividerCtrl.text.trim()) ?? prefs.stitchDivider;
-      final thr = int.tryParse(_thresholdCtrl.text.trim()) ?? prefs.lowStitchThreshold;
-      final rate = double.tryParse(_rateCtrl.text.trim()) ?? prefs.defaultRate;
-      final heads = int.tryParse(_headsCtrl.text.trim()) ?? prefs.defaultHeads;
+      final div = double.tryParse(_dividerCtrl.text.trim());
+      final thr = int.tryParse(_thresholdCtrl.text.trim());
+      final rate = double.tryParse(_rateCtrl.text.trim());
+      final heads = int.tryParse(_headsCtrl.text.trim());
       final company = _companyCtrl.text.trim();
 
-      await state.updatePreferences(prefs.copyWith(
-        companyName: company.isEmpty ? AppStrings.appTitle : company,
-        stitchDivider: div <= 0 ? 1000.0 : div,
-        lowStitchThreshold: thr <= 0 ? 300000 : thr,
-        defaultRate: rate <= 0 ? 1.25 : rate,
-        defaultHeads: heads <= 0 ? 12 : heads,
-      ));
+      if (company.isEmpty ||
+          div == null ||
+          div <= 0 ||
+          thr == null ||
+          thr <= 0 ||
+          rate == null ||
+          rate <= 0 ||
+          heads == null ||
+          heads <= 0) {
+        AppSnackBar.showWarning(
+          context,
+          message: 'Enter valid positive numbers for Divider, Threshold, Rate & Heads and non-empty Company Name.',
+        );
+        return;
+      }
+
+      final next = prefs.copyWith(
+        companyName: company,
+        stitchDivider: div,
+        lowStitchThreshold: thr,
+        defaultRate: rate,
+        defaultHeads: heads,
+      );
+      _lastSyncedPrefs = next;
+      await state.updatePreferences(next);
       if (mounted) {
         setState(() => _justSaved = true);
         Future.delayed(const Duration(seconds: 2), () {
@@ -106,14 +130,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _resetDefaults(ProductionState state) async {
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Reset Theme & Calculation Defaults?',
+      message: 'Restore default theme, font scale, density, company name, divider, threshold, rate, and heads? Custom hotkeys and PDF/Ranking columns will be kept.',
+      confirmLabel: 'Reset Defaults',
+      confirmColor: AppTheme.dangerRed,
+    );
+    if (!ok || !mounted) return;
+    _debounce?.cancel();
+    _newItemCtrl.clear();
     const def = AppPreferences();
-    _companyCtrl.text = def.companyName;
-    _hexCtrl.text = def.accentColorHex;
-    _dividerCtrl.text = def.stitchDivider.toStringAsFixed(0);
-    _thresholdCtrl.text = '${def.lowStitchThreshold}';
-    _rateCtrl.text = '${def.defaultRate}';
-    _headsCtrl.text = '${def.defaultHeads}';
-    await state.updatePreferences(def);
+    final next = def.copyWith(
+      hotkeysJson: state.prefs.hotkeysJson,
+      rankingFields: state.prefs.rankingFields,
+      pdfColumnsJson: state.prefs.pdfColumnsJson,
+      designItems: state.prefs.designItems,
+      editPin: state.prefs.editPin,
+    );
+    _lastSyncedPrefs = next;
+    _companyCtrl.text = next.companyName;
+    _hexCtrl.text = next.accentColorHex;
+    _dividerCtrl.text = _formatDivider(next.stitchDivider);
+    _thresholdCtrl.text = '${next.lowStitchThreshold}';
+    _rateCtrl.text = '${next.defaultRate}';
+    _headsCtrl.text = '${next.defaultHeads}';
+    await state.updatePreferences(next);
     if (mounted) AppSnackBar.showSuccess(context, message: 'Defaults restored.');
   }
 
@@ -129,7 +171,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     return CallbackShortcuts(
       bindings: bindings,
-      child: Column(
+      child: Focus(
+        autofocus: true,
+        child: Column(
       children: [
         // Top Header Bar
         Container(
@@ -332,7 +376,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   color: AppTheme.parseColor(hex),
                                   borderRadius: BorderRadius.circular(8),
                                   border: Border.all(
-                                    color: prefs.accentColorHex.toUpperCase() == hex ? Colors.white : Colors.transparent,
+                                    color: AppTheme.parseColor(prefs.accentColorHex).toARGB32() ==
+                                            AppTheme.parseColor(hex).toARGB32()
+                                        ? AppTheme.textPrimary(context, prefs)
+                                        : Colors.transparent,
                                     width: 2.5,
                                   ),
                                 ),
@@ -449,14 +496,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         runSpacing: 6,
                         children: prefs.designItems.map((item) {
                           final isNone = item.trim().toLowerCase() == 'none';
+                          if (isNone) {
+                            return Chip(
+                              avatar: Icon(Icons.lock_outline_rounded, size: 13, color: AppTheme.textSecondary(context, prefs)),
+                              label: Text(
+                                item.toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary(context, prefs),
+                                ),
+                              ),
+                            );
+                          }
                           return InputChip(
                             label: Text(item.toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                            onDeleted: isNone
-                                ? null
-                                : () {
-                                    final next = prefs.designItems.where((x) => x != item).toList();
-                                    state.updatePreferences(prefs.copyWith(designItems: next));
-                                  },
+                            onDeleted: () {
+                              final next = prefs.designItems.where((x) => x != item).toList();
+                              state.updatePreferences(prefs.copyWith(designItems: next));
+                            },
                           );
                         }).toList(),
                       ),
@@ -476,9 +534,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 final val = _newItemCtrl.text.trim().toUpperCase();
                                 if (val.isEmpty) return;
                                 final exists = prefs.designItems.any((x) => x.toUpperCase() == val);
-                                if (!exists) {
-                                  state.updatePreferences(prefs.copyWith(designItems: [...prefs.designItems, val]));
+                                if (exists) {
+                                  AppSnackBar.showWarning(context, message: 'Item "$val" already exists.');
+                                  return;
                                 }
+                                state.updatePreferences(prefs.copyWith(designItems: [...prefs.designItems, val]));
                                 _newItemCtrl.clear();
                               },
                             ),
@@ -491,9 +551,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 final val = _newItemCtrl.text.trim().toUpperCase();
                                 if (val.isEmpty) return;
                                 final exists = prefs.designItems.any((x) => x.toUpperCase() == val);
-                                if (!exists) {
-                                  state.updatePreferences(prefs.copyWith(designItems: [...prefs.designItems, val]));
+                                if (exists) {
+                                  AppSnackBar.showWarning(context, message: 'Item "$val" already exists.');
+                                  return;
                                 }
+                                state.updatePreferences(prefs.copyWith(designItems: [...prefs.designItems, val]));
                                 _newItemCtrl.clear();
                               },
                               icon: const Icon(Icons.add_rounded, size: 16),
@@ -510,6 +572,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ],
+    ),
     ),
     );
   }

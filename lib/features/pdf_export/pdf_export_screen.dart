@@ -147,11 +147,37 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     _persistPdfColumns(context.read<ProductionState>());
   }
 
+  List<String> _scopedKnownOperators(ProductionState state) {
+    if (_operatorFilter != AppStrings.allOperators) return [_operatorFilter];
+    return state.activeOperators.where((o) {
+      if (_machineFilter != AppStrings.allMachines) {
+        final parts = _machineFilter.split('::');
+        if (parts.length == 2) return o.isAssignedTo(parts[0], parts[1]);
+        return o.isAssignedTo(_khataFilter, _machineFilter);
+      }
+      if (_khataFilter != AppStrings.allKhatas) {
+        final prefix = '${_khataFilter.trim().toLowerCase()}::';
+        return o.assignedMachines.any((m) => m.trim().toLowerCase().startsWith(prefix));
+      }
+      return true;
+    }).map((o) => o.name).toList();
+  }
+
   List<ProductionEntry> _filtered(ProductionState state) {
     final q = _searchCtrl.text.trim().toLowerCase();
     return state.entries.where((e) {
       if (_khataFilter != AppStrings.allKhatas && e.khataName != _khataFilter) return false;
-      if (_machineFilter != AppStrings.allMachines && e.machineNo != _machineFilter) return false;
+      if (_machineFilter != AppStrings.allMachines) {
+        final parts = _machineFilter.split('::');
+        if (parts.length == 2) {
+          if (e.khataName.trim().toLowerCase() != parts[0].trim().toLowerCase() ||
+              e.machineNo.trim().toUpperCase() != parts[1].trim().toUpperCase()) {
+            return false;
+          }
+        } else if (e.machineNo != _machineFilter) {
+          return false;
+        }
+      }
       if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
       if (_operatorFilter != AppStrings.allOperators && e.operatorName != _operatorFilter) return false;
       if (_sampleFilter == 'Real' && e.isSample) return false;
@@ -224,9 +250,8 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         ? await ProductionPdfBuilder.buildOperatorRanking(
             report: ProductionAnalytics.analyze(
               rows,
-              knownOperators: _operatorFilter == AppStrings.allOperators
-                  ? state.activeOperators.map((o) => o.name).toList()
-                  : [_operatorFilter],
+              knownOperators: _scopedKnownOperators(state),
+              sampleMode: _sampleFilter,
             ),
             prefs: state.prefs,
             config: _config(),
@@ -254,12 +279,42 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
+
+    if (_khataFilter != AppStrings.allKhatas &&
+        !state.activeKhatas.any((k) => k.name == _khataFilter)) {
+      _khataFilter = AppStrings.allKhatas;
+      _machineFilter = AppStrings.allMachines;
+    }
+    if (_machineFilter != AppStrings.allMachines &&
+        !state.machinesForKhata(_khataFilter).any((m) => '${m.khataName}::${m.machineNo}' == _machineFilter)) {
+      _machineFilter = AppStrings.allMachines;
+    }
+    if (_operatorFilter != AppStrings.allOperators &&
+        !state.activeOperators.any((o) => o.name == _operatorFilter)) {
+      _operatorFilter = AppStrings.allOperators;
+    }
+
     final rows = _filtered(state);
+    final rankingReport = _reportType == 'operator_ranking'
+        ? ProductionAnalytics.analyze(
+            rows,
+            knownOperators: _scopedKnownOperators(state),
+            sampleMode: _sampleFilter,
+          )
+        : null;
+    final effectiveCount = _reportType == 'operator_ranking'
+        ? (_performanceFilter == null
+            ? rankingReport!.operatorRanks.length
+            : rankingReport!.operatorRanks
+                .where((r) => PerformanceClassifier.classify(r.avgStitchPerDay, prefs.lowStitchThreshold) == _performanceFilter)
+                .length)
+        : rows.length;
+    final isExportEmpty = effectiveCount == 0;
     final colCfg = _activeEditingCols;
 
     final bindings = <ShortcutActivator, VoidCallback>{};
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.pdfSave, () {
-      if (rows.isNotEmpty) _saveFinalPdf(rows, state);
+      if (!isExportEmpty) _saveFinalPdf(rows, state);
     });
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.pdfSearch, _searchFocus.requestFocus);
 
@@ -280,32 +335,51 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border))),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.picture_as_pdf_rounded, color: AppTheme.dangerRed, size: 20),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text('PDF Export Studio', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    Row(
+                      children: [
+                        const Icon(Icons.picture_as_pdf_rounded, color: AppTheme.dangerRed, size: 20),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'PDF Export Studio',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          tooltip: 'Refresh Preview',
+                          onPressed: () => _triggerPreview(immediate: true),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      tooltip: 'Refresh Preview',
-                      onPressed: () => _triggerPreview(immediate: true),
-                    ),
-                    ElevatedButton.icon(
-                      onPressed: rows.isEmpty ? null : () => _saveFinalPdf(rows, state),
-                      icon: const Icon(Icons.download_rounded, size: 16),
-                      label: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text('Save PDF'),
-                          const SizedBox(width: 5),
-                          ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSave), prefs: prefs, inverted: true),
-                        ],
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: accent,
-                        foregroundColor: AppTheme.contrastText(accent),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: isExportEmpty ? null : () => _saveFinalPdf(rows, state),
+                        icon: const Icon(Icons.download_rounded, size: 16),
+                        label: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('Save PDF'),
+                            const SizedBox(width: 6),
+                            ShortcutBadge(
+                              HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSave),
+                              prefs: prefs,
+                              inverted: true,
+                              disabled: isExportEmpty,
+                            ),
+                          ],
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: accent,
+                          foregroundColor: AppTheme.contrastText(accent),
+                        ),
                       ),
                     ),
                   ],
@@ -345,7 +419,12 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                       ),
                       Divider(color: border),
                       const SizedBox(height: 6),
-                      Text('1. Data Filters (${rows.length} entries)', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
+                      Text(
+                        _reportType == 'operator_ranking'
+                            ? '1. Data Filters ($effectiveCount operators / ${rows.length} entries)'
+                            : '1. Data Filters (${rows.length} entries)',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: accent),
+                      ),
                       const SizedBox(height: 8),
                       AppTextField(
                         label: 'Search M.No, Operator, D.No (${HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSearch)})',
@@ -379,7 +458,10 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                         prefs: prefs,
                         items: [
                           const DropdownMenuItem(value: AppStrings.allMachines, child: Text(AppStrings.allMachines)),
-                          ...state.machinesForKhata(_khataFilter).map((m) => DropdownMenuItem(value: m.machineNo, child: Text('${m.machineNo} (${m.khataName})'))),
+                          ...state.machinesForKhata(_khataFilter).map((m) => DropdownMenuItem(
+                                value: '${m.khataName}::${m.machineNo}',
+                                child: Text('${m.machineNo} (${m.khataName})'),
+                              )),
                         ],
                         onChanged: (v) {
                           setState(() => _machineFilter = v ?? AppStrings.allMachines);
@@ -691,9 +773,8 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                 ? ProductionPdfBuilder.buildOperatorRanking(
                     report: ProductionAnalytics.analyze(
                       rows,
-                      knownOperators: _operatorFilter == AppStrings.allOperators
-                          ? state.activeOperators.map((o) => o.name).toList()
-                          : [_operatorFilter],
+                      knownOperators: _scopedKnownOperators(state),
+                      sampleMode: _sampleFilter,
                     ),
                     prefs: prefs,
                     config: _config(),

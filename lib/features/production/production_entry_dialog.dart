@@ -50,6 +50,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
 
   String? _inlineError;
   ProductionEntry? _conflictMatch;
+  bool _isSaving = false;
   late final TextEditingController _operatorCtrl;
   late final TextEditingController _frameCtrl;
   late final TextEditingController _tBreakCtrl;
@@ -74,7 +75,15 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     _machineNo = e?.machineNo ?? widget.initialMachine ?? (machines.firstOrNull?.machineNo ?? 'M-01');
     _shift = e?.shift ?? widget.initialShift ?? AppStrings.shiftDay;
     _operator = e?.operatorName ?? state.autoOperatorFor(_khata, _machineNo);
-    _itemType = (e?.itemType ?? '').isEmpty ? 'None' : e!.itemType;
+    final rawItem = (e?.itemType ?? '').trim();
+    if (rawItem.isEmpty || rawItem.toLowerCase() == 'none') {
+      _itemType = 'None';
+    } else {
+      _itemType = state.prefs.designItems.firstWhere(
+        (x) => x.toUpperCase() == rawItem.toUpperCase(),
+        orElse: () => rawItem,
+      );
+    }
     _isMeter = e?.isMeterMode ?? false;
     _isBreakdown = e?.isBreakdown ?? false;
     _isSample = e?.isSample ?? false;
@@ -129,6 +138,16 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
   }
 
   Future<void> _submit(ProductionState state) async {
+    if (_isSaving) return;
+    _isSaving = true;
+    try {
+      await _submitInternal(state);
+    } finally {
+      _isSaving = false;
+    }
+  }
+
+  Future<void> _submitInternal(ProductionState state) async {
     _operator = _operatorCtrl.text.trim().toUpperCase();
     final stitch = _isBreakdown || _isMeter ? 0 : (int.tryParse(_stitchCtrl.text.trim()) ?? 0);
     final meter = _isBreakdown || !_isMeter ? 0.0 : (double.tryParse(_meterCtrl.text.trim()) ?? 0.0);
@@ -136,8 +155,12 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     final rate = _effectiveRate(state);
     final tBreak = _tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(_tBreakCtrl.text.trim()) ?? 0);
 
-    if (!_isBreakdown) {
-      String? warn;
+    String? warn;
+    if (heads <= 0) {
+      warn = AppStrings.errRequiredHeads;
+    } else if (rate <= 0) {
+      warn = AppStrings.errRequiredRate;
+    } else if (!_isBreakdown) {
       if (_operator.trim().isEmpty) {
         warn = AppStrings.errRequiredOperator;
       } else if (_designCtrl.text.trim().isEmpty) {
@@ -146,19 +169,15 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         warn = AppStrings.errRequiredMeter;
       } else if (!_isMeter && stitch <= 0) {
         warn = AppStrings.errRequiredStitch;
-      } else if (heads <= 0) {
-        warn = AppStrings.errRequiredHeads;
-      } else if (rate <= 0) {
-        warn = AppStrings.errRequiredRate;
       }
-      if (warn != null) {
-        setState(() {
-          _inlineError = warn;
-          _conflictMatch = null;
-        });
-        AppSnackBar.showWarning(context, message: warn);
-        return;
-      }
+    }
+    if (warn != null) {
+      setState(() {
+        _inlineError = warn;
+        _conflictMatch = null;
+      });
+      AppSnackBar.showWarning(context, message: warn);
+      return;
     }
 
     final dupSlot = state.findDuplicateSlot(
@@ -186,6 +205,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         shift: _shift,
         operatorName: _operator,
         designNo: _designCtrl.text.trim(),
+        isSample: _isSample,
       );
       if (dupOp != null) {
         final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
@@ -201,6 +221,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         threadBreak: tBreak,
         totalStitch: stitch,
         frame: _frameCtrl.text.trim(),
+        isSample: _isSample,
       );
       if (dupWork != null) {
         final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, dupWork);
@@ -275,6 +296,11 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     final opList = state.operatorsForMachine(_khata, _machineNo).map((o) => o.name).toList();
     if (_operator.isNotEmpty && !opList.contains(_operator)) opList.insert(0, _operator);
     final items = {...prefs.designItems, 'None'}.toList()..sort();
+    final matchedItem = items.firstWhere(
+      (i) => i.toUpperCase() == _itemType.trim().toUpperCase(),
+      orElse: () => 'None',
+    );
+    if (matchedItem != _itemType) _itemType = matchedItem;
     final preview = _preview(state);
 
     return CallbackShortcuts(
@@ -303,15 +329,30 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
-                    child: AppDateField(
-                      label: AppStrings.colDate,
-                      value: _date,
-                      prefs: prefs,
-                      onChanged: (picked) {
-                        if (picked != null && mounted) setState(() => _date = picked);
-                      },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          AppStrings.colDate,
+                          style: TextStyle(
+                            fontSize: AppTheme.scaled(12, prefs),
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textSecondary(context, prefs),
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        AppDateField(
+                          value: _date,
+                          prefs: prefs,
+                          onChanged: (picked) {
+                            if (picked != null && mounted) setState(() => _date = picked);
+                          },
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -326,9 +367,17 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                         final ms = state.machinesForKhata(v);
                         setState(() {
                           _khata = v;
-                          if (ms.isNotEmpty && !ms.any((m) => m.machineNo == _machineNo)) {
-                            _machineNo = ms.first.machineNo;
-                            _defaultHeadsHint = ms.first.headCapacity;
+                          if (ms.isEmpty) {
+                            _machineNo = '';
+                            _defaultHeadsHint = state.prefs.defaultHeads;
+                            _operator = '';
+                            _operatorCtrl.clear();
+                          } else {
+                            if (!ms.any((m) => m.machineNo == _machineNo)) {
+                              _machineNo = ms.first.machineNo;
+                            }
+                            final chosen = ms.firstWhere((m) => m.machineNo == _machineNo);
+                            _defaultHeadsHint = chosen.headCapacity;
                             _operator = state.autoOperatorFor(v, _machineNo);
                             _operatorCtrl.text = _operator;
                           }
@@ -416,6 +465,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                       label: AppStrings.colDesignNo,
                       controller: _designCtrl,
                       prefs: prefs,
+                      enabled: !_isBreakdown,
                       uppercase: true,
                       onChanged: (val) {
                         final match = state.latestForDesign(val, khata: _khata, machineNo: _machineNo);
@@ -433,7 +483,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Expanded(child: AppTextField(label: AppStrings.colFrame, controller: _frameCtrl, prefs: prefs, uppercase: true)),
+                  Expanded(child: AppTextField(label: AppStrings.colFrame, controller: _frameCtrl, prefs: prefs, enabled: !_isBreakdown, uppercase: true)),
                   const SizedBox(width: 10),
                   Expanded(
                     child: AppTextField(
@@ -441,6 +491,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                       controller: _tBreakCtrl,
                       hintText: '0',
                       prefs: prefs,
+                      enabled: !_isBreakdown,
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     ),
@@ -455,7 +506,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                       label: AppStrings.colStitch,
                       controller: _stitchCtrl,
                       prefs: prefs,
-                      readOnly: _isBreakdown || _isMeter,
+                      enabled: !_isBreakdown && !_isMeter,
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                       onChanged: (_) => setState(() {}),
@@ -467,7 +518,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                       label: AppStrings.colMeter,
                       controller: _meterCtrl,
                       prefs: prefs,
-                      readOnly: _isBreakdown || !_isMeter,
+                      enabled: !_isBreakdown && _isMeter,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       onChanged: (_) => setState(() {}),
                     ),
@@ -506,6 +557,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                       controller: _timeCtrl,
                       hintText: '00:00',
                       prefs: prefs,
+                      enabled: !_isBreakdown,
                       keyboardType: TextInputType.number,
                       inputFormatters: const [TimeColonFormatter()],
                     ),
@@ -514,10 +566,10 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                   Expanded(
                     child: AppDropdown<String>(
                       label: AppStrings.colItem,
-                      value: items.contains(_itemType) ? _itemType : 'None',
+                      value: _itemType,
                       prefs: prefs,
                       items: items.map((i) => DropdownMenuItem(value: i, child: Text(i))).toList(),
-                      onChanged: (v) => setState(() => _itemType = v ?? 'None'),
+                      onChanged: _isBreakdown ? null : (v) => setState(() => _itemType = v ?? 'None'),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -539,18 +591,33 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                 spacing: 16,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    Switch(value: _isMeter, onChanged: _isBreakdown ? null : (v) => setState(() => _isMeter = v)),
-                    const Text('Meter Mode'),
-                  ]),
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    Checkbox(value: _isBreakdown, onChanged: (v) => setState(() => _isBreakdown = v ?? false)),
-                    const Text('Machine Off (Breakdown)'),
-                  ]),
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    Checkbox(value: _isSample, onChanged: (v) => setState(() => _isSample = v ?? false)),
-                    const Text('Sample (Exclude from Real Prod.)'),
-                  ]),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(prefs.borderRadius),
+                    onTap: _isBreakdown ? null : () => setState(() => _isMeter = !_isMeter),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Switch(value: _isMeter, onChanged: _isBreakdown ? null : (v) => setState(() => _isMeter = v)),
+                      const Text('Meter Mode'),
+                      const SizedBox(width: 6),
+                    ]),
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(prefs.borderRadius),
+                    onTap: () => setState(() => _isBreakdown = !_isBreakdown),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Checkbox(value: _isBreakdown, onChanged: (v) => setState(() => _isBreakdown = v ?? false)),
+                      const Text('Machine Off (Breakdown)'),
+                      const SizedBox(width: 6),
+                    ]),
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(prefs.borderRadius),
+                    onTap: () => setState(() => _isSample = !_isSample),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Checkbox(value: _isSample, onChanged: (v) => setState(() => _isSample = v ?? false)),
+                      const Text('Sample (Exclude from Real Prod.)'),
+                      const SizedBox(width: 6),
+                    ]),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),

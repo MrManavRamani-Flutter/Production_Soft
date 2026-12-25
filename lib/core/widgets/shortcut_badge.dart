@@ -15,6 +15,7 @@ class ShortcutBadge extends StatelessWidget {
   final AppPreferences? prefs;
   final Color? color;
   final bool inverted;
+  final bool disabled;
 
   const ShortcutBadge(
     this.keys, {
@@ -22,6 +23,7 @@ class ShortcutBadge extends StatelessWidget {
     this.prefs,
     this.color,
     this.inverted = false,
+    this.disabled = false,
   });
 
   @override
@@ -32,13 +34,25 @@ class ShortcutBadge extends StatelessWidget {
             : Theme.of(context).colorScheme.primary);
     final fontSize = prefs != null ? AppTheme.scaled(10, prefs!) : 10.0;
 
-    final bg = inverted
-        ? Colors.white.withValues(alpha: 0.22)
-        : accent.withValues(alpha: 0.14);
-    final borderColor = inverted
-        ? Colors.white.withValues(alpha: 0.45)
-        : accent.withValues(alpha: 0.45);
-    final fg = inverted ? Colors.white : accent;
+    final Color bg;
+    final Color borderColor;
+    final Color fg;
+
+    if (disabled) {
+      final onSurface = Theme.of(context).colorScheme.onSurface;
+      bg = onSurface.withValues(alpha: 0.10);
+      borderColor = onSurface.withValues(alpha: 0.28);
+      fg = onSurface.withValues(alpha: 0.55);
+    } else if (inverted) {
+      final contrastFg = AppTheme.contrastText(accent);
+      bg = contrastFg.withValues(alpha: 0.18);
+      borderColor = contrastFg.withValues(alpha: 0.45);
+      fg = contrastFg;
+    } else {
+      bg = accent.withValues(alpha: 0.14);
+      borderColor = accent.withValues(alpha: 0.45);
+      fg = accent;
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),

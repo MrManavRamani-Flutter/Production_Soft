@@ -485,7 +485,37 @@ class AppDatabase {
 
   Future<void> deleteMachine(int id) async {
     final db = await database;
-    await db.delete(DbTables.machines, where: '${MachineCols.id} = ?', whereArgs: [id]);
+    final rows = await db.query(
+      DbTables.machines,
+      where: '${MachineCols.id} = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    final opRows = await db.query(DbTables.operators);
+    await db.transaction((txn) async {
+      await txn.delete(DbTables.machines, where: '${MachineCols.id} = ?', whereArgs: [id]);
+      if (rows.isNotEmpty) {
+        final khata = (rows.first[MachineCols.khataName] ?? '').toString().trim();
+        final mNo = (rows.first[MachineCols.machineNo] ?? '').toString().trim().toUpperCase();
+        if (khata.isNotEmpty && mNo.isNotEmpty) {
+          final targetKey = OperatorProfile.machineKey(khata, mNo).toLowerCase();
+          for (final r in opRows) {
+            final op = OperatorProfile.fromMap(r);
+            if (op.assignedMachines.any((k) => k.trim().toLowerCase() == targetKey)) {
+              final updated = op.assignedMachines
+                  .where((k) => k.trim().toLowerCase() != targetKey)
+                  .toList();
+              await txn.update(
+                DbTables.operators,
+                {OperatorCols.assignedMachines: jsonEncode(updated)},
+                where: '${OperatorCols.id} = ?',
+                whereArgs: [op.id],
+              );
+            }
+          }
+        }
+      }
+    });
   }
 
   // --- Operators ---
@@ -533,7 +563,26 @@ class AppDatabase {
 
   Future<void> deleteOperator(int id) async {
     final db = await database;
-    await db.delete(DbTables.operators, where: '${OperatorCols.id} = ?', whereArgs: [id]);
+    final rows = await db.query(
+      DbTables.operators,
+      where: '${OperatorCols.id} = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    await db.transaction((txn) async {
+      await txn.delete(DbTables.operators, where: '${OperatorCols.id} = ?', whereArgs: [id]);
+      if (rows.isNotEmpty) {
+        final opName = (rows.first[OperatorCols.name] ?? '').toString().trim();
+        if (opName.isNotEmpty) {
+          await txn.update(
+            DbTables.machines,
+            {MachineCols.defaultOperator: ''},
+            where: 'UPPER(${MachineCols.defaultOperator}) = UPPER(?)',
+            whereArgs: [opName],
+          );
+        }
+      }
+    });
   }
 
   // --- Production Entries ---

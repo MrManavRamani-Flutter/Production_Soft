@@ -124,6 +124,21 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
+
+    if (_khataFilter != AppStrings.allKhatas &&
+        !state.activeKhatas.any((k) => k.name == _khataFilter)) {
+      _khataFilter = AppStrings.allKhatas;
+      _machineFilter = AppStrings.allMachines;
+    }
+    if (_machineFilter != AppStrings.allMachines &&
+        !state.machinesForKhata(_khataFilter).any((m) => m.machineNo == _machineFilter)) {
+      _machineFilter = AppStrings.allMachines;
+    }
+    if (_operatorFilter != AppStrings.allOperators &&
+        !state.activeOperators.any((o) => o.name == _operatorFilter)) {
+      _operatorFilter = AppStrings.allOperators;
+    }
+
     final rows = _filtered(state);
 
     final totalPages = _rowsPerPage <= 0 ? 1 : (rows.isEmpty ? 1 : ((rows.length - 1) ~/ _rowsPerPage) + 1);
@@ -181,17 +196,15 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetSearch, _searchFocus.requestFocus);
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetFilters, () => setState(() => _showFilters = !_showFilters));
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetEditRow, () {
-      if (_selectedRowIndex != null && _selectedRowIndex! < paged.length) {
+      if (!_searchFocus.hasFocus && _selectedRowIndex != null && _selectedRowIndex! < paged.length) {
         showDialog(context: context, builder: (_) => ProductionEntryDialog(existing: paged[_selectedRowIndex!]));
       }
     });
 
     return CallbackShortcuts(
       bindings: bindings,
-      child: Stack(
-      children: [
-        Column(
-          children: [
+      child: Column(
+        children: [
             // Top Toolbar
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -244,6 +257,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                         _khataFilter = v ?? AppStrings.allKhatas;
                         _machineFilter = AppStrings.allMachines;
                         _page = 1;
+                        _selectedRowIndex = null;
                       }),
                     ),
                   ),
@@ -255,7 +269,10 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                         controller: _searchCtrl,
                         focusNode: _searchFocus,
                         style: TextStyle(fontSize: AppTheme.scaled(12.5, prefs)),
-                        onChanged: (_) => setState(() => _page = 1),
+                        onChanged: (_) => setState(() {
+                          _page = 1;
+                          _selectedRowIndex = null;
+                        }),
                         decoration: InputDecoration(
                           hintText: 'Search M.No, Operator, D.No...',
                           prefixIcon: const Icon(Icons.search_rounded, size: 16),
@@ -265,6 +282,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                                   onPressed: () => setState(() {
                                     _searchCtrl.clear();
                                     _page = 1;
+                                    _selectedRowIndex = null;
                                   }),
                                 )
                               : Padding(
@@ -324,50 +342,62 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                 ],
               ),
             ),
-            // Full-width Excel-format Table (Zero Horizontal Scroll)
+            // Full-width Excel-format Table (Zero Horizontal Scroll) + Drawer below Toolbar
             Expanded(
-              child: paged.isEmpty
-                  ? Center(child: Text(AppStrings.msgNoData, style: TextStyle(fontSize: AppTheme.scaled(13, prefs), color: AppTheme.textSecondary(context, prefs))))
-                  : Column(
-                      children: [
-                        _buildExcelHeader(context, prefs, border),
-                        Expanded(
-                          child: ListView.builder(
-                            controller: _tableScroll,
-                            itemExtent: AppTheme.rowHeight(prefs),
-                            itemCount: paged.length,
-                            itemBuilder: (ctx, i) => _buildExcelRow(
-                              ctx,
-                              state,
-                              prefs,
-                              accent,
-                              border,
-                              paged[i],
-                              startIndex + i + 1,
-                              i,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-            AppPaginationBar(
-              currentPage: safePage,
-              totalPages: totalPages,
-              totalItems: rows.length,
-              rowsPerPage: _rowsPerPage,
-              prefs: prefs,
-              onPageChanged: (p) => setState(() => _page = p),
-              onRowsPerPageChanged: (n) => setState(() {
-                _rowsPerPage = n;
-                _page = 1;
-              }),
+              child: Stack(
+                children: [
+                  Column(
+                    children: [
+                      Expanded(
+                        child: paged.isEmpty
+                            ? Center(child: Text(AppStrings.msgNoData, style: TextStyle(fontSize: AppTheme.scaled(13, prefs), color: AppTheme.textSecondary(context, prefs))))
+                            : Column(
+                                children: [
+                                  _buildExcelHeader(context, prefs, border),
+                                  Expanded(
+                                    child: ListView.builder(
+                                      controller: _tableScroll,
+                                      itemExtent: AppTheme.rowHeight(prefs),
+                                      itemCount: paged.length,
+                                      itemBuilder: (ctx, i) => _buildExcelRow(
+                                        ctx,
+                                        state,
+                                        prefs,
+                                        accent,
+                                        border,
+                                        paged[i],
+                                        startIndex + i + 1,
+                                        i,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                      AppPaginationBar(
+                        currentPage: safePage,
+                        totalPages: totalPages,
+                        totalItems: rows.length,
+                        rowsPerPage: _rowsPerPage,
+                        prefs: prefs,
+                        onPageChanged: (p) => setState(() {
+                          _page = p;
+                          _selectedRowIndex = null;
+                        }),
+                        onRowsPerPageChanged: (n) => setState(() {
+                          _rowsPerPage = n;
+                          _page = 1;
+                          _selectedRowIndex = null;
+                        }),
+                      ),
+                    ],
+                  ),
+                  if (_showFilters) _buildFilterDrawer(context, state, prefs, border),
+                ],
+              ),
             ),
           ],
         ),
-        if (_showFilters) _buildFilterDrawer(context, state, prefs, border),
-      ],
-    ),
     );
   }
 
@@ -435,7 +465,6 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     int srNo,
     int rowIdx,
   ) {
-    final lowStitch = !e.isBreakdown && !e.isMeterMode && e.totalStitch > 0 && e.totalStitch < prefs.lowStitchThreshold;
     final isSelected = _selectedRowIndex == rowIdx;
     final bg = isSelected
         ? accent.withValues(alpha: 0.12)
@@ -496,7 +525,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
             align: TextAlign.right,
             color: (!e.isBreakdown && !e.isSample && !e.isMeterMode && e.totalStitch > 0)
                 ? PerformanceClassifier.classify(e.totalStitch, prefs.lowStitchThreshold).color
-                : (lowStitch ? AppTheme.dangerRed : null),
+                : null,
             weight: FontWeight.w600,
           ),
           cell(e.designNo.isEmpty ? '-' : e.designNo, 5, align: TextAlign.center),
@@ -543,7 +572,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
 
   Widget _buildFilterDrawer(BuildContext context, ProductionState state, AppPreferences prefs, Color border) {
     return Positioned(
-      top: 52,
+      top: 0,
       right: 0,
       bottom: 0,
       width: 300,
@@ -577,6 +606,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                     _khataFilter = v ?? AppStrings.allKhatas;
                     _machineFilter = AppStrings.allMachines;
                     _page = 1;
+                    _selectedRowIndex = null;
                   }),
                 ),
                 const SizedBox(height: 10),
@@ -591,6 +621,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   onChanged: (v) => setState(() {
                     _machineFilter = v ?? AppStrings.allMachines;
                     _page = 1;
+                    _selectedRowIndex = null;
                   }),
                 ),
                 const SizedBox(height: 10),
@@ -606,6 +637,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   onChanged: (v) => setState(() {
                     _shiftFilter = v ?? AppStrings.shiftAll;
                     _page = 1;
+                    _selectedRowIndex = null;
                   }),
                 ),
                 const SizedBox(height: 10),
@@ -620,6 +652,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   onChanged: (v) => setState(() {
                     _operatorFilter = v ?? AppStrings.allOperators;
                     _page = 1;
+                    _selectedRowIndex = null;
                   }),
                 ),
                 const SizedBox(height: 10),
@@ -635,6 +668,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   onChanged: (v) => setState(() {
                     _sampleFilter = v ?? 'Real';
                     _page = 1;
+                    _selectedRowIndex = null;
                   }),
                 ),
                 const SizedBox(height: 10),
@@ -649,6 +683,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   onChanged: (v) => setState(() {
                     _perfFilter = v;
                     _page = 1;
+                    _selectedRowIndex = null;
                   }),
                 ),
                 const SizedBox(height: 12),
@@ -660,6 +695,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                       onSelected: (_) => setState(() {
                         _singleDateMode = true;
                         _page = 1;
+                        _selectedRowIndex = null;
                       }),
                     ),
                     const SizedBox(width: 8),
@@ -669,6 +705,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                       onSelected: (_) => setState(() {
                         _singleDateMode = false;
                         _page = 1;
+                        _selectedRowIndex = null;
                       }),
                     ),
                   ],
@@ -684,6 +721,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                     onChanged: (d) => setState(() {
                       _singleDate = d;
                       _page = 1;
+                      _selectedRowIndex = null;
                     }),
                   ),
                 ] else ...[
@@ -696,6 +734,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                     onChanged: (d) => setState(() {
                       _fromDate = d;
                       _page = 1;
+                      _selectedRowIndex = null;
                     }),
                   ),
                   const SizedBox(height: 10),
@@ -708,6 +747,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                     onChanged: (d) => setState(() {
                       _toDate = d;
                       _page = 1;
+                      _selectedRowIndex = null;
                     }),
                   ),
                 ],
@@ -721,11 +761,13 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                       _shiftFilter = AppStrings.shiftAll;
                       _operatorFilter = AppStrings.allOperators;
                       _sampleFilter = 'Real';
+                      _perfFilter = null;
                       _singleDate = null;
                       _fromDate = null;
                       _toDate = null;
                       _searchCtrl.clear();
                       _page = 1;
+                      _selectedRowIndex = null;
                     }),
                     child: const Text(AppStrings.btnResetFilters),
                   ),

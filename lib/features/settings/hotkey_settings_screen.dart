@@ -88,7 +88,18 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
             autofocus: true,
             onKeyEvent: (_, ev) {
               if (ev is! KeyDownEvent) return KeyEventResult.ignored;
-              if (_modifierKeys.contains(ev.logicalKey)) return KeyEventResult.handled;
+              if (_modifierKeys.contains(ev.logicalKey) || ev.logicalKey == LogicalKeyboardKey.tab) {
+                return ev.logicalKey == LogicalKeyboardKey.tab
+                    ? KeyEventResult.ignored
+                    : KeyEventResult.handled;
+              }
+              final focused = FocusManager.instance.primaryFocus?.context?.widget;
+              if ((focused is ButtonStyleButton || focused is IconButton) &&
+                  (ev.logicalKey == LogicalKeyboardKey.enter ||
+                      ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                      ev.logicalKey == LogicalKeyboardKey.space)) {
+                return KeyEventResult.ignored;
+              }
               final ctrl = HardwareKeyboard.instance.isControlPressed ||
                   HardwareKeyboard.instance.isMetaPressed;
               final alt = HardwareKeyboard.instance.isAltPressed;
@@ -157,7 +168,7 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                           border: Border.all(color: AppTheme.warningAmber),
                         ),
                         child: Text(
-                          'Conflict: Already used by "${conflict.title}" (${conflict.category}). Saving will keep both or you can press a different key.',
+                          'Conflict: Same key is used by "${conflict.title}" (${conflict.category}). Two active shortcuts in the same scope can override one another — choose a different key.',
                           style: const TextStyle(fontSize: 11.5, color: AppTheme.warningAmber, fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -260,30 +271,53 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
           HotkeyCatalog.label(prefs, a.id).toLowerCase().contains(q);
     }).toList();
 
+    if (_selectedRowIndex != null && _selectedRowIndex! >= list.length) {
+      _selectedRowIndex = list.isNotEmpty ? list.length - 1 : null;
+    }
+
     final rowHeight = AppTheme.rowHeight(prefs) + 2;
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchFocus.requestFocus,
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-          if (_searchFocus.hasFocus || list.isEmpty) return;
-          final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, list.length - 1);
-          setState(() => _selectedRowIndex = next);
-          ScrollHelper.ensureIndexVisible(_tableScroll, next, rowHeight);
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-          if (_searchFocus.hasFocus || list.isEmpty) return;
-          final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, list.length - 1);
-          setState(() => _selectedRowIndex = next);
-          ScrollHelper.ensureIndexVisible(_tableScroll, next, rowHeight);
-        },
-        const SingleActivator(LogicalKeyboardKey.enter): () {
-          if (_searchFocus.hasFocus || _selectedRowIndex == null || _selectedRowIndex! >= list.length) return;
-          _recordHotkey(context, state, list[_selectedRowIndex!]);
-        },
       },
-      child: Scaffold(
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: (_, ev) {
+          if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+          if (ev.logicalKey == LogicalKeyboardKey.escape) {
+            if (_searchFocus.hasFocus || _searchCtrl.text.isNotEmpty) {
+              _searchFocus.unfocus();
+              if (_searchCtrl.text.isNotEmpty) setState(() { _searchCtrl.clear(); _selectedRowIndex = null; });
+              return KeyEventResult.handled;
+            }
+            Navigator.of(context).pop();
+            return KeyEventResult.handled;
+          }
+          if (_searchFocus.hasFocus) return KeyEventResult.ignored;
+          if (ev.logicalKey == LogicalKeyboardKey.arrowDown && list.isNotEmpty) {
+            final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, list.length - 1);
+            setState(() => _selectedRowIndex = next);
+            ScrollHelper.ensureIndexVisible(_tableScroll, next, rowHeight);
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.arrowUp && list.isNotEmpty) {
+            final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, list.length - 1);
+            setState(() => _selectedRowIndex = next);
+            ScrollHelper.ensureIndexVisible(_tableScroll, next, rowHeight);
+            return KeyEventResult.handled;
+          }
+          if ((ev.logicalKey == LogicalKeyboardKey.enter || ev.logicalKey == LogicalKeyboardKey.numpadEnter) &&
+              _selectedRowIndex != null &&
+              _selectedRowIndex! < list.length) {
+            final focused = FocusManager.instance.primaryFocus?.context?.widget;
+            if (focused is ButtonStyleButton || focused is IconButton) return KeyEventResult.ignored;
+            _recordHotkey(context, state, list[_selectedRowIndex!]);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Scaffold(
         backgroundColor: AppTheme.scaffoldBg(context, prefs),
         appBar: AppBar(
           backgroundColor: AppTheme.cardBg(context, prefs),
@@ -324,6 +358,9 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                       await _saveMap(state, {});
                       if (context.mounted) AppSnackBar.showSuccess(context, message: 'All hotkeys reset to defaults.');
                     },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: customMap.isEmpty ? AppTheme.textSecondary(context, prefs) : AppTheme.dangerRed,
+              ),
               icon: const Icon(Icons.restart_alt_rounded, size: 16),
               label: const Text('Reset All'),
             ),
@@ -354,14 +391,17 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                     child: TextField(
                       controller: _searchCtrl,
                       focusNode: _searchFocus,
-                      onChanged: (_) => setState(() {}),
+                      onChanged: (_) => setState(() => _selectedRowIndex = null),
                       decoration: InputDecoration(
                         hintText: 'Search action or key (Ctrl+F)...',
                         prefixIcon: const Icon(Icons.search_rounded, size: 16),
                         suffixIcon: _searchCtrl.text.isNotEmpty
                             ? IconButton(
                                 icon: const Icon(Icons.close_rounded, size: 16),
-                                onPressed: () => setState(() => _searchCtrl.clear()),
+                                onPressed: () => setState(() {
+                                  _searchCtrl.clear();
+                                  _selectedRowIndex = null;
+                                }),
                               )
                             : null,
                         isDense: true,
@@ -372,7 +412,10 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                     ChoiceChip(
                       label: Text(cat),
                       selected: _category == cat,
-                      onSelected: (_) => setState(() => _category = cat),
+                      onSelected: (_) => setState(() {
+                        _category = cat;
+                        _selectedRowIndex = null;
+                      }),
                     ),
                 ],
               ),
@@ -395,7 +438,7 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                         ExcelColumnDef('Description', 8, TextAlign.left),
                         ExcelColumnDef('Hotkey', 4, TextAlign.center),
                         ExcelColumnDef('Default', 3, TextAlign.center),
-                        ExcelColumnDef('Manage', 4, TextAlign.center),
+                        ExcelColumnDef('Manage', 5, TextAlign.center),
                       ],
                       prefs: prefs,
                       border: border,
@@ -416,7 +459,10 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                                   ? Colors.transparent
                                   : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35));
                           return InkWell(
-                            onTap: () => setState(() => _selectedRowIndex = i),
+                            onTap: () {
+                              _searchFocus.unfocus();
+                              setState(() => _selectedRowIndex = i);
+                            },
                             child: Container(
                               height: rowHeight,
                               decoration: BoxDecoration(
@@ -469,28 +515,31 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                                   ),
                                 ),
                                 Expanded(
-                                  flex: 4,
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      TextButton.icon(
-                                        onPressed: () => _recordHotkey(context, state, a),
-                                        icon: const Icon(Icons.edit_rounded, size: 14),
-                                        label: const Text('Edit'),
-                                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                                      ),
-                                      if (isCustom)
-                                        IconButton(
-                                          tooltip: 'Reset to ${a.defaultBinding.formatLabel()}',
-                                          icon: const Icon(Icons.restart_alt_rounded, size: 16, color: AppTheme.warningAmber),
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                                          onPressed: () async {
-                                            final next = Map<String, HotkeyBinding>.from(customMap)..remove(a.id);
-                                            await _saveMap(state, next);
-                                          },
+                                  flex: 5,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        TextButton.icon(
+                                          onPressed: () => _recordHotkey(context, state, a),
+                                          icon: const Icon(Icons.edit_rounded, size: 14),
+                                          label: const Text('Edit'),
+                                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                                         ),
-                                    ],
+                                        if (isCustom)
+                                          IconButton(
+                                            tooltip: 'Reset to ${a.defaultBinding.formatLabel()}',
+                                            icon: const Icon(Icons.restart_alt_rounded, size: 16, color: AppTheme.warningAmber),
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                            onPressed: () async {
+                                              final next = Map<String, HotkeyBinding>.from(customMap)..remove(a.id);
+                                              await _saveMap(state, next);
+                                            },
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],
@@ -506,6 +555,7 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

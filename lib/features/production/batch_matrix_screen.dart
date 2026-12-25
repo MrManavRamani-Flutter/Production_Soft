@@ -9,6 +9,7 @@ import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_date_field.dart';
+import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/production_entry.dart';
@@ -60,6 +61,10 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final state = context.watch<ProductionState>();
+    if (_selectedKhata != AppStrings.allKhatas &&
+        !state.activeKhatas.any((k) => k.name == _selectedKhata)) {
+      _selectedKhata = AppStrings.allKhatas;
+    }
     final sig = '${state.activeKhatas.map((k) => k.name).join(",")}|${state.activeMachines.map((m) => "${m.khataName}:${m.machineNo}:${m.headCapacity}:${m.defaultOperator}").join(",")}';
     if (_mastersSignature.isNotEmpty && sig != _mastersSignature) {
       _buildSlots();
@@ -132,7 +137,10 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     slot.rateCtrl.addListener(touch);
     slot.designCtrl.addListener(() {
       if (slot.suppressListeners) return;
-      final dno = slot.designCtrl.text.trim();
+      final currentText = slot.designCtrl.text;
+      if (currentText == slot.lastDesignText) return;
+      slot.lastDesignText = currentText;
+      final dno = currentText.trim();
       if (dno.isNotEmpty && (slot.saved == null || dno.toLowerCase() != slot.saved!.designNo.toLowerCase())) {
         final match = state.latestForDesign(dno, khata: slot.khata, machineNo: slot.machineNo);
         if (match != null) {
@@ -147,17 +155,23 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     });
   }
 
-  void _syncFromProvider() {
+  void _syncFromProvider({bool preserveUnsaved = false, MatrixSlot? onlySlot}) {
     final state = context.read<ProductionState>();
     final selectedIso = DateParseUtils.formatIso(_selectedDate);
     final bySlotKey = <String, ProductionEntry>{};
     for (final e in state.entries) {
-      if (e.isSample) continue;
-      if (DateParseUtils.formatIso(e.date) == selectedIso) {
+      if (DateParseUtils.formatIso(e.date) != selectedIso) continue;
+      if (!e.isSample) {
         bySlotKey[e.slotKey] = e;
+      } else {
+        bySlotKey.putIfAbsent(e.slotKey, () => e);
       }
     }
-    for (final s in _slots) {
+    final targets = onlySlot != null ? [onlySlot] : _slots;
+    for (final s in targets) {
+      if (preserveUnsaved && s != onlySlot && !s.isLocked && (s.hasPendingInput || s.isEditingSaved)) {
+        continue;
+      }
       final match = bySlotKey['$selectedIso|${s.keyId}'];
       s.loadFromSaved(
         match,
@@ -200,32 +214,38 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     final rate = slot.effectiveRate();
     final tBreak = slot.tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(slot.tBreakCtrl.text.trim()) ?? 0);
 
+    if (heads <= 0 || rate <= 0) {
+      final warn = 'Enter valid Heads (> 0) & Rate (> 0) for ${slot.machineNo} (${slot.shift}).';
+      batchErrors?.add(warn);
+      if (showFeedback) AppSnackBar.showWarning(context, message: warn);
+      return false;
+    }
+
+    final dupSlot = state.findDuplicateSlot(
+      excludeId: slot.saved?.id,
+      date: _selectedDate,
+      khata: slot.khata,
+      machineNo: slot.machineNo,
+      shift: slot.shift,
+      isSample: slot.isSample,
+    );
+    if (dupSlot != null) {
+      final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateSlot, dupSlot);
+      _reportConflict(msg, dupSlot, showFeedback: showFeedback);
+      batchErrors?.add(msg);
+      return false;
+    }
+
     if (!slot.isBreakdown) {
       if (slot.operatorCtrl.text.trim().isEmpty ||
           slot.designCtrl.text.trim().isEmpty ||
           (!slot.isMeter && stitch <= 0) ||
-          (slot.isMeter && meter <= 0) ||
-          heads <= 0 ||
-          rate <= 0) {
+          (slot.isMeter && meter <= 0)) {
         final warn = 'Complete Operator, D.No, Stitch/Meter, Heads & Rate for ${slot.machineNo} (${slot.shift}).';
         batchErrors?.add(warn);
         if (showFeedback) {
           AppSnackBar.showWarning(context, message: warn);
         }
-        return false;
-      }
-      final dupSlot = state.findDuplicateSlot(
-        excludeId: slot.saved?.id,
-        date: _selectedDate,
-        khata: slot.khata,
-        machineNo: slot.machineNo,
-        shift: slot.shift,
-        isSample: slot.isSample,
-      );
-      if (dupSlot != null) {
-        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateSlot, dupSlot);
-        _reportConflict(msg, dupSlot, showFeedback: showFeedback);
-        batchErrors?.add(msg);
         return false;
       }
       final dupOp = state.findDuplicateOpDesign(
@@ -234,6 +254,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         shift: slot.shift,
         operatorName: slot.operatorCtrl.text.trim(),
         designNo: slot.designCtrl.text.trim(),
+        isSample: slot.isSample,
       );
       if (dupOp != null) {
         final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
@@ -246,6 +267,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         threadBreak: tBreak,
         totalStitch: stitch,
         frame: slot.frameCtrl.text.trim(),
+        isSample: slot.isSample,
       );
       if (dupWork != null) {
         final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, dupWork);
@@ -291,7 +313,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
           _highlightedSlotKey = null;
         });
       }
-      _syncFromProvider();
+      _syncFromProvider(preserveUnsaved: true, onlySlot: slot);
       if (showFeedback) {
         AppSnackBar.showSuccess(context, message: AppStrings.msgSaved);
         _focusNextUnlockedSlot(prevVisible, prevIdx, savedSlot: slot);
@@ -414,6 +436,8 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
             context,
             message: 'Saved $saved entries, ${errors.length} skipped: ${errors.first}',
             duration: const Duration(seconds: 6),
+            actionLabel: _conflictEntry != null ? (_conflictEntry!.isSample ? 'Inspect' : 'Locate') : null,
+            onAction: _conflictEntry != null ? () => _jumpToEntry(_conflictEntry!) : null,
           );
         } else {
           AppSnackBar.showError(
@@ -614,6 +638,18 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     final bindings = <ShortcutActivator, VoidCallback>{
       const SingleActivator(LogicalKeyboardKey.numpadEnter, meta: true): () => _saveFocusedSlot(state),
       const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true): () => _saveFocusedSlot(state),
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        final focused = _focusedSlot.value;
+        if (focused != null && focused.saved != null && focused.isEditingSaved) {
+          focused.loadFromSaved(
+            focused.saved,
+            state.autoOperatorFor(focused.khata, focused.machineNo),
+            prefs.defaultRate,
+          );
+          focused.tick.value++;
+          _totalsTick.value++;
+        }
+      },
     };
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixSaveAll, _saveAll);
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixSaveRow, () => _saveFocusedSlot(state));
@@ -704,14 +740,18 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                       },
                     ),
                   ),
-                  DropdownButton<String>(
-                    value: _selectedKhata,
-                    underline: const SizedBox.shrink(),
-                    items: [
-                      const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
-                      ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
-                    ],
-                    onChanged: (v) => setState(() => _selectedKhata = v ?? AppStrings.allKhatas),
+                  SizedBox(
+                    width: 170,
+                    child: AppDropdown<String>(
+                      label: '',
+                      value: _selectedKhata,
+                      prefs: prefs,
+                      items: [
+                        const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
+                        ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
+                      ],
+                      onChanged: (v) => setState(() => _selectedKhata = v ?? AppStrings.allKhatas),
+                    ),
                   ),
                   ChoiceChip(label: const Text('Machine-wise (D+N)'), selected: !_shiftWise, onSelected: (_) => setState(() => _shiftWise = false)),
                   ChoiceChip(label: const Text('Shift-wise (D→N)'), selected: _shiftWise, onSelected: (_) => setState(() => _shiftWise = true)),
@@ -795,6 +835,11 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(12),
                 children: khataGroups.entries.map((entry) {
+                  final khataAllSlots = _slots.where((s) =>
+                      s.khata.toLowerCase() == entry.key.toLowerCase() &&
+                      (_shiftFilter == 'All' || s.shift == _shiftFilter));
+                  final totalSavedForKhata = khataAllSlots.where((s) => s.saved != null).length;
+                  final totalForKhata = khataAllSlots.length;
                   return Container(
                     margin: const EdgeInsets.only(bottom: 14),
                     decoration: BoxDecoration(
@@ -813,7 +858,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                             borderRadius: BorderRadius.vertical(top: Radius.circular(prefs.borderRadius)),
                           ),
                           child: Text(
-                            '${entry.key} (${entry.value.where((s) => s.saved != null).length}/${entry.value.length} saved)',
+                            '${entry.key} ($totalSavedForKhata/$totalForKhata saved)',
                             style: TextStyle(fontWeight: FontWeight.bold, color: accent, fontSize: AppTheme.scaled(14, prefs)),
                           ),
                         ),

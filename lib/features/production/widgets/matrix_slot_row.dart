@@ -266,9 +266,9 @@ class MatrixSlotRow extends StatelessWidget {
                     ),
                   ),
                 ),
-                _gridField(context, rowIdx, 7, slot.meterCtrl, slot.focusNodes[7], 5, enabled: !locked && !slot.isBreakdown && slot.isMeter, prefs: prefs, hint: 'MTR'),
+                _gridField(context, rowIdx, 7, slot.meterCtrl, slot.focusNodes[7], 5, enabled: !locked && !slot.isBreakdown && slot.isMeter, decimalOnly: true, prefs: prefs, hint: 'MTR'),
                 _gridField(context, rowIdx, 8, slot.headsCtrl, slot.focusNodes[8], 4, enabled: !locked, digitsOnly: true, prefs: prefs, hint: '${slot.defaultHeads}'),
-                _gridField(context, rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 5, enabled: !locked, prefs: prefs, hint: CalculationEngine.formatRate(slot.defaultRate)),
+                _gridField(context, rowIdx, 9, slot.rateCtrl, slot.focusNodes[9], 5, enabled: !locked, decimalOnly: true, prefs: prefs, hint: CalculationEngine.formatRate(slot.defaultRate)),
                 Expanded(
                   flex: 7,
                   child: ValueListenableBuilder<double>(
@@ -411,7 +411,23 @@ class MatrixSlotRow extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (!locked)
+                if (!locked && slot.saved != null && slot.isEditingSaved)
+                  IconButton(
+                    tooltip: 'Cancel Edit (Revert)',
+                    icon: const Icon(Icons.close_rounded, size: 15),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 22, minHeight: 24),
+                    onPressed: () {
+                      slot.loadFromSaved(
+                        slot.saved,
+                        state.autoOperatorFor(slot.khata, slot.machineNo),
+                        state.prefs.defaultRate,
+                      );
+                      slot.tick.value++;
+                      totalsTick.value++;
+                    },
+                  ),
+                if (!locked && slot.saved == null)
                   IconButton(
                     tooltip: '${AppStrings.btnSwap} (${HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSwap)})',
                     icon: const Icon(Icons.swap_horiz_rounded, size: 15),
@@ -438,11 +454,13 @@ class MatrixSlotRow extends StatelessWidget {
     required AppPreferences prefs,
     String? hint,
     bool digitsOnly = false,
+    bool decimalOnly = false,
     bool uppercase = false,
     List<TextInputFormatter>? extraFormatters,
   }) {
     final formatters = <TextInputFormatter>[
       if (digitsOnly) FilteringTextInputFormatter.digitsOnly,
+      if (decimalOnly) FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
       if (uppercase) const UpperCaseTextFormatter(),
       ...?extraFormatters,
     ];

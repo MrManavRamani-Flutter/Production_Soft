@@ -201,9 +201,7 @@ class BackupRestoreService {
     }
 
     final db = await _appDb.database;
-    final currentProdCountRows = await db.rawQuery('SELECT COUNT(*) as c FROM ${DbTables.production}');
-    final currentProdCount = (currentProdCountRows.first['c'] as num?)?.toInt() ?? 0;
-    final effectiveMerge = merge && currentProdCount > 0;
+    final effectiveMerge = merge;
     AppPreferences activePrefs = await _appDb.getPreferences();
 
     await db.transaction((txn) async {

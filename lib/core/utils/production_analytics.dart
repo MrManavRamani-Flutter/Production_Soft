@@ -166,8 +166,13 @@ abstract final class ProductionAnalytics {
   static ProductionAnalyticsReport analyze(
     List<ProductionEntry> entries, {
     List<String> knownOperators = const [],
+    String sampleMode = 'Real',
   }) {
-    final real = entries.where((e) => !e.isSample).toList();
+    final real = switch (sampleMode) {
+      'Sample' => entries.where((e) => e.isSample).toList(),
+      'All' => entries.toList(),
+      _ => entries.where((e) => !e.isSample).toList(),
+    };
     final periodLabel = _detectPeriod(real);
 
     // Overall average stitch (non-breakdown)

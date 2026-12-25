@@ -82,10 +82,22 @@ class _MainShellState extends State<_MainShell> {
   void _showShortcutsHelp(BuildContext context, AppPreferences prefs) {
     showDialog<void>(
       context: context,
-      builder: (ctx) => CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(ctx),
-          const SingleActivator(LogicalKeyboardKey.enter): () => Navigator.pop(ctx),
+      builder: (ctx) => Focus(
+        autofocus: true,
+        onKeyEvent: (_, ev) {
+          if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+          if (ev.logicalKey == LogicalKeyboardKey.escape) {
+            Navigator.pop(ctx);
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.enter ||
+              ev.logicalKey == LogicalKeyboardKey.numpadEnter) {
+            final focused = FocusManager.instance.primaryFocus?.context?.widget;
+            if (focused is ButtonStyleButton || focused is IconButton) return KeyEventResult.ignored;
+            Navigator.pop(ctx);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
         },
         child: AlertDialog(
           title: Row(
@@ -155,12 +167,6 @@ class _MainShellState extends State<_MainShell> {
               ),
             ),
           ),
-          actions: [
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close (Esc)'),
-            ),
-          ],
         ),
       ),
     );
@@ -255,7 +261,12 @@ class _MainShellState extends State<_MainShell> {
                     message: '${AppStrings.appTitle} (${AppStrings.versionLabel})',
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: Image.asset('assets/icons/app_icon.png', width: 34, height: 34),
+                      child: Image.asset(
+                        'assets/icons/app_icon.png',
+                        width: 34,
+                        height: 34,
+                        errorBuilder: (_, __, ___) => Icon(Icons.show_chart_rounded, size: 28, color: accent),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -283,7 +294,10 @@ class _MainShellState extends State<_MainShell> {
                           children: [
                             Icon(Icons.keyboard_rounded, size: 20, color: accent),
                             const SizedBox(height: 2),
-                            ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.globalHelp), prefs: prefs),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.globalHelp), prefs: prefs),
+                            ),
                           ],
                         ),
                       ),
@@ -295,44 +309,49 @@ class _MainShellState extends State<_MainShell> {
             selectedIconTheme: IconThemeData(color: accent),
             destinations: [
               NavigationRailDestination(
-                icon: Tooltip(message: '${AppStrings.navSheet} (${ShortcutLabels.combo('1')})', child: _railIcon(Icons.table_chart_outlined, 1, prefs)),
-                selectedIcon: Tooltip(message: '${AppStrings.navSheet} (${ShortcutLabels.combo('1')})', child: _railIcon(Icons.table_chart_rounded, 1, prefs)),
+                icon: Tooltip(message: '${AppStrings.navSheet} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab1)})', child: _railIcon(Icons.table_chart_outlined, 1, prefs)),
+                selectedIcon: Tooltip(message: '${AppStrings.navSheet} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab1)})', child: _railIcon(Icons.table_chart_rounded, 1, prefs)),
                 label: const Text(AppStrings.navSheet),
               ),
               NavigationRailDestination(
-                icon: Tooltip(message: '${AppStrings.navMatrix} (${ShortcutLabels.combo('2')})', child: _railIcon(Icons.grid_on_outlined, 2, prefs)),
-                selectedIcon: Tooltip(message: '${AppStrings.navMatrix} (${ShortcutLabels.combo('2')})', child: _railIcon(Icons.grid_on_rounded, 2, prefs)),
+                icon: Tooltip(message: '${AppStrings.navMatrix} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab2)})', child: _railIcon(Icons.grid_on_outlined, 2, prefs)),
+                selectedIcon: Tooltip(message: '${AppStrings.navMatrix} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab2)})', child: _railIcon(Icons.grid_on_rounded, 2, prefs)),
                 label: const Text(AppStrings.navMatrix),
               ),
               NavigationRailDestination(
-                icon: Tooltip(message: 'Rankings & Attendance (${ShortcutLabels.combo('3')})', child: _railIcon(Icons.emoji_events_outlined, 3, prefs)),
-                selectedIcon: Tooltip(message: 'Rankings & Attendance (${ShortcutLabels.combo('3')})', child: _railIcon(Icons.emoji_events_rounded, 3, prefs)),
+                icon: Tooltip(message: 'Rankings & Attendance (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab3)})', child: _railIcon(Icons.emoji_events_outlined, 3, prefs)),
+                selectedIcon: Tooltip(message: 'Rankings & Attendance (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab3)})', child: _railIcon(Icons.emoji_events_rounded, 3, prefs)),
                 label: const Text('Rankings'),
               ),
               NavigationRailDestination(
-                icon: Tooltip(message: 'PDF Export & Preview (${ShortcutLabels.combo('4')})', child: _railIcon(Icons.picture_as_pdf_outlined, 4, prefs)),
-                selectedIcon: Tooltip(message: 'PDF Export & Preview (${ShortcutLabels.combo('4')})', child: _railIcon(Icons.picture_as_pdf_rounded, 4, prefs)),
+                icon: Tooltip(message: 'PDF Export & Preview (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab4)})', child: _railIcon(Icons.picture_as_pdf_outlined, 4, prefs)),
+                selectedIcon: Tooltip(message: 'PDF Export & Preview (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab4)})', child: _railIcon(Icons.picture_as_pdf_rounded, 4, prefs)),
                 label: const Text('PDF Export'),
               ),
               NavigationRailDestination(
-                icon: Tooltip(message: '${AppStrings.navMasters} (${ShortcutLabels.combo('5')})', child: _railIcon(Icons.precision_manufacturing_outlined, 5, prefs)),
-                selectedIcon: Tooltip(message: '${AppStrings.navMasters} (${ShortcutLabels.combo('5')})', child: _railIcon(Icons.precision_manufacturing_rounded, 5, prefs)),
+                icon: Tooltip(message: '${AppStrings.navMasters} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab5)})', child: _railIcon(Icons.precision_manufacturing_outlined, 5, prefs)),
+                selectedIcon: Tooltip(message: '${AppStrings.navMasters} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab5)})', child: _railIcon(Icons.precision_manufacturing_rounded, 5, prefs)),
                 label: const Text(AppStrings.navMasters),
               ),
               NavigationRailDestination(
-                icon: Tooltip(message: '${AppStrings.navBackup} (${ShortcutLabels.combo('6')})', child: _railIcon(Icons.backup_outlined, 6, prefs)),
-                selectedIcon: Tooltip(message: '${AppStrings.navBackup} (${ShortcutLabels.combo('6')})', child: _railIcon(Icons.backup_rounded, 6, prefs)),
+                icon: Tooltip(message: '${AppStrings.navBackup} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab6)})', child: _railIcon(Icons.backup_outlined, 6, prefs)),
+                selectedIcon: Tooltip(message: '${AppStrings.navBackup} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab6)})', child: _railIcon(Icons.backup_rounded, 6, prefs)),
                 label: const Text(AppStrings.navBackup),
               ),
               NavigationRailDestination(
-                icon: Tooltip(message: '${AppStrings.navSettings} (${ShortcutLabels.combo('7')})', child: _railIcon(Icons.tune_outlined, 7, prefs)),
-                selectedIcon: Tooltip(message: '${AppStrings.navSettings} (${ShortcutLabels.combo('7')})', child: _railIcon(Icons.tune_rounded, 7, prefs)),
+                icon: Tooltip(message: '${AppStrings.navSettings} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab7)})', child: _railIcon(Icons.tune_outlined, 7, prefs)),
+                selectedIcon: Tooltip(message: '${AppStrings.navSettings} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab7)})', child: _railIcon(Icons.tune_rounded, 7, prefs)),
                 label: const Text(AppStrings.navSettings),
               ),
             ],
           ),
           VerticalDivider(width: 1, color: AppTheme.border(context, prefs)),
-          Expanded(child: pages[_index]),
+          Expanded(
+            child: IndexedStack(
+              index: _index,
+              children: pages,
+            ),
+          ),
         ],
       ),
     ),

@@ -36,6 +36,8 @@ class AppDateField extends StatefulWidget {
 class _AppDateFieldState extends State<AppDateField> {
   late final TextEditingController _ctrl;
   final FocusNode _focus = FocusNode();
+  bool _hasText = false;
+  bool _invalid = false;
 
   @override
   void initState() {
@@ -43,9 +45,22 @@ class _AppDateFieldState extends State<AppDateField> {
     _ctrl = TextEditingController(
       text: widget.value != null ? DateParseUtils.formatDmy(widget.value!) : '',
     );
+    _hasText = _ctrl.text.isNotEmpty;
+    _ctrl.addListener(_onTextChanged);
     _focus.addListener(() {
       if (!_focus.hasFocus) _commitTyped();
     });
+  }
+
+  void _onTextChanged() {
+    if (!mounted) return;
+    final has = _ctrl.text.isNotEmpty;
+    if (has != _hasText || _invalid) {
+      setState(() {
+        _hasText = has;
+        _invalid = false;
+      });
+    }
   }
 
   @override
@@ -53,12 +68,16 @@ class _AppDateFieldState extends State<AppDateField> {
     super.didUpdateWidget(oldWidget);
     if (widget.value != oldWidget.value && !_focus.hasFocus) {
       final next = widget.value != null ? DateParseUtils.formatDmy(widget.value!) : '';
-      if (_ctrl.text != next) _ctrl.text = next;
+      if (_ctrl.text != next) {
+        _ctrl.text = next;
+        _invalid = false;
+      }
     }
   }
 
   @override
   void dispose() {
+    _ctrl.removeListener(_onTextChanged);
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
@@ -68,18 +87,23 @@ class _AppDateFieldState extends State<AppDateField> {
     final raw = _ctrl.text.trim();
     if (raw.isEmpty) {
       if (widget.allowClear) {
-        widget.onChanged(null);
+        if (widget.value != null) widget.onChanged(null);
       } else if (widget.value != null) {
         _ctrl.text = DateParseUtils.formatDmy(widget.value!);
       }
+      if (mounted && _invalid) setState(() => _invalid = false);
       return;
     }
     final parsed = DateParseUtils.parseFlexible(raw);
     if (parsed != null) {
       _ctrl.text = DateParseUtils.formatDmy(parsed);
+      if (mounted && _invalid) setState(() => _invalid = false);
       widget.onChanged(parsed);
-    } else if (widget.value != null) {
-      _ctrl.text = DateParseUtils.formatDmy(widget.value!);
+    } else {
+      if (widget.value != null) {
+        _ctrl.text = DateParseUtils.formatDmy(widget.value!);
+      }
+      if (mounted) setState(() => _invalid = widget.value == null);
     }
   }
 
@@ -103,6 +127,7 @@ class _AppDateFieldState extends State<AppDateField> {
     }
     if (picked != null && mounted) {
       _ctrl.text = DateParseUtils.formatDmy(picked);
+      setState(() => _invalid = false);
       widget.onChanged(picked);
     }
   }
@@ -135,8 +160,13 @@ class _AppDateFieldState extends State<AppDateField> {
                 FocusScope.of(context).nextFocus();
               },
               onChanged: (v) {
-                if (v.trim().length >= 8) {
-                  final p = DateParseUtils.parseFlexible(v);
+                final trimmed = v.trim();
+                if (trimmed.isEmpty) {
+                  if (widget.allowClear) widget.onChanged(null);
+                  return;
+                }
+                if (trimmed.length >= 6) {
+                  final p = DateParseUtils.parseFlexible(trimmed);
                   if (p != null) widget.onChanged(p);
                 }
               },
@@ -144,14 +174,23 @@ class _AppDateFieldState extends State<AppDateField> {
                 labelText: widget.label.isEmpty ? null : widget.label,
                 hintText: widget.hint,
                 isDense: true,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(radius)),
-                suffixIcon: widget.allowClear && _ctrl.text.isNotEmpty
+                enabledBorder: _invalid
+                    ? OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(radius),
+                        borderSide: const BorderSide(color: AppTheme.dangerRed, width: 1.4),
+                      )
+                    : null,
+                suffixIcon: widget.allowClear && _hasText
                     ? IconButton(
                         icon: const Icon(Icons.close_rounded, size: 15),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                         tooltip: 'Clear Date',
                         onPressed: () {
                           _ctrl.clear();
+                          setState(() => _invalid = false);
                           widget.onChanged(null);
                         },
                       )
@@ -166,8 +205,8 @@ class _AppDateFieldState extends State<AppDateField> {
           child: OutlinedButton(
             onPressed: _pickDate,
             style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-              minimumSize: const Size(38, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+              minimumSize: const Size(34, 34),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
             ),
             child: const Icon(Icons.calendar_month_rounded, size: 17),

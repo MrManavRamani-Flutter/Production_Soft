@@ -215,8 +215,9 @@ abstract final class HotkeyCatalog {
       if (decoded is! Map) return {};
       final result = <String, HotkeyBinding>{};
       for (final e in decoded.entries) {
-        if (e.value is Map) {
-          result[e.key.toString()] = HotkeyBinding.fromMap(Map<String, dynamic>.from(e.value as Map));
+        final key = e.key.toString();
+        if (e.value is Map && byId.containsKey(key)) {
+          result[key] = HotkeyBinding.fromMap(Map<String, dynamic>.from(e.value as Map));
         }
       }
       return result;

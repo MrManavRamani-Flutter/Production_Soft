@@ -20,6 +20,7 @@ class _SplashScreenState extends State<SplashScreen>
   late final Animation<double> _fade;
   late final Animation<double> _scale;
   String _status = AppStrings.splashInitializing;
+  String? _error;
 
   @override
   void initState() {
@@ -36,12 +37,24 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Future<void> _boot() async {
-    final state = context.read<ProductionState>();
-    await state.initialize();
-    if (!mounted) return;
-    setState(() => _status = AppStrings.splashReady);
-    await Future.delayed(const Duration(milliseconds: 450));
-    if (mounted) widget.onReady();
+    setState(() {
+      _error = null;
+      _status = AppStrings.splashInitializing;
+    });
+    try {
+      final state = context.read<ProductionState>();
+      await state.initialize();
+      if (!mounted) return;
+      setState(() => _status = AppStrings.splashReady);
+      await Future.delayed(const Duration(milliseconds: 450));
+      if (mounted) widget.onReady();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Initialization failed: $e';
+        _status = 'Error starting Production Pulse';
+      });
+    }
   }
 
   @override
@@ -99,6 +112,20 @@ class _SplashScreenState extends State<SplashScreen>
                     color: AppTheme.textSecondary(context, prefs),
                   ),
                 ),
+                if (_error != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: AppTheme.dangerRed, fontSize: 12),
+                  ),
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    onPressed: _boot,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Retry'),
+                  ),
+                ],
                 const SizedBox(height: 24),
                 SizedBox(
                   width: 220,

@@ -17,6 +17,7 @@ import 'package:production_pulse/core/widgets/grid_autocomplete_cell.dart';
 import 'package:production_pulse/core/widgets/time_colon_formatter.dart';
 import 'package:production_pulse/core/widgets/upper_case_formatter.dart';
 import 'package:production_pulse/features/production/batch_matrix_screen.dart';
+import 'package:production_pulse/features/rankings/rankings_screen.dart';
 import 'package:production_pulse/models/app_preferences.dart';
 import 'package:production_pulse/models/production_entry.dart';
 import 'package:production_pulse/providers/production_state.dart';
@@ -790,6 +791,105 @@ void main() {
 
     await tester.tap(find.text('Locate Row'));
     await tester.pumpAndSettle();
+  });
+
+  test('ProductionAnalytics sampleMode supports Sample & All, and Smart Merge preserves masters at 0 entries', () async {
+    final state = ProductionState();
+    await state.initialize();
+
+    final sampleOnlyReport = ProductionAnalytics.analyze(state.entries, sampleMode: 'Sample');
+    final expectedSamples = state.entries.where((e) => e.isSample).length;
+    if (expectedSamples > 0) {
+      expect(sampleOnlyReport.operatorRanks.isNotEmpty, isTrue);
+    }
+
+    // Clear all production entries while preserving Khatas/Machines, then run Smart Merge
+    const clearProdJson = '''
+{
+  "app": "Production Pulse",
+  "version": 5,
+  "khata_accounts": [{"name": "Beads", "display_order": 1, "is_active": 1}],
+  "machines": [{"machine_no": "M-01", "name": "Machine 01", "khata_name": "Beads", "head_capacity": 23, "is_active": 1}],
+  "operators": [{"name": "EXISTING OP", "assigned_machines": ["Beads::M-01"], "is_active": 1}],
+  "production_entries": []
+}
+''';
+    await state.restoreBackupJson(clearProdJson, merge: false);
+    expect(state.entries, isEmpty);
+    expect(state.operators.any((o) => o.name == 'EXISTING OP'), isTrue);
+
+    const mergeJson = '''
+{
+  "app": "Production Pulse",
+  "version": 5,
+  "khata_accounts": [{"name": "400", "display_order": 2, "is_active": 1}],
+  "machines": [{"machine_no": "M-02", "name": "Machine 02", "khata_name": "400", "head_capacity": 28, "is_active": 1}],
+  "operators": [],
+  "production_entries": []
+}
+''';
+    await state.restoreBackupJson(mergeJson, merge: true);
+    expect(state.operators.any((o) => o.name == 'EXISTING OP'), isTrue, reason: 'Smart Merge at 0 entries must preserve existing operators');
+    expect(state.khatas.any((k) => k.name == '400'), isTrue);
+  });
+
+  testWidgets('RankingsScreen renders cleanly without duplicate machine dropdown crash or overflow', (tester) async {
+    tester.view.physicalSize = const Size(1400, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: const MaterialApp(home: Scaffold(body: RankingsScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Rankings & Attendance'), findsOneWidget);
+    expect(find.text('All Machines'), findsOneWidget);
+  });
+
+  testWidgets('BatchMatrixScreen Save does not wipe other unsaved rows', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+    final dayDate = DateTime(2030, 5, 12);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(home: BatchMatrixScreen(initialDate: dayDate)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final listFields = find.descendant(
+      of: find.byType(ListView).first,
+      matching: find.byType(TextField),
+    );
+
+    // Type draft into Row 1 before saving Row 0
+    await tester.enterText(listFields.at(11), 'GOPAL');
+    await tester.enterText(listFields.at(11 + 4), 'D-555');
+
+    // Fill Row 0 and Save
+    await tester.enterText(listFields.at(0), 'RAJU');
+    await tester.enterText(listFields.at(3), '340000');
+    await tester.enterText(listFields.at(4), 'D-501');
+    await tester.pump();
+    await tester.tap(find.text(AppStrings.btnSave).first);
+    await tester.pumpAndSettle();
+
+    // Row 1 unsaved draft must still be preserved!
+    expect(tester.widget<TextField>(listFields.at(11 + 4)).controller?.text, 'D-555');
   });
 }
 

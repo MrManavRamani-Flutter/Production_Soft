@@ -36,6 +36,7 @@ class MatrixSlot {
   bool isEditingSaved = false;
   bool isSaving = false;
   bool suppressListeners = false;
+  String lastDesignText = '';
 
   MatrixSlot({
     required this.khata,
@@ -119,6 +120,7 @@ class MatrixSlot {
         isMeter = e.isMeterMode;
         isBreakdown = e.isBreakdown;
         isSample = e.isSample;
+        lastDesignText = designCtrl.text;
         liveAmount.value = e.finalAmount;
       } else {
         // Leave text fields blank and show defaults as hints for fast keyboard entry
@@ -136,6 +138,7 @@ class MatrixSlot {
         isMeter = false;
         isBreakdown = false;
         isSample = false;
+        lastDesignText = '';
         liveAmount.value = 0.0;
       }
     } finally {

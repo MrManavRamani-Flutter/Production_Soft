@@ -83,6 +83,9 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
     final selectedDone = countsByDay[DateParseUtils.formatIso(_selected)]?.length ?? 0;
     final selectedLeft = (expectedPerDay - selectedDone).clamp(0, expectedPerDay);
 
+    final isDark = AppTheme.presetFor(prefs).isDark;
+    final amberText = isDark ? AppTheme.warningAmber : const Color(0xFFB45309);
+
     void moveSelected(int deltaDays) {
       setState(() {
         _selected = _selected.add(Duration(days: deltaDays));
@@ -90,23 +93,59 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
       });
     }
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
-        const SingleActivator(LogicalKeyboardKey.enter): () => Navigator.of(context).pop(_selected),
-        const SingleActivator(LogicalKeyboardKey.numpadEnter): () => Navigator.of(context).pop(_selected),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => moveSelected(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => moveSelected(1),
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () => moveSelected(-7),
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () => moveSelected(7),
-        const SingleActivator(LogicalKeyboardKey.pageUp): () =>
-            setState(() => _month = DateTime(_month.year, _month.month - 1, 1)),
-        const SingleActivator(LogicalKeyboardKey.pageDown): () =>
-            setState(() => _month = DateTime(_month.year, _month.month + 1, 1)),
+    void moveMonth(int deltaMonths) {
+      setState(() {
+        final nextMonth = DateTime(_month.year, _month.month + deltaMonths, 1);
+        final maxDay = DateUtils.getDaysInMonth(nextMonth.year, nextMonth.month);
+        _month = nextMonth;
+        _selected = DateTime(nextMonth.year, nextMonth.month, _selected.day.clamp(1, maxDay));
+      });
+    }
+
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (_, ev) {
+        if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+        if (ev.logicalKey == LogicalKeyboardKey.escape) {
+          Navigator.of(context).pop();
+          return KeyEventResult.handled;
+        }
+        if (ev.logicalKey == LogicalKeyboardKey.arrowLeft) {
+          moveSelected(-1);
+          return KeyEventResult.handled;
+        }
+        if (ev.logicalKey == LogicalKeyboardKey.arrowRight) {
+          moveSelected(1);
+          return KeyEventResult.handled;
+        }
+        if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
+          moveSelected(-7);
+          return KeyEventResult.handled;
+        }
+        if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
+          moveSelected(7);
+          return KeyEventResult.handled;
+        }
+        if (ev.logicalKey == LogicalKeyboardKey.pageUp) {
+          moveMonth(-1);
+          return KeyEventResult.handled;
+        }
+        if (ev.logicalKey == LogicalKeyboardKey.pageDown) {
+          moveMonth(1);
+          return KeyEventResult.handled;
+        }
+        if (ev.logicalKey == LogicalKeyboardKey.enter ||
+            ev.logicalKey == LogicalKeyboardKey.numpadEnter) {
+          final focused = FocusManager.instance.primaryFocus?.context?.widget;
+          if (focused is TextButton || focused is ElevatedButton || focused is IconButton) {
+            return KeyEventResult.ignored;
+          }
+          Navigator.of(context).pop(_selected);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
       },
-      child: Focus(
-        autofocus: true,
-        child: AlertDialog(
+      child: AlertDialog(
       backgroundColor: AppTheme.cardBg(context, prefs),
       titlePadding: const EdgeInsets.fromLTRB(18, 14, 14, 8),
       contentPadding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
@@ -122,20 +161,21 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
           ),
           IconButton(
             icon: const Icon(Icons.chevron_left_rounded),
-            tooltip: 'Previous Month',
-            onPressed: () => setState(() => _month = DateTime(_month.year, _month.month - 1, 1)),
+            tooltip: 'Previous Month (PgUp)',
+            onPressed: () => moveMonth(-1),
           ),
           Text(DateFormat('MMMM yyyy').format(_month), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
           IconButton(
             icon: const Icon(Icons.chevron_right_rounded),
-            tooltip: 'Next Month',
-            onPressed: () => setState(() => _month = DateTime(_month.year, _month.month + 1, 1)),
+            tooltip: 'Next Month (PgDn)',
+            onPressed: () => moveMonth(1),
           ),
         ],
       ),
       content: SizedBox(
         width: 680,
-        child: Column(
+        child: SingleChildScrollView(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -145,7 +185,7 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
               runSpacing: 6,
               children: [
                 _badge('Complete: $completeDays days', AppTheme.successGreen),
-                _badge('Partial: $partialDays days', AppTheme.warningAmber),
+                _badge('Partial: $partialDays days', amberText),
                 _badge('Not Entered: $emptyDays days', AppTheme.dangerRed),
                 _badge('Selected (${DateParseUtils.formatDmy(_selected)}): $selectedDone/$expectedPerDay done • $selectedLeft left', accent),
               ],
@@ -187,7 +227,7 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
                 } else if (expectedPerDay > 0 && done >= expectedPerDay) {
                   statusColor = AppTheme.successGreen;
                 } else {
-                  statusColor = AppTheme.warningAmber;
+                  statusColor = amberText;
                 }
 
                 return InkWell(
@@ -238,6 +278,7 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
               ),
           ],
         ),
+        ),
       ),
       actions: [
         TextButton(
@@ -265,7 +306,6 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
           style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
         ),
       ],
-    ),
     ),
     );
   }

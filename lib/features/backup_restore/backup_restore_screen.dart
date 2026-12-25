@@ -89,7 +89,14 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
       final preview = state.backupService.verifyIntegrity(jsonContent);
       if (!preview.isValid) {
-        if (mounted) AppSnackBar.showError(context, message: preview.error);
+        if (mounted) {
+          setState(() {
+            _pendingJson = null;
+            _preview = null;
+            _selectedName = '';
+          });
+          AppSnackBar.showError(context, message: preview.error);
+        }
         return;
       }
       if (!mounted) return;
@@ -100,7 +107,14 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
       });
       AppSnackBar.showSuccess(context, message: 'Verified "${picked.name}" (${preview.productionCount} entries).');
     } catch (e) {
-      if (mounted) AppSnackBar.showError(context, message: 'Failed to load backup: $e');
+      if (mounted) {
+        setState(() {
+          _pendingJson = null;
+          _preview = null;
+          _selectedName = '';
+        });
+        AppSnackBar.showError(context, message: 'Failed to load backup: $e');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -122,6 +136,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     try {
       await state.restoreBackupJson(_pendingJson!, merge: merge);
       if (!mounted) return;
+      setState(() => _selectedTrashIndex = null);
       AppSnackBar.showSuccess(context, message: AppStrings.msgRestored);
     } catch (e) {
       if (mounted) AppSnackBar.showError(context, message: 'Restore failed: $e');
@@ -136,34 +151,11 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
+    if (_selectedTrashIndex != null && _selectedTrashIndex! >= state.trash.length) {
+      _selectedTrashIndex = state.trash.isNotEmpty ? state.trash.length - 1 : null;
+    }
 
-    final bindings = <ShortcutActivator, VoidCallback>{
-      const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-        if (state.trash.isEmpty) return;
-        final next = _selectedTrashIndex == null ? 0 : (_selectedTrashIndex! + 1).clamp(0, state.trash.length - 1);
-        setState(() => _selectedTrashIndex = next);
-        ScrollHelper.ensureIndexVisible(_trashScroll, next, AppTheme.rowHeight(prefs));
-      },
-      const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-        if (state.trash.isEmpty) return;
-        final next = _selectedTrashIndex == null ? 0 : (_selectedTrashIndex! - 1).clamp(0, state.trash.length - 1);
-        setState(() => _selectedTrashIndex = next);
-        ScrollHelper.ensureIndexVisible(_trashScroll, next, AppTheme.rowHeight(prefs));
-      },
-      const SingleActivator(LogicalKeyboardKey.enter): () async {
-        if (_selectedTrashIndex == null || _selectedTrashIndex! >= state.trash.length) return;
-        final id = (state.trash[_selectedTrashIndex!]['id'] as num?)?.toInt();
-        if (id != null) {
-          await state.restoreFromTrash(id);
-          if (context.mounted) AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
-        }
-      },
-      const SingleActivator(LogicalKeyboardKey.delete): () async {
-        if (_selectedTrashIndex == null || _selectedTrashIndex! >= state.trash.length) return;
-        final id = (state.trash[_selectedTrashIndex!]['id'] as num?)?.toInt();
-        if (id != null) await state.deleteTrashItem(id);
-      },
-    };
+    final bindings = <ShortcutActivator, VoidCallback>{};
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.backupExport, () {
       if (!_busy) _exportBackup(state);
     });
@@ -173,7 +165,62 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
     return CallbackShortcuts(
       bindings: bindings,
-      child: Column(
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: (_, ev) {
+          if (ev is! KeyDownEvent || state.trash.isEmpty) return KeyEventResult.ignored;
+          if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
+            final next = _selectedTrashIndex == null ? 0 : (_selectedTrashIndex! + 1).clamp(0, state.trash.length - 1);
+            setState(() => _selectedTrashIndex = next);
+            ScrollHelper.ensureIndexVisible(_trashScroll, next, AppTheme.rowHeight(prefs));
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
+            final next = _selectedTrashIndex == null ? 0 : (_selectedTrashIndex! - 1).clamp(0, state.trash.length - 1);
+            setState(() => _selectedTrashIndex = next);
+            ScrollHelper.ensureIndexVisible(_trashScroll, next, AppTheme.rowHeight(prefs));
+            return KeyEventResult.handled;
+          }
+          if ((ev.logicalKey == LogicalKeyboardKey.enter || ev.logicalKey == LogicalKeyboardKey.numpadEnter) &&
+              _selectedTrashIndex != null &&
+              _selectedTrashIndex! < state.trash.length) {
+            final focused = FocusManager.instance.primaryFocus?.context?.widget;
+            if (focused is ButtonStyleButton || focused is IconButton) return KeyEventResult.ignored;
+            final id = (state.trash[_selectedTrashIndex!]['id'] as num?)?.toInt();
+            if (id != null) {
+              state.restoreFromTrash(id).then((_) {
+                if (context.mounted) {
+                  setState(() => _selectedTrashIndex = null);
+                  AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
+                }
+              });
+            }
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.delete &&
+              _selectedTrashIndex != null &&
+              _selectedTrashIndex! < state.trash.length) {
+            final item = state.trash[_selectedTrashIndex!];
+            final id = (item['id'] as num?)?.toInt();
+            final title = (item['title'] ?? 'this entry').toString();
+            if (id != null) {
+              showConfirmDialog(
+                context,
+                title: 'Delete Permanently?',
+                message: 'Permanently delete "$title" from Trash?',
+                confirmLabel: 'Delete',
+                confirmColor: AppTheme.dangerRed,
+              ).then((ok) async {
+                if (!ok) return;
+                await state.deleteTrashItem(id);
+                if (context.mounted) setState(() => _selectedTrashIndex = null);
+              });
+            }
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Column(
       children: [
         // Top Header & Live Database Stats Strip
         Container(
@@ -188,16 +235,22 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
               Icon(Icons.cloud_sync_rounded, color: accent, size: 22),
               const SizedBox(width: 8),
               const Text('Backup, Restore & Trash Recovery', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              const Spacer(),
-              Wrap(
-                spacing: 10,
-                children: [
-                  _statPill('Khatas: ${state.khatas.length}', accent),
-                  _statPill('Machines: ${state.machines.length}', AppTheme.infoBlue),
-                  _statPill('Operators: ${state.operators.length}', AppTheme.samplePurple),
-                  _statPill('Entries: ${state.entries.length}', AppTheme.successGreen),
-                  _statPill('Trash: ${state.trash.length}', state.trash.isEmpty ? AppTheme.textSecondary(context, prefs) : AppTheme.warningAmber),
-                ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      _statPill('Khatas: ${state.khatas.length}', accent),
+                      _statPill('Machines: ${state.machines.length}', AppTheme.infoBlue),
+                      _statPill('Operators: ${state.operators.length}', AppTheme.samplePurple),
+                      _statPill('Entries: ${state.entries.length}', AppTheme.successGreen),
+                      _statPill('Trash: ${state.trash.length}', state.trash.isEmpty ? AppTheme.textSecondary(context, prefs) : AppTheme.warningAmber),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
@@ -230,7 +283,12 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                 children: [
                                   const Text(AppStrings.btnCreateBackup),
                                   const SizedBox(width: 6),
-                                  ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.backupExport), prefs: prefs, inverted: true),
+                                  ShortcutBadge(
+                                    HotkeyCatalog.label(prefs, HotkeyCatalog.backupExport),
+                                    prefs: prefs,
+                                    inverted: true,
+                                    disabled: _busy,
+                                  ),
                                 ],
                               ),
                               style: ElevatedButton.styleFrom(
@@ -339,21 +397,18 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                             borderRadius: BorderRadius.vertical(top: Radius.circular(prefs.borderRadius)),
                             border: Border(bottom: BorderSide(color: border)),
                           ),
-                          child: Row(
+                          child: Wrap(
+                            spacing: 10,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               const Icon(Icons.delete_sweep_rounded, size: 18, color: AppTheme.warningAmber),
-                              const SizedBox(width: 8),
                               Text('Deleted Entries Trash (${state.trash.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                              const SizedBox(width: 12),
                               ShortcutHintItem(keys: '↑/↓', label: 'Select', prefs: prefs),
-                              const SizedBox(width: 8),
                               ShortcutHintItem(keys: '↵', label: 'Restore', prefs: prefs),
-                              const SizedBox(width: 8),
                               ShortcutHintItem(keys: 'Del', label: 'Delete', prefs: prefs),
-                              const Spacer(),
                               Text('One-click restore to active Production Sheet', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs))),
                               if (state.trash.isNotEmpty) ...[
-                                const SizedBox(width: 10),
                                 TextButton.icon(
                                   onPressed: () async {
                                     final ok = await showConfirmDialog(
@@ -364,16 +419,22 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                       confirmColor: AppTheme.successGreenDark,
                                     );
                                     if (!ok) return;
-                                    for (final item in [...state.trash]) {
-                                      final id = (item['id'] as num?)?.toInt();
-                                      if (id != null) await state.restoreFromTrash(id);
+                                    try {
+                                      for (final item in [...state.trash]) {
+                                        final id = (item['id'] as num?)?.toInt();
+                                        if (id != null) await state.restoreFromTrash(id);
+                                      }
+                                      if (context.mounted) {
+                                        setState(() => _selectedTrashIndex = null);
+                                        AppSnackBar.showSuccess(context, message: 'All trash entries restored.');
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) AppSnackBar.showError(context, message: 'Restore All failed: $e');
                                     }
-                                    if (context.mounted) AppSnackBar.showSuccess(context, message: 'All trash entries restored.');
                                   },
                                   icon: const Icon(Icons.restore_rounded, size: 15),
                                   label: const Text('Restore All'),
                                 ),
-                                const SizedBox(width: 6),
                                 TextButton.icon(
                                   onPressed: () async {
                                     final ok = await showConfirmDialog(
@@ -385,7 +446,10 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                     );
                                     if (!ok) return;
                                     await state.emptyTrash();
-                                    if (context.mounted) AppSnackBar.showSuccess(context, message: 'Trash emptied.');
+                                    if (context.mounted) {
+                                      setState(() => _selectedTrashIndex = null);
+                                      AppSnackBar.showSuccess(context, message: 'Trash emptied.');
+                                    }
                                   },
                                   icon: const Icon(Icons.delete_forever_rounded, size: 15, color: AppTheme.dangerRed),
                                   label: const Text('Empty Trash', style: TextStyle(color: AppTheme.dangerRed)),
@@ -416,7 +480,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                 Expanded(flex: 1, child: Center(child: Text('#', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)))),
                                 Expanded(flex: 6, child: Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('Entry Summary', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)))),
                                 Expanded(flex: 3, child: Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('Deleted At', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)))),
-                                Expanded(flex: 2, child: Center(child: Text('Action', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)))),
+                                Expanded(flex: 3, child: Center(child: Text('Action', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)))),
                               ],
                             ),
                           ),
@@ -448,32 +512,50 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                       Expanded(flex: 6, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text((item['title'] ?? '').toString(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
                                       Expanded(flex: 3, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text((item['deleted_at'] ?? '').toString(), overflow: TextOverflow.ellipsis))),
                                       Expanded(
-                                        flex: 2,
-                                        child: Row(
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          children: [
-                                            TextButton.icon(
-                                              onPressed: () async {
-                                                final id = (item['id'] as num?)?.toInt();
-                                                if (id != null) {
-                                                  await state.restoreFromTrash(id);
-                                                  if (context.mounted) AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
-                                                }
-                                              },
-                                              icon: const Icon(Icons.restore_from_trash_rounded, size: 16),
-                                              label: const Text('Restore'),
-                                            ),
-                                            IconButton(
-                                              tooltip: 'Delete Permanently',
-                                              icon: const Icon(Icons.delete_forever_outlined, size: 16, color: AppTheme.dangerRed),
-                                              padding: EdgeInsets.zero,
-                                              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                                              onPressed: () async {
-                                                final id = (item['id'] as num?)?.toInt();
-                                                if (id != null) await state.deleteTrashItem(id);
-                                              },
-                                            ),
-                                          ],
+                                        flex: 3,
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Row(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            children: [
+                                              TextButton.icon(
+                                                onPressed: () async {
+                                                  final id = (item['id'] as num?)?.toInt();
+                                                  if (id != null) {
+                                                    await state.restoreFromTrash(id);
+                                                    if (context.mounted) {
+                                                      setState(() => _selectedTrashIndex = null);
+                                                      AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
+                                                    }
+                                                  }
+                                                },
+                                                icon: const Icon(Icons.restore_from_trash_rounded, size: 16),
+                                                label: const Text('Restore'),
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Delete Permanently',
+                                                icon: const Icon(Icons.delete_forever_outlined, size: 16, color: AppTheme.dangerRed),
+                                                padding: EdgeInsets.zero,
+                                                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                                onPressed: () async {
+                                                  final id = (item['id'] as num?)?.toInt();
+                                                  final title = (item['title'] ?? 'this entry').toString();
+                                                  if (id != null) {
+                                                    final ok = await showConfirmDialog(
+                                                      context,
+                                                      title: 'Delete Permanently?',
+                                                      message: 'Permanently delete "$title" from Trash?',
+                                                      confirmLabel: 'Delete',
+                                                      confirmColor: AppTheme.dangerRed,
+                                                    );
+                                                    if (!ok) return;
+                                                    await state.deleteTrashItem(id);
+                                                    if (context.mounted) setState(() => _selectedTrashIndex = null);
+                                                  }
+                                                },
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -493,6 +575,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
           ),
         ),
       ],
+    ),
     ),
     );
   }

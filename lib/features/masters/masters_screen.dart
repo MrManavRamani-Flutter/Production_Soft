@@ -38,7 +38,7 @@ class _MastersScreenState extends State<MastersScreen> {
   final FocusNode _searchFocus = FocusNode();
   final ScrollController _tableScroll = ScrollController();
   int? _selectedRowIndex;
-  final Map<int, GlobalKey> _groupedRowKeys = {};
+  final Map<String, GlobalKey> _groupedRowKeys = {};
   String _cachedOpReportSig = '';
   ProductionAnalyticsReport? _cachedOpReport;
 
@@ -181,7 +181,68 @@ class _MastersScreenState extends State<MastersScreen> {
       _khataFilter = AppStrings.allKhatas;
       _statusFilter = 'All';
       _searchCtrl.clear();
+      _selectedRowIndex = null;
     });
+  }
+
+  Future<void> _confirmDeleteKhata(ProductionState state, KhataAccount k) async {
+    final mCount = state.machines.where((m) => m.khataName.toLowerCase() == k.name.toLowerCase()).length;
+    final eCount = state.entries.where((e) => e.khataName.toLowerCase() == k.name.toLowerCase()).length;
+    final extra = (mCount > 0 || eCount > 0)
+        ? '\n\nWarning: $mCount machines and $eCount production entries reference "${k.name}".'
+        : '';
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Delete Khata?',
+      message: 'Delete "${k.name}"?$extra',
+      confirmLabel: 'Delete',
+      confirmColor: AppTheme.dangerRed,
+    );
+    if (ok && k.id != null) {
+      await state.deleteKhata(k.id!);
+      if (mounted) {
+        setState(() => _selectedRowIndex = null);
+        AppSnackBar.showInfo(context, message: 'Khata "${k.name}" deleted.');
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteMachine(ProductionState state, MachineUnit m) async {
+    final eCount = state.entries.where((e) => e.khataName.toLowerCase() == m.khataName.toLowerCase() && e.machineNo.toUpperCase() == m.machineNo.toUpperCase()).length;
+    final extra = eCount > 0 ? '\n\nNote: $eCount production entries exist for this machine.' : '';
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Delete Machine?',
+      message: 'Delete "${m.khataName} - ${m.machineNo}"?$extra',
+      confirmLabel: 'Delete',
+      confirmColor: AppTheme.dangerRed,
+    );
+    if (ok && m.id != null) {
+      await state.deleteMachine(m.id!);
+      if (mounted) {
+        setState(() => _selectedRowIndex = null);
+        AppSnackBar.showInfo(context, message: 'Machine "${m.machineNo}" deleted.');
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteOperator(ProductionState state, OperatorProfile o) async {
+    final eCount = state.entries.where((e) => e.operatorName.toUpperCase() == o.name.toUpperCase()).length;
+    final extra = eCount > 0 ? '\n\nNote: $eCount production entries reference "${o.name}".' : '';
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Delete Operator?',
+      message: 'Delete operator "${o.name}"?$extra',
+      confirmLabel: 'Delete',
+      confirmColor: AppTheme.dangerRed,
+    );
+    if (ok && o.id != null) {
+      await state.deleteOperator(o.id!);
+      if (mounted) {
+        setState(() => _selectedRowIndex = null);
+        AppSnackBar.showInfo(context, message: 'Operator "${o.name}" deleted.');
+      }
+    }
   }
 
   void _openAddForActiveTab(ProductionState state) {
@@ -196,6 +257,10 @@ class _MastersScreenState extends State<MastersScreen> {
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
+
+    if (_khataFilter != AppStrings.allKhatas && !state.khatas.any((k) => k.name == _khataFilter)) {
+      _khataFilter = AppStrings.allKhatas;
+    }
 
     final khatasFiltered = _tab == 0 ? _filteredKhatas(state) : const <KhataAccount>[];
     final machinesFiltered = _tab == 1 ? _filteredMachines(state) : const <MachineUnit>[];
@@ -216,11 +281,14 @@ class _MastersScreenState extends State<MastersScreen> {
         : opsFiltered;
 
     final activeLen = _tab == 0 ? khatasFiltered.length : (_tab == 1 ? flatMachines.length : flatOps.length);
+    if (_selectedRowIndex != null && _selectedRowIndex! >= activeLen) {
+      _selectedRowIndex = activeLen > 0 ? activeLen - 1 : null;
+    }
 
     void scrollSelected(int idx) {
       if (_tab != 0 && _khataWiseTables) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          ScrollHelper.ensureContextVisible(_groupedRowKeys[idx]?.currentContext);
+          ScrollHelper.ensureContextVisible(_groupedRowKeys['$_tab|$idx']?.currentContext);
         });
       } else {
         ScrollHelper.ensureIndexVisible(_tableScroll, idx, AppTheme.rowHeight(prefs));
@@ -228,26 +296,6 @@ class _MastersScreenState extends State<MastersScreen> {
     }
 
     final bindings = <ShortcutActivator, VoidCallback>{
-      const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-        if (_searchFocus.hasFocus || activeLen == 0) return;
-        final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, activeLen - 1);
-        setState(() => _selectedRowIndex = next);
-        scrollSelected(next);
-      },
-      const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-        if (_searchFocus.hasFocus || activeLen == 0) return;
-        final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, activeLen - 1);
-        setState(() => _selectedRowIndex = next);
-        scrollSelected(next);
-      },
-      const SingleActivator(LogicalKeyboardKey.enter): () {
-        if (_searchFocus.hasFocus || _selectedRowIndex == null) return;
-        if (_tab == 2 && _selectedRowIndex! < flatOps.length) {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: flatOps[_selectedRowIndex!].name)),
-          );
-        }
-      },
       const SingleActivator(LogicalKeyboardKey.keyE, alt: true): () {
         if (_selectedRowIndex == null) return;
         if (_tab == 0 && _selectedRowIndex! < khatasFiltered.length) {
@@ -258,29 +306,6 @@ class _MastersScreenState extends State<MastersScreen> {
           openOperatorDialog(context, state, existing: flatOps[_selectedRowIndex!]);
         }
       },
-      const SingleActivator(LogicalKeyboardKey.delete): () async {
-        if (_searchFocus.hasFocus || _selectedRowIndex == null) return;
-        if (_tab == 0 && _selectedRowIndex! < khatasFiltered.length) {
-          final k = khatasFiltered[_selectedRowIndex!];
-          final ok = await showConfirmDialog(context, title: 'Delete Khata?', message: 'Delete "${k.name}"?', confirmLabel: 'Delete', confirmColor: AppTheme.dangerRed);
-          if (ok && k.id != null) await state.deleteKhata(k.id!);
-        } else if (_tab == 1 && _selectedRowIndex! < flatMachines.length) {
-          final m = flatMachines[_selectedRowIndex!];
-          final ok = await showConfirmDialog(context, title: 'Delete Machine?', message: 'Delete "${m.khataName} - ${m.machineNo}"?', confirmLabel: 'Delete', confirmColor: AppTheme.dangerRed);
-          if (ok && m.id != null) await state.deleteMachine(m.id!);
-        } else if (_tab == 2 && _selectedRowIndex! < flatOps.length) {
-          final o = flatOps[_selectedRowIndex!];
-          final ok = await showConfirmDialog(context, title: 'Delete Operator?', message: 'Delete operator "${o.name}"?', confirmLabel: 'Delete', confirmColor: AppTheme.dangerRed);
-          if (ok && o.id != null) await state.deleteOperator(o.id!);
-        }
-      },
-      const SingleActivator(LogicalKeyboardKey.escape): () {
-        if (_searchCtrl.text.isNotEmpty) {
-          setState(() => _searchCtrl.clear());
-        } else if (_selectedRowIndex != null) {
-          setState(() => _selectedRowIndex = null);
-        }
-      },
     };
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.mastersAdd, () => _openAddForActiveTab(state));
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.mastersSearch, _searchFocus.requestFocus);
@@ -288,7 +313,59 @@ class _MastersScreenState extends State<MastersScreen> {
 
     return CallbackShortcuts(
       bindings: bindings,
-      child: Column(
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: (_, ev) {
+          if (ev is! KeyDownEvent || _searchFocus.hasFocus) return KeyEventResult.ignored;
+          if (ev.logicalKey == LogicalKeyboardKey.arrowDown && activeLen > 0) {
+            final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, activeLen - 1);
+            setState(() => _selectedRowIndex = next);
+            scrollSelected(next);
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.arrowUp && activeLen > 0) {
+            final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, activeLen - 1);
+            setState(() => _selectedRowIndex = next);
+            scrollSelected(next);
+            return KeyEventResult.handled;
+          }
+          if ((ev.logicalKey == LogicalKeyboardKey.enter || ev.logicalKey == LogicalKeyboardKey.numpadEnter) &&
+              _selectedRowIndex != null &&
+              _tab == 2 &&
+              _selectedRowIndex! < flatOps.length) {
+            final focused = FocusManager.instance.primaryFocus?.context?.widget;
+            if (focused is ButtonStyleButton || focused is IconButton) return KeyEventResult.ignored;
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: flatOps[_selectedRowIndex!].name)),
+            );
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.delete && _selectedRowIndex != null) {
+            if (_tab == 0 && _selectedRowIndex! < khatasFiltered.length) {
+              _confirmDeleteKhata(state, khatasFiltered[_selectedRowIndex!]);
+            } else if (_tab == 1 && _selectedRowIndex! < flatMachines.length) {
+              _confirmDeleteMachine(state, flatMachines[_selectedRowIndex!]);
+            } else if (_tab == 2 && _selectedRowIndex! < flatOps.length) {
+              _confirmDeleteOperator(state, flatOps[_selectedRowIndex!]);
+            }
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.escape) {
+            if (_searchCtrl.text.isNotEmpty) {
+              setState(() {
+                _searchCtrl.clear();
+                _selectedRowIndex = null;
+              });
+              return KeyEventResult.handled;
+            }
+            if (_selectedRowIndex != null) {
+              setState(() => _selectedRowIndex = null);
+              return KeyEventResult.handled;
+            }
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Column(
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -324,7 +401,10 @@ class _MastersScreenState extends State<MastersScreen> {
                         const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
                         ...state.khatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
                       ],
-                      onChanged: (v) => setState(() => _khataFilter = v ?? AppStrings.allKhatas),
+                      onChanged: (v) => setState(() {
+                        _khataFilter = v ?? AppStrings.allKhatas;
+                        _selectedRowIndex = null;
+                      }),
                     ),
                   ),
                 SizedBox(
@@ -338,12 +418,15 @@ class _MastersScreenState extends State<MastersScreen> {
                       DropdownMenuItem(value: 'Active', child: Text('Active Only')),
                       DropdownMenuItem(value: 'Inactive', child: Text('Inactive Only')),
                     ],
-                    onChanged: (v) => setState(() => _statusFilter = v ?? 'All'),
+                    onChanged: (v) => setState(() {
+                      _statusFilter = v ?? 'All';
+                      _selectedRowIndex = null;
+                    }),
                   ),
                 ),
                 if (_tab != 0)
                   FilterChip(
-                    label: const Text('3 Khata Tables'),
+                    label: Text('Khata-wise (${state.khatas.length})'),
                     selected: _khataWiseTables,
                     onSelected: (v) => setState(() {
                       _khataWiseTables = v;
@@ -355,7 +438,7 @@ class _MastersScreenState extends State<MastersScreen> {
                   child: TextField(
                     controller: _searchCtrl,
                     focusNode: _searchFocus,
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) => setState(() => _selectedRowIndex = null),
                     decoration: InputDecoration(
                       hintText: _tab == 0
                           ? 'Search Khata, Area...'
@@ -364,7 +447,10 @@ class _MastersScreenState extends State<MastersScreen> {
                       suffixIcon: _searchCtrl.text.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.close_rounded, size: 16),
-                              onPressed: () => setState(() => _searchCtrl.clear()),
+                              onPressed: () => setState(() {
+                                _searchCtrl.clear();
+                                _selectedRowIndex = null;
+                              }),
                             )
                           : Padding(
                               padding: const EdgeInsets.only(right: 6),
@@ -417,6 +503,7 @@ class _MastersScreenState extends State<MastersScreen> {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -467,7 +554,8 @@ class _MastersScreenState extends State<MastersScreen> {
             ExcelColumnDef('Order', 3, TextAlign.center),
             ExcelColumnDef('Khata Name', 8, TextAlign.left),
             ExcelColumnDef('Area', 6, TextAlign.left),
-            ExcelColumnDef('Notes', 14, TextAlign.left),
+            ExcelColumnDef('Status', 4, TextAlign.center),
+            ExcelColumnDef('Notes', 12, TextAlign.left),
             ExcelColumnDef('Action', 4, TextAlign.center),
           ],
           prefs: prefs,
@@ -494,22 +582,20 @@ class _MastersScreenState extends State<MastersScreen> {
                         ExcelCellData('${k.displayOrder}', 3, align: TextAlign.center, color: c, weight: FontWeight.bold),
                         ExcelCellData(k.name, 8, weight: FontWeight.bold),
                         ExcelCellData(k.area.isEmpty ? '-' : k.area, 6),
-                        ExcelCellData(k.notes.isEmpty ? '-' : k.notes, 14),
+                        ExcelCellData(
+                          k.isActive ? 'ACTIVE' : 'INACTIVE',
+                          4,
+                          align: TextAlign.center,
+                          color: k.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
+                          weight: FontWeight.bold,
+                        ),
+                        ExcelCellData(k.notes.isEmpty ? '-' : k.notes, 12),
                       ],
                       trailing: _actionCell(
                         context,
                         border,
                         onEdit: () => openKhataDialog(context, state, existing: k),
-                        onDelete: () async {
-                          final ok = await showConfirmDialog(
-                            context,
-                            title: 'Delete Khata?',
-                            message: 'Delete "${k.name}"?',
-                            confirmLabel: 'Delete',
-                            confirmColor: AppTheme.dangerRed,
-                          );
-                          if (ok && k.id != null) await state.deleteKhata(k.id!);
-                        },
+                        onDelete: () => _confirmDeleteKhata(state, k),
                       ),
                     );
                   },
@@ -543,23 +629,21 @@ class _MastersScreenState extends State<MastersScreen> {
             ExcelCellData(m.khataName, 6, weight: FontWeight.w600),
             ExcelCellData(m.machineNo, 4, align: TextAlign.center, color: accent, weight: FontWeight.bold),
             ExcelCellData('${m.headCapacity}', 4, align: TextAlign.center),
-            ExcelCellData(m.name.isEmpty ? '-' : m.name, 8),
-            ExcelCellData(m.defaultOperator.isEmpty ? '-' : m.defaultOperator, 7),
+            ExcelCellData(m.name.isEmpty ? '-' : m.name, 7),
+            ExcelCellData(m.defaultOperator.isEmpty ? '-' : m.defaultOperator, 6),
+            ExcelCellData(
+              m.isActive ? 'ACTIVE' : 'INACTIVE',
+              4,
+              align: TextAlign.center,
+              color: m.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
+              weight: FontWeight.bold,
+            ),
           ],
           trailing: _actionCell(
             context,
             border,
             onEdit: () => openMachineDialog(context, state, existing: m),
-            onDelete: () async {
-              final ok = await showConfirmDialog(
-                context,
-                title: 'Delete Machine?',
-                message: 'Delete "${m.khataName} - ${m.machineNo}"?',
-                confirmLabel: 'Delete',
-                confirmColor: AppTheme.dangerRed,
-              );
-              if (ok && m.id != null) await state.deleteMachine(m.id!);
-            },
+            onDelete: () => _confirmDeleteMachine(state, m),
           ),
         ),
       );
@@ -570,8 +654,9 @@ class _MastersScreenState extends State<MastersScreen> {
       ExcelColumnDef('Khata', 6, TextAlign.left),
       ExcelColumnDef('M.No', 4, TextAlign.center),
       ExcelColumnDef('Heads', 4, TextAlign.center),
-      ExcelColumnDef('Machine Name', 8, TextAlign.left),
-      ExcelColumnDef('Default Operator', 7, TextAlign.left),
+      ExcelColumnDef('Machine Name', 7, TextAlign.left),
+      ExcelColumnDef('Default Operator', 6, TextAlign.left),
+      ExcelColumnDef('Status', 4, TextAlign.center),
       ExcelColumnDef('Action', 4, TextAlign.center),
     ];
 
@@ -579,7 +664,6 @@ class _MastersScreenState extends State<MastersScreen> {
       if (groups.isEmpty) {
         return const Center(child: Text('No Machines match the active filters.'));
       }
-      _groupedRowKeys.clear();
       int flatCounter = 0;
       return ListView(
         padding: const EdgeInsets.all(12),
@@ -612,7 +696,7 @@ class _MastersScreenState extends State<MastersScreen> {
                 for (int i = 0; i < g.$2.length; i++)
                   () {
                     final fIdx = flatCounter++;
-                    final key = _groupedRowKeys.putIfAbsent(fIdx, () => GlobalKey());
+                    final key = _groupedRowKeys.putIfAbsent('1|$fIdx', () => GlobalKey());
                     return buildRow(g.$2[i], i, fIdx, rowKey: key);
                   }(),
               ],
@@ -666,7 +750,7 @@ class _MastersScreenState extends State<MastersScreen> {
       ExcelColumnDef('Shifts', 3, TextAlign.center),
       ExcelColumnDef('Avg Stitch', 5, TextAlign.right),
       ExcelColumnDef('Total Amount', 5, TextAlign.right),
-      ExcelColumnDef('Action', 4, TextAlign.center),
+      ExcelColumnDef('Action', 5, TextAlign.center),
     ];
 
     Widget buildOpRow(OperatorProfile o, int displayIdx, int flatIdx, {String? focusKhata, Key? rowKey}) {
@@ -688,7 +772,7 @@ class _MastersScreenState extends State<MastersScreen> {
           cells: [
             ExcelCellData('${displayIdx + 1}', 2, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
             ExcelCellData(att != null && att.totalShifts > 0 ? '#${att.rank}' : '-', 3, align: TextAlign.center, color: AppTheme.warningAmber, weight: FontWeight.bold),
-            ExcelCellData(o.name, 6, weight: FontWeight.bold, color: o.isActive ? AppTheme.infoBlue : AppTheme.textSecondary(context, prefs)),
+            ExcelCellData(o.name, 6, weight: FontWeight.bold, color: o.isActive ? AppTheme.infoBlue : AppTheme.textSecondary(context, prefs).withValues(alpha: 0.65)),
             ExcelCellData(assignedDisplay, 9, color: o.assignedMachines.isEmpty ? AppTheme.textSecondary(context, prefs) : accent, weight: o.assignedMachines.isEmpty ? FontWeight.normal : FontWeight.w600),
             ExcelCellData(
               o.isActive ? 'ACTIVE' : 'INACTIVE',
@@ -705,56 +789,50 @@ class _MastersScreenState extends State<MastersScreen> {
             ExcelCellData(att != null && att.totalAmount > 0 ? '₹${NumberFormat('#,##,##0.00').format(att.totalAmount)}' : '-', 5, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
           ],
           trailing: Expanded(
-            flex: 4,
+            flex: 5,
             child: Container(
               height: double.infinity,
               decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6))),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  IconButton(
-                    tooltip: o.isActive ? 'Deactivate Operator' : 'Activate Operator',
-                    icon: Icon(
-                      o.isActive ? Icons.toggle_on_rounded : Icons.toggle_off_outlined,
-                      size: 20,
-                      color: o.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: o.isActive ? 'Deactivate Operator' : 'Activate Operator',
+                      icon: Icon(
+                        o.isActive ? Icons.toggle_on_rounded : Icons.toggle_off_outlined,
+                        size: 20,
+                        color: o.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                      onPressed: () async {
+                        await state.saveOperator(o.copyWith(isActive: !o.isActive));
+                        if (context.mounted) {
+                          AppSnackBar.showInfo(
+                            context,
+                            message: '${o.name} marked ${!o.isActive ? 'ACTIVE' : 'INACTIVE'}.',
+                          );
+                        }
+                      },
                     ),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                    onPressed: () async {
-                      await state.saveOperator(o.copyWith(isActive: !o.isActive));
-                      if (context.mounted) {
-                        AppSnackBar.showInfo(
-                          context,
-                          message: '${o.name} marked ${!o.isActive ? 'ACTIVE' : 'INACTIVE'}.',
-                        );
-                      }
-                    },
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined, size: 16),
-                    tooltip: AppStrings.btnEdit,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                    onPressed: () => openOperatorDialog(context, state, existing: o),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline, size: 16, color: AppTheme.dangerRed),
-                    tooltip: AppStrings.btnDelete,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                    onPressed: () async {
-                      final ok = await showConfirmDialog(
-                        context,
-                        title: 'Delete Operator?',
-                        message: 'Delete operator "${o.name}"?',
-                        confirmLabel: 'Delete',
-                        confirmColor: AppTheme.dangerRed,
-                      );
-                      if (ok && o.id != null) await state.deleteOperator(o.id!);
-                    },
-                  ),
-                ],
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      tooltip: AppStrings.btnEdit,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                      onPressed: () => openOperatorDialog(context, state, existing: o),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 16, color: AppTheme.dangerRed),
+                      tooltip: AppStrings.btnDelete,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                      onPressed: () => _confirmDeleteOperator(state, o),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -766,7 +844,6 @@ class _MastersScreenState extends State<MastersScreen> {
       if (groups.isEmpty) {
         return const Center(child: Text('No Operators match the active filters.'));
       }
-      _groupedRowKeys.clear();
       int flatCounter = 0;
       return ListView(
         padding: const EdgeInsets.all(12),
@@ -804,7 +881,7 @@ class _MastersScreenState extends State<MastersScreen> {
                 for (int i = 0; i < g.$2.length; i++)
                   () {
                     final fIdx = flatCounter++;
-                    final key = _groupedRowKeys.putIfAbsent(fIdx, () => GlobalKey());
+                    final key = _groupedRowKeys.putIfAbsent('2|$fIdx', () => GlobalKey());
                     return buildOpRow(
                       g.$2[i],
                       i,

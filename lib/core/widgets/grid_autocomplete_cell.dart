@@ -198,7 +198,7 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
 
     final list = _matches;
     if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
-      if (list.isNotEmpty) {
+      if (list.isNotEmpty && (_overlay.isShowing || (widget.openOnFocus && !_dismissed))) {
         if (!_overlay.isShowing) {
           _dismissed = false;
           _overlay.show();
@@ -220,7 +220,7 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
     }
 
     if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
-      if (list.isNotEmpty && (_overlay.isShowing || !_dismissed)) {
+      if (list.isNotEmpty && (_overlay.isShowing || (widget.openOnFocus && !_dismissed))) {
         if (!_overlay.isShowing) _overlay.show();
         setState(() {
           _highlighted = _userNavigated ? (_highlighted - 1 + list.length) % list.length : list.length - 1;
@@ -241,13 +241,9 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
         widget.onPrevField();
         return KeyEventResult.handled;
       }
-      if (_overlay.isShowing && list.isNotEmpty) {
-        final typed = widget.controller.text.trim();
-        final isExact = list.any((o) => o.toUpperCase() == typed.toUpperCase());
-        if (_userNavigated || (typed.isNotEmpty && !isExact)) {
-          _selectOption(list[_highlighted.clamp(0, list.length - 1)]);
-          return KeyEventResult.handled;
-        }
+      if (_overlay.isShowing && list.isNotEmpty && _userNavigated) {
+        _selectOption(list[_highlighted.clamp(0, list.length - 1)]);
+        return KeyEventResult.handled;
       }
       if (_overlay.isShowing) _overlay.hide();
       widget.onNextField();

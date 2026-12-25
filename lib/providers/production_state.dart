@@ -127,12 +127,13 @@ class ProductionState extends ChangeNotifier {
     required String shift,
     required String operatorName,
     required String designNo,
+    bool isSample = false,
   }) {
     final op = operatorName.trim().toLowerCase();
     final dno = designNo.trim().toLowerCase();
     if (op.isEmpty || op == 'none' || dno.isEmpty) return null;
     for (final e in _entries) {
-      if (e.id == excludeId) continue;
+      if (e.id == excludeId || e.isSample != isSample) continue;
       if (DateParseUtils.isSameDay(e.date, date) &&
           e.shift.trim().toLowerCase() == shift.trim().toLowerCase() &&
           e.operatorName.trim().toLowerCase() == op &&
@@ -148,11 +149,12 @@ class ProductionState extends ChangeNotifier {
     required int threadBreak,
     required int totalStitch,
     required String frame,
+    bool isSample = false,
   }) {
     final f = frame.trim().toLowerCase();
     if (totalStitch <= 0 || f.isEmpty) return null;
     for (final e in _entries) {
-      if (e.id == excludeId || e.isBreakdown) continue;
+      if (e.id == excludeId || e.isBreakdown || e.isSample != isSample) continue;
       if (e.threadBreakCount == threadBreak &&
           e.totalStitch == totalStitch &&
           e.frame.trim().toLowerCase() == f) {

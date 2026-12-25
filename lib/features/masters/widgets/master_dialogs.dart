@@ -13,337 +13,568 @@ import '../../../models/machine_unit.dart';
 import '../../../models/operator_profile.dart';
 import '../../../providers/production_state.dart';
 
-Future<void> openKhataDialog(BuildContext context, ProductionState state, {KhataAccount? existing}) async {
-  final nameCtrl = TextEditingController(text: existing?.name ?? '');
-  final areaCtrl = TextEditingController(text: existing?.area ?? '');
-  final orderCtrl = TextEditingController(text: '${existing?.displayOrder ?? (state.khatas.length + 1)}');
-  final notesCtrl = TextEditingController(text: existing?.notes ?? '');
-
-  Future<void> save(BuildContext ctx) async {
-    final name = nameCtrl.text.trim();
-    if (name.isEmpty) return;
-    final dup = state.khatas
-        .where((k) => k.id != existing?.id && k.name.trim().toLowerCase() == name.toLowerCase())
-        .firstOrNull;
-    if (dup != null) {
-      AppSnackBar.showError(
-        ctx,
-        message: 'Khata "${dup.name}" already exists (Order #${dup.displayOrder}${dup.area.isNotEmpty ? ', Area: ${dup.area}' : ''}).',
-      );
-      return;
-    }
-    if (existing != null) {
-      final ok = await showConfirmDialog(
-        ctx,
-        title: 'Confirm Edit',
-        message: 'Save changes to Khata "${nameCtrl.text.trim()}"?',
-        confirmLabel: 'Update',
-      );
-      if (!ok) return;
-    }
-    await state.saveKhata(KhataAccount(
-      id: existing?.id,
-      name: nameCtrl.text.trim(),
-      area: areaCtrl.text.trim(),
-      displayOrder: int.tryParse(orderCtrl.text.trim()) ?? 0,
-      colorHex: existing?.colorHex ?? '#2563EB',
-      notes: notesCtrl.text.trim(),
-    ));
-    if (ctx.mounted) Navigator.pop(ctx);
-    if (context.mounted) AppSnackBar.showSuccess(context, message: 'Khata saved.');
-  }
-
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => save(ctx),
-        const SingleActivator(LogicalKeyboardKey.enter, control: true): () => save(ctx),
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(ctx),
-      },
-      child: AlertDialog(
-        title: Text(existing == null ? 'Add Khata' : 'Edit Khata'),
-        content: SizedBox(
-          width: 380,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppTextField(label: 'Khata Name', controller: nameCtrl, prefs: state.prefs),
-              const SizedBox(height: 10),
-              AppTextField(label: 'Area', controller: areaCtrl, prefs: state.prefs),
-              const SizedBox(height: 10),
-              AppTextField(label: 'Display Order', controller: orderCtrl, prefs: state.prefs, keyboardType: TextInputType.number),
-              const SizedBox(height: 10),
-              AppTextField(label: 'Notes', controller: notesCtrl, prefs: state.prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
-            ],
+Widget _inlineErrorBanner(BuildContext context, ProductionState state, String? error) {
+  if (error == null) return const SizedBox.shrink();
+  return Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(top: 10),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    decoration: BoxDecoration(
+      color: AppTheme.dangerRed.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(state.prefs.borderRadius),
+      border: Border.all(color: AppTheme.dangerRed.withValues(alpha: 0.6)),
+    ),
+    child: Row(
+      children: [
+        const Icon(Icons.error_outline_rounded, color: AppTheme.dangerRed, size: 17),
+        const SizedBox(width: 8),
+        Expanded(
+          child: SelectionArea(
+            child: Text(
+              error,
+              style: TextStyle(
+                fontSize: AppTheme.scaled(12, state.prefs),
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary(context, state.prefs),
+              ),
+            ),
           ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('${AppStrings.btnCancel} (Esc)')),
-          ElevatedButton(onPressed: () => save(ctx), child: Text('${AppStrings.btnSave} (${ShortcutLabels.combo('↵')})')),
-        ],
-      ),
+      ],
     ),
   );
 }
 
-Future<void> openMachineDialog(BuildContext context, ProductionState state, {MachineUnit? existing}) async {
-  final noCtrl = TextEditingController(text: existing?.machineNo ?? '');
-  final nameCtrl = TextEditingController(text: existing?.name ?? '');
-  final headsCtrl = TextEditingController(text: '${existing?.headCapacity ?? 23}');
-  String khata = existing?.khataName ?? (state.khatas.isNotEmpty ? state.khatas.first.name : 'Beads');
-  final opCtrl = TextEditingController(text: existing?.defaultOperator ?? '');
+Future<void> openKhataDialog(BuildContext context, ProductionState state, {KhataAccount? existing}) async {
+  await showDialog<void>(
+    context: context,
+    builder: (_) => _KhataDialog(state: state, existing: existing),
+  );
+}
 
-  Future<void> save(BuildContext ctx) async {
-    final mNo = noCtrl.text.trim().toUpperCase();
-    if (mNo.isEmpty) return;
-    final dup = state.machines
+Future<void> openMachineDialog(BuildContext context, ProductionState state, {MachineUnit? existing}) async {
+  await showDialog<void>(
+    context: context,
+    builder: (_) => _MachineDialog(state: state, existing: existing),
+  );
+}
+
+Future<void> openOperatorDialog(BuildContext context, ProductionState state, {OperatorProfile? existing}) async {
+  await showDialog<void>(
+    context: context,
+    builder: (_) => _OperatorDialog(state: state, existing: existing),
+  );
+}
+
+class _KhataDialog extends StatefulWidget {
+  final ProductionState state;
+  final KhataAccount? existing;
+  const _KhataDialog({required this.state, this.existing});
+
+  @override
+  State<_KhataDialog> createState() => _KhataDialogState();
+}
+
+class _KhataDialogState extends State<_KhataDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _areaCtrl;
+  late final TextEditingController _orderCtrl;
+  late final TextEditingController _notesCtrl;
+  late bool _isActive;
+  String? _inlineError;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _nameCtrl = TextEditingController(text: e?.name ?? '');
+    _areaCtrl = TextEditingController(text: e?.area ?? '');
+    _orderCtrl = TextEditingController(text: '${e?.displayOrder ?? (widget.state.khatas.length + 1)}');
+    _notesCtrl = TextEditingController(text: e?.notes ?? '');
+    _isActive = e?.isActive ?? true;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _areaCtrl.dispose();
+    _orderCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      setState(() => _inlineError = 'Khata Name is required.');
+      return;
+    }
+    final dup = widget.state.khatas
+        .where((k) => k.id != widget.existing?.id && k.name.trim().toLowerCase() == name.toLowerCase())
+        .firstOrNull;
+    if (dup != null) {
+      setState(() => _inlineError =
+          'Khata "${dup.name}" already exists (Order #${dup.displayOrder}${dup.area.isNotEmpty ? ', Area: ${dup.area}' : ''}).');
+      return;
+    }
+    _saving = true;
+    try {
+      if (widget.existing != null) {
+        final ok = await showConfirmDialog(
+          context,
+          title: 'Confirm Edit',
+          message: 'Save changes to Khata "$name"?',
+          confirmLabel: 'Update',
+        );
+        if (!ok || !mounted) return;
+      }
+      await widget.state.saveKhata(KhataAccount(
+        id: widget.existing?.id,
+        name: name,
+        area: _areaCtrl.text.trim(),
+        displayOrder: int.tryParse(_orderCtrl.text.trim()) ?? 0,
+        colorHex: widget.existing?.colorHex ?? '#2563EB',
+        isActive: _isActive,
+        notes: _notesCtrl.text.trim(),
+      ));
+      if (!mounted) return;
+      final nav = Navigator.of(context);
+      nav.pop();
+      AppSnackBar.showSuccess(nav.context, message: 'Khata saved.');
+    } finally {
+      _saving = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = widget.state.prefs;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): _save,
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(context),
+      },
+      child: AlertDialog(
+        title: Text(widget.existing == null ? 'Add Khata' : 'Edit Khata'),
+        content: SizedBox(
+          width: 400,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AppTextField(label: 'Khata Name', controller: _nameCtrl, prefs: prefs),
+                const SizedBox(height: 10),
+                AppTextField(label: 'Area', controller: _areaCtrl, prefs: prefs),
+                const SizedBox(height: 10),
+                AppTextField(label: 'Display Order', controller: _orderCtrl, prefs: prefs, keyboardType: TextInputType.number),
+                const SizedBox(height: 10),
+                AppTextField(label: 'Notes', controller: _notesCtrl, prefs: prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => _save()),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_isActive ? 'Status: ACTIVE' : 'Status: INACTIVE',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: _isActive ? AppTheme.successGreen : AppTheme.dangerRed)),
+                  value: _isActive,
+                  onChanged: (v) => setState(() => _isActive = v),
+                ),
+                _inlineErrorBanner(context, widget.state, _inlineError),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('${AppStrings.btnCancel} (Esc)')),
+          ElevatedButton(onPressed: _save, child: Text('${AppStrings.btnSave} (${ShortcutLabels.combo('↵')})')),
+        ],
+      ),
+    );
+  }
+}
+
+class _MachineDialog extends StatefulWidget {
+  final ProductionState state;
+  final MachineUnit? existing;
+  const _MachineDialog({required this.state, this.existing});
+
+  @override
+  State<_MachineDialog> createState() => _MachineDialogState();
+}
+
+class _MachineDialogState extends State<_MachineDialog> {
+  late final TextEditingController _noCtrl;
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _headsCtrl;
+  late final TextEditingController _opCtrl;
+  late final TextEditingController _notesCtrl;
+  late String _khata;
+  late bool _isActive;
+  String? _inlineError;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _noCtrl = TextEditingController(text: e?.machineNo ?? '');
+    _nameCtrl = TextEditingController(text: e?.name ?? '');
+    _headsCtrl = TextEditingController(text: '${e?.headCapacity ?? 23}');
+    _opCtrl = TextEditingController(text: e?.defaultOperator ?? '');
+    _notesCtrl = TextEditingController(text: e?.notes ?? '');
+    final khataNames = widget.state.khatas.map((k) => k.name).toList();
+    final candidate = e?.khataName ?? (khataNames.isNotEmpty ? khataNames.first : 'Beads');
+    _khata = khataNames.contains(candidate) ? candidate : (khataNames.firstOrNull ?? candidate);
+    _isActive = e?.isActive ?? true;
+  }
+
+  @override
+  void dispose() {
+    _noCtrl.dispose();
+    _nameCtrl.dispose();
+    _headsCtrl.dispose();
+    _opCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final mNo = _noCtrl.text.trim().toUpperCase();
+    if (mNo.isEmpty) {
+      setState(() => _inlineError = 'Machine No. is required.');
+      return;
+    }
+    final dup = widget.state.machines
         .where((m) =>
-            m.id != existing?.id &&
-            m.khataName.trim().toLowerCase() == khata.trim().toLowerCase() &&
+            m.id != widget.existing?.id &&
+            m.khataName.trim().toLowerCase() == _khata.trim().toLowerCase() &&
             m.machineNo.trim().toUpperCase() == mNo)
         .firstOrNull;
     if (dup != null) {
-      AppSnackBar.showError(
-        ctx,
-        message: 'Machine "${dup.machineNo}" already exists in Khata "${dup.khataName}" (Heads: ${dup.headCapacity}, Name: ${dup.name}).',
-      );
+      setState(() => _inlineError =
+          'Machine "${dup.machineNo}" already exists in Khata "${dup.khataName}" (Heads: ${dup.headCapacity}, Name: ${dup.name}).');
       return;
     }
-    if (existing != null) {
-      final ok = await showConfirmDialog(
-        ctx,
-        title: 'Confirm Edit',
-        message: 'Save changes to Machine "${noCtrl.text.trim().toUpperCase()}"?',
-        confirmLabel: 'Update',
-      );
-      if (!ok) return;
+    _saving = true;
+    try {
+      if (widget.existing != null) {
+        final ok = await showConfirmDialog(
+          context,
+          title: 'Confirm Edit',
+          message: 'Save changes to Machine "$mNo"?',
+          confirmLabel: 'Update',
+        );
+        if (!ok || !mounted) return;
+      }
+      await widget.state.saveMachine(MachineUnit(
+        id: widget.existing?.id,
+        machineNo: mNo,
+        name: _nameCtrl.text.trim(),
+        khataName: _khata,
+        headCapacity: int.tryParse(_headsCtrl.text.trim()) ?? 23,
+        defaultOperator: _opCtrl.text.trim().toUpperCase(),
+        isActive: _isActive,
+        notes: _notesCtrl.text.trim(),
+      ));
+      if (!mounted) return;
+      final nav = Navigator.of(context);
+      nav.pop();
+      AppSnackBar.showSuccess(nav.context, message: 'Machine saved.');
+    } finally {
+      _saving = false;
     }
-    await state.saveMachine(MachineUnit(
-      id: existing?.id,
-      machineNo: noCtrl.text.trim().toUpperCase(),
-      name: nameCtrl.text.trim(),
-      khataName: khata,
-      headCapacity: int.tryParse(headsCtrl.text.trim()) ?? 23,
-      defaultOperator: opCtrl.text.trim().toUpperCase(),
-    ));
-    if (ctx.mounted) Navigator.pop(ctx);
-    if (context.mounted) AppSnackBar.showSuccess(context, message: 'Machine saved.');
   }
 
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setLocal) => CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => save(ctx),
-          const SingleActivator(LogicalKeyboardKey.enter, control: true): () => save(ctx),
-          const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(ctx),
-        },
-        child: AlertDialog(
-          title: Text(existing == null ? 'Add Machine' : 'Edit Machine'),
-          content: SizedBox(
-            width: 380,
+  @override
+  Widget build(BuildContext context) {
+    final prefs = widget.state.prefs;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): _save,
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(context),
+      },
+      child: AlertDialog(
+        title: Text(widget.existing == null ? 'Add Machine' : 'Edit Machine'),
+        content: SizedBox(
+          width: 400,
+          child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 AppDropdown<String>(
                   label: 'Khata',
-                  value: state.khatas.any((k) => k.name == khata) ? khata : (state.khatas.firstOrNull?.name ?? khata),
-                  items: state.khatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))).toList(),
-                  onChanged: (v) => setLocal(() => khata = v ?? khata),
-                  prefs: state.prefs,
+                  value: _khata,
+                  items: widget.state.khatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))).toList(),
+                  onChanged: (v) => setState(() => _khata = v ?? _khata),
+                  prefs: prefs,
                 ),
                 const SizedBox(height: 10),
-                AppTextField(label: 'Machine No. (e.g. M-01)', controller: noCtrl, prefs: state.prefs, uppercase: true),
+                AppTextField(label: 'Machine No. (e.g. M-01)', controller: _noCtrl, prefs: prefs, uppercase: true),
                 const SizedBox(height: 10),
-                AppTextField(label: 'Machine Name', controller: nameCtrl, prefs: state.prefs, uppercase: true),
+                AppTextField(label: 'Machine Name', controller: _nameCtrl, prefs: prefs, uppercase: true),
                 const SizedBox(height: 10),
-                AppTextField(label: 'Head Capacity', controller: headsCtrl, prefs: state.prefs, keyboardType: TextInputType.number),
+                AppTextField(label: 'Head Capacity', controller: _headsCtrl, prefs: prefs, keyboardType: TextInputType.number),
                 const SizedBox(height: 10),
-                AppTextField(label: 'Default Operator', controller: opCtrl, prefs: state.prefs, uppercase: true, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
+                AppTextField(label: 'Default Operator', controller: _opCtrl, prefs: prefs, uppercase: true),
+                const SizedBox(height: 10),
+                AppTextField(label: 'Notes', controller: _notesCtrl, prefs: prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => _save()),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_isActive ? 'Status: ACTIVE' : 'Status: INACTIVE',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: _isActive ? AppTheme.successGreen : AppTheme.dangerRed)),
+                  value: _isActive,
+                  onChanged: (v) => setState(() => _isActive = v),
+                ),
+                _inlineErrorBanner(context, widget.state, _inlineError),
               ],
             ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('${AppStrings.btnCancel} (Esc)')),
-            ElevatedButton(onPressed: () => save(ctx), child: Text('${AppStrings.btnSave} (${ShortcutLabels.combo('↵')})')),
-          ],
         ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('${AppStrings.btnCancel} (Esc)')),
+          ElevatedButton(onPressed: _save, child: Text('${AppStrings.btnSave} (${ShortcutLabels.combo('↵')})')),
+        ],
       ),
-    ),
-  );
+    );
+  }
 }
 
-Future<void> openOperatorDialog(BuildContext context, ProductionState state, {OperatorProfile? existing}) async {
-  final nameCtrl = TextEditingController(text: existing?.name ?? '');
-  final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
-  final selected = <String>{...?existing?.assignedMachines};
-  bool isActive = existing?.isActive ?? true;
+class _OperatorDialog extends StatefulWidget {
+  final ProductionState state;
+  final OperatorProfile? existing;
+  const _OperatorDialog({required this.state, this.existing});
 
-  final byKhata = <String, List<MachineUnit>>{};
-  for (final m in state.machines) {
-    byKhata.putIfAbsent(m.khataName, () => []).add(m);
+  @override
+  State<_OperatorDialog> createState() => _OperatorDialogState();
+}
+
+class _OperatorDialogState extends State<_OperatorDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _notesCtrl;
+  final Map<String, String> _selectedLower = {};
+  late bool _isActive;
+  String? _inlineError;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _nameCtrl = TextEditingController(text: e?.name ?? '');
+    _phoneCtrl = TextEditingController(text: e?.phone ?? '');
+    _notesCtrl = TextEditingController(text: e?.notes ?? '');
+    _isActive = e?.isActive ?? true;
+    for (final m in e?.assignedMachines ?? const <String>[]) {
+      _selectedLower[m.trim().toLowerCase()] = m.trim();
+    }
   }
 
-  Future<void> save(BuildContext ctx) async {
-    final opName = nameCtrl.text.trim().toUpperCase();
-    if (opName.isEmpty) return;
-    final dup = state.operators
-        .where((o) => o.id != existing?.id && o.name.trim().toUpperCase() == opName)
-        .firstOrNull;
-    if (dup != null) {
-      AppSnackBar.showError(
-        ctx,
-        message: 'Operator "${dup.name}" already exists (${dup.isActive ? 'ACTIVE' : 'INACTIVE'}, Machines: ${dup.assignedMachines.isEmpty ? 'Unassigned' : dup.assignedMachines.join(', ')}).',
-      );
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final opName = _nameCtrl.text.trim().toUpperCase();
+    if (opName.isEmpty) {
+      setState(() => _inlineError = 'Operator Name is required.');
       return;
     }
-    if (existing != null) {
-      final ok = await showConfirmDialog(
-        ctx,
-        title: 'Confirm Edit',
-        message: 'Save changes to Operator "${nameCtrl.text.trim().toUpperCase()}"?',
-        confirmLabel: 'Update',
-      );
-      if (!ok) return;
+    final dup = widget.state.operators
+        .where((o) => o.id != widget.existing?.id && o.name.trim().toUpperCase() == opName)
+        .firstOrNull;
+    if (dup != null) {
+      setState(() => _inlineError =
+          'Operator "${dup.name}" already exists (${dup.isActive ? 'ACTIVE' : 'INACTIVE'}, Machines: ${dup.assignedMachines.isEmpty ? 'Unassigned' : dup.assignedMachines.join(', ')}).');
+      return;
     }
-    await state.saveOperator(OperatorProfile(
-      id: existing?.id,
-      name: nameCtrl.text.trim().toUpperCase(),
-      phone: phoneCtrl.text.trim(),
-      assignedMachines: selected.toList()..sort(),
-      isActive: isActive,
-    ));
-    if (ctx.mounted) Navigator.pop(ctx);
-    if (context.mounted) AppSnackBar.showSuccess(context, message: 'Operator saved.');
+    _saving = true;
+    try {
+      if (widget.existing != null) {
+        final ok = await showConfirmDialog(
+          context,
+          title: 'Confirm Edit',
+          message: 'Save changes to Operator "$opName"?',
+          confirmLabel: 'Update',
+        );
+        if (!ok || !mounted) return;
+      }
+      await widget.state.saveOperator(OperatorProfile(
+        id: widget.existing?.id,
+        name: opName,
+        phone: _phoneCtrl.text.trim(),
+        gender: widget.existing?.gender ?? 'Male',
+        assignedMachines: _selectedLower.values.toList()..sort(),
+        isActive: _isActive,
+        notes: _notesCtrl.text.trim(),
+      ));
+      if (!mounted) return;
+      final nav = Navigator.of(context);
+      nav.pop();
+      AppSnackBar.showSuccess(nav.context, message: 'Operator saved.');
+    } finally {
+      _saving = false;
+    }
   }
 
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setLocal) => CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => save(ctx),
-          const SingleActivator(LogicalKeyboardKey.enter, control: true): () => save(ctx),
-          const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(ctx),
-        },
-        child: AlertDialog(
-          title: Text(existing == null ? 'Add Operator' : 'Edit Operator'),
-          content: SizedBox(
-            width: 500,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: AppTextField(label: 'Operator Name', controller: nameCtrl, prefs: state.prefs, uppercase: true),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: AppTextField(label: 'Phone', controller: phoneCtrl, prefs: state.prefs, textInputAction: TextInputAction.done, onFieldSubmitted: (_) => save(ctx)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(isActive ? 'Operator Status: ACTIVE' : 'Operator Status: INACTIVE', style: TextStyle(fontWeight: FontWeight.bold, color: isActive ? AppTheme.successGreen : AppTheme.dangerRed)),
-                    value: isActive,
-                    onChanged: (v) => setLocal(() => isActive = v),
-                  ),
-                  const Divider(height: 12),
-                  Row(
-                    children: [
-                      const Text('Assign Khata Machines', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                      const Spacer(),
-                      Text('${selected.length} selected', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, state.prefs))),
-                      const SizedBox(width: 8),
-                      if (selected.isNotEmpty)
-                        TextButton(
-                          onPressed: () => setLocal(selected.clear),
-                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                          child: const Text('Clear All'),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 230),
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: byKhata.entries.map((entry) {
-                        final keys = entry.value.map((m) => OperatorProfile.machineKey(m.khataName, m.machineNo)).toList();
-                        final count = keys.where(selected.contains).length;
-                        final accent = AppTheme.parseColor(state.prefs.accentColorHex);
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: AppTheme.surfaceSubtle(context, state.prefs),
-                            borderRadius: BorderRadius.circular(state.prefs.borderRadius),
-                            border: Border.all(color: AppTheme.border(context, state.prefs)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text('${entry.key} ($count/${entry.value.length})', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: accent)),
-                                  const Spacer(),
-                                  InkWell(
-                                    onTap: () => setLocal(() => selected.addAll(keys)),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      child: Text('All', style: TextStyle(fontSize: 11, color: accent, fontWeight: FontWeight.w600)),
-                                    ),
-                                  ),
-                                  InkWell(
-                                    onTap: () => setLocal(() => selected.removeAll(keys)),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      child: Text('Clear', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, state.prefs))),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 5,
-                                runSpacing: 5,
-                                children: entry.value.map((m) {
-                                  final key = OperatorProfile.machineKey(m.khataName, m.machineNo);
-                                  final isOn = selected.contains(key);
-                                  return FilterChip(
-                                    label: Text(m.machineNo, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                                    selected: isOn,
-                                    visualDensity: VisualDensity.compact,
-                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    onSelected: (v) => setLocal(() => v ? selected.add(key) : selected.remove(key)),
-                                  );
-                                }).toList(),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
+  @override
+  Widget build(BuildContext context) {
+    final prefs = widget.state.prefs;
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final byKhata = <String, List<MachineUnit>>{};
+    for (final m in widget.state.machines) {
+      byKhata.putIfAbsent(m.khataName, () => []).add(m);
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): _save,
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(context),
+      },
+      child: AlertDialog(
+        title: Text(widget.existing == null ? 'Add Operator' : 'Edit Operator'),
+        content: SizedBox(
+          width: 500,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: AppTextField(label: 'Operator Name', controller: _nameCtrl, prefs: prefs, uppercase: true),
                     ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: AppTextField(label: 'Phone', controller: _phoneCtrl, prefs: prefs),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                AppTextField(label: 'Notes', controller: _notesCtrl, prefs: prefs),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_isActive ? 'Operator Status: ACTIVE' : 'Operator Status: INACTIVE',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: _isActive ? AppTheme.successGreen : AppTheme.dangerRed)),
+                  value: _isActive,
+                  onChanged: (v) => setState(() => _isActive = v),
+                ),
+                const Divider(height: 12),
+                Row(
+                  children: [
+                    const Text('Assign Khata Machines', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const Spacer(),
+                    Text('${_selectedLower.length} selected', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs))),
+                    const SizedBox(width: 8),
+                    if (_selectedLower.isNotEmpty)
+                      TextButton(
+                        onPressed: () => setState(_selectedLower.clear),
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        child: const Text('Clear All'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: byKhata.entries.map((entry) {
+                      final keys = entry.value.map((m) => OperatorProfile.machineKey(m.khataName, m.machineNo)).toList();
+                      final count = keys.where((k) => _selectedLower.containsKey(k.toLowerCase())).length;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceSubtle(context, prefs),
+                          borderRadius: BorderRadius.circular(prefs.borderRadius),
+                          border: Border.all(color: AppTheme.border(context, prefs)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text('${entry.key} ($count/${entry.value.length})', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: accent)),
+                                const Spacer(),
+                                InkWell(
+                                  onTap: () => setState(() {
+                                    for (final k in keys) {
+                                      _selectedLower[k.toLowerCase()] = k;
+                                    }
+                                  }),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    child: Text('All', style: TextStyle(fontSize: 11, color: accent, fontWeight: FontWeight.w600)),
+                                  ),
+                                ),
+                                InkWell(
+                                  onTap: () => setState(() {
+                                    for (final k in keys) {
+                                      _selectedLower.remove(k.toLowerCase());
+                                    }
+                                  }),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    child: Text('Clear', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, prefs))),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 5,
+                              runSpacing: 5,
+                              children: entry.value.map((m) {
+                                final key = OperatorProfile.machineKey(m.khataName, m.machineNo);
+                                final isOn = _selectedLower.containsKey(key.toLowerCase());
+                                return FilterChip(
+                                  label: Text(m.machineNo, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                  selected: isOn,
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  onSelected: (v) => setState(() {
+                                    if (v) {
+                                      _selectedLower[key.toLowerCase()] = key;
+                                    } else {
+                                      _selectedLower.remove(key.toLowerCase());
+                                    }
+                                  }),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
                   ),
-                ],
-              ),
+                ),
+                _inlineErrorBanner(context, widget.state, _inlineError),
+              ],
             ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('${AppStrings.btnCancel} (Esc)')),
-            ElevatedButton(onPressed: () => save(ctx), child: Text('${AppStrings.btnSave} (${ShortcutLabels.combo('↵')})')),
-          ],
         ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('${AppStrings.btnCancel} (Esc)')),
+          ElevatedButton(onPressed: _save, child: Text('${AppStrings.btnSave} (${ShortcutLabels.combo('↵')})')),
+        ],
       ),
-    ),
-  );
+    );
+  }
 }

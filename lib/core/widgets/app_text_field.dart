@@ -17,6 +17,7 @@ class AppTextField extends StatefulWidget {
   final String? Function(String?)? validator;
   final ValueChanged<String>? onChanged;
   final bool readOnly;
+  final bool enabled;
   final bool uppercase;
   final FocusNode? focusNode;
   final TextInputAction textInputAction;
@@ -34,6 +35,7 @@ class AppTextField extends StatefulWidget {
     this.validator,
     this.onChanged,
     this.readOnly = false,
+    this.enabled = true,
     this.uppercase = false,
     this.focusNode,
     this.textInputAction = TextInputAction.next,
@@ -51,6 +53,7 @@ class _AppTextFieldState extends State<AppTextField> {
   Widget build(BuildContext context) {
     final accent = AppTheme.parseColor(widget.prefs.accentColorHex);
     final border = AppTheme.border(context, widget.prefs);
+    final isLocked = !widget.enabled || widget.readOnly;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -76,6 +79,7 @@ class _AppTextFieldState extends State<AppTextField> {
           child: TextFormField(
             controller: widget.controller,
             focusNode: widget.focusNode,
+            enabled: widget.enabled,
             readOnly: widget.readOnly,
             keyboardType: widget.keyboardType,
             textInputAction: widget.textInputAction,
@@ -93,19 +97,22 @@ class _AppTextFieldState extends State<AppTextField> {
             ),
             decoration: InputDecoration(
               hintText: widget.hintText,
+              hintStyle: TextStyle(
+                color: AppTheme.textSecondary(context, widget.prefs).withValues(alpha: isLocked ? 0.30 : 0.60),
+              ),
               filled: true,
-              fillColor: widget.readOnly
+              fillColor: isLocked
                   ? AppTheme.surfaceSubtle(context, widget.prefs).withValues(alpha: 0.45)
                   : AppTheme.surfaceSubtle(context, widget.prefs),
               prefixIcon: widget.prefixIcon != null ? Icon(widget.prefixIcon, size: 16) : null,
               contentPadding: AppTheme.cellPadding(widget.prefs),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
-                borderSide: BorderSide(color: widget.readOnly ? border.withValues(alpha: 0.30) : border),
+                borderSide: BorderSide(color: isLocked ? border.withValues(alpha: 0.30) : border),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
-                borderSide: BorderSide(color: widget.readOnly ? border.withValues(alpha: 0.30) : border),
+                borderSide: BorderSide(color: isLocked ? border.withValues(alpha: 0.30) : border),
               ),
               disabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
@@ -114,8 +121,8 @@ class _AppTextFieldState extends State<AppTextField> {
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
                 borderSide: BorderSide(
-                  color: widget.readOnly ? border.withValues(alpha: 0.45) : accent,
-                  width: widget.readOnly ? 1.0 : 1.8,
+                  color: isLocked ? border.withValues(alpha: 0.45) : accent,
+                  width: isLocked ? 1.0 : 1.8,
                 ),
               ),
             ),
