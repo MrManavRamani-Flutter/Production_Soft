@@ -31,6 +31,8 @@ class RankingsScreen extends StatefulWidget {
 }
 
 class _RankingsScreenState extends State<RankingsScreen> {
+  static final NumberFormat _intFmt = NumberFormat.decimalPattern('en_IN');
+  static final NumberFormat _amtFmt = NumberFormat('#,##,##0.00');
   String _khataFilter = AppStrings.allKhatas;
   String _machineFilter = AppStrings.allMachines;
   String _shiftFilter = AppStrings.shiftAll;
@@ -55,6 +57,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
   ProductionAnalyticsReport? _cachedReport;
   String _cachedSortedSig = '';
   List<OperatorAttendanceRank> _cachedSortedOps = const [];
+  String _cachedGroupedSig = '';
+  List<({String label, List<OperatorAttendanceRank> ops})> _cachedGroupedOps = const [];
 
   static const List<RankingColumnSpec> _operatorCols = [
     RankingColumnSpec(id: 'rank', label: 'St.#', flex: 2, centerAlign: true, locked: true),
@@ -787,6 +791,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
     List<ProductionEntry> entries,
     AppPreferences prefs,
   ) {
+    final gSig = '$_cachedAnalysisSig|$_groupBy|$_machineWiseOperators|${_calcMode.name}|${_perfFilter?.name}|${prefs.lowStitchThreshold}';
+    if (_cachedGroupedSig == gSig) return _cachedGroupedOps;
     final state = context.read<ProductionState>();
     final khatas = state.activeKhatas.toList()..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
     final orderMap = <String, int>{
@@ -834,6 +840,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
         groups.add((label: label, ops: kOps));
       }
     }
+    _cachedGroupedSig = gSig;
+    _cachedGroupedOps = groups;
     return groups;
   }
 
@@ -892,8 +900,6 @@ class _RankingsScreenState extends State<RankingsScreen> {
     bool forMachineGroup = false,
     bool forKhataGroup = false,
   }) {
-    final fmt = NumberFormat.decimalPattern('en_IN');
-    final amtFmt = NumberFormat('#,##,##0.00');
     final activeCols = _activeOperatorCols(forMachineGroup: forMachineGroup, forKhataGroup: forKhataGroup);
 
     return Column(
@@ -928,7 +934,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                         );
                       },
                       cells: activeCols.map((c) {
-                        final text = _opCellValue(r, displayRank, c.id, fmt, amtFmt, prefs.lowStitchThreshold);
+                        final text = _opCellValue(r, displayRank, c.id, _intFmt, _amtFmt, prefs.lowStitchThreshold);
                         Color? color;
                         if (c.id == 'rank' && r.rank <= 3) color = AppTheme.warningAmber;
                         if (c.id == 'amt_rank') color = r.amountRank <= 3 ? AppTheme.successGreen : AppTheme.textSecondary(context, prefs);

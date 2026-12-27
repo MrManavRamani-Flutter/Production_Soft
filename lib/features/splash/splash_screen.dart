@@ -46,7 +46,6 @@ class _SplashScreenState extends State<SplashScreen>
       await state.initialize();
       if (!mounted) return;
       setState(() => _status = AppStrings.splashReady);
-      await Future.delayed(const Duration(milliseconds: 450));
       if (mounted) widget.onReady();
     } catch (e) {
       if (!mounted) return;

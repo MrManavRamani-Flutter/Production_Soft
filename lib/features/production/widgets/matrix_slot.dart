@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../../core/constants/app_strings.dart';
 import '../../../core/utils/calculation_engine.dart';
+import '../../../core/utils/date_parse_utils.dart';
 import '../../../models/production_entry.dart';
 import '../../../providers/production_state.dart';
 
@@ -233,4 +235,167 @@ void swapMatrixSlots(MatrixSlot a, MatrixSlot b, ProductionState state) {
   b.recalc(state);
   a.tick.value++;
   b.tick.value++;
+}
+
+/// Validates an unlocked [MatrixSlot] against DB state and optional intra-batch sets,
+/// returning either a ready-to-save [ProductionEntry] draft or a user-facing conflict/error.
+({ProductionEntry? entry, String? errorMsg, ProductionEntry? conflictEntry, bool isWarningOnly})
+    prepareMatrixSlotEntry(
+  MatrixSlot slot,
+  ProductionState state, {
+  required DateTime selectedDate,
+  List<ProductionEntry>? pendingDrafts,
+}) {
+  final stitch = slot.isBreakdown || slot.isMeter ? 0 : (int.tryParse(slot.stitchCtrl.text.trim()) ?? 0);
+  final meter = slot.isBreakdown || !slot.isMeter ? 0.0 : (double.tryParse(slot.meterCtrl.text.trim()) ?? 0.0);
+  final heads = slot.effectiveHeads();
+  final rate = slot.effectiveRate();
+  if (slot.rateCtrl.text.trim().isNotEmpty && rate <= 0) {
+    return (entry: null, errorMsg: AppStrings.errRequiredRate, conflictEntry: null, isWarningOnly: true);
+  }
+  final tBreak = slot.tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(slot.tBreakCtrl.text.trim()) ?? 0);
+  final dateIso = DateParseUtils.formatIso(selectedDate);
+  final sKey = '$dateIso|${slot.khata.trim().toLowerCase()}|${slot.machineNo.trim().toUpperCase()}|${slot.shift.trim().toLowerCase()}|${slot.isSample ? 1 : 0}';
+
+  final intraSlotDup = pendingDrafts?.where((d) => d.slotKey == sKey).firstOrNull;
+  if (intraSlotDup != null) {
+    return (
+      entry: null,
+      errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateSlot, intraSlotDup),
+      conflictEntry: intraSlotDup,
+      isWarningOnly: false,
+    );
+  }
+
+  final dupSlot = state.findDuplicateSlot(
+    excludeId: slot.saved?.id,
+    date: selectedDate,
+    khata: slot.khata,
+    machineNo: slot.machineNo,
+    shift: slot.shift,
+    isSample: slot.isSample,
+  );
+  if (dupSlot != null) {
+    return (
+      entry: null,
+      errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateSlot, dupSlot),
+      conflictEntry: dupSlot,
+      isWarningOnly: false,
+    );
+  }
+
+  if (!slot.isBreakdown) {
+    final opName = slot.operatorCtrl.text.trim();
+    final designNo = slot.designCtrl.text.trim();
+    if (opName.isNotEmpty && designNo.isNotEmpty) {
+      final intraOpDup = pendingDrafts?.where((d) =>
+          !d.isBreakdown &&
+          d.isSample == slot.isSample &&
+          d.shift.trim().toLowerCase() == slot.shift.trim().toLowerCase() &&
+          d.operatorName.trim().toUpperCase() == opName.toUpperCase() &&
+          d.designNo.trim().toUpperCase() == designNo.toUpperCase() &&
+          DateParseUtils.formatIso(d.date) == dateIso).firstOrNull;
+      if (intraOpDup != null) {
+        return (
+          entry: null,
+          errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, intraOpDup),
+          conflictEntry: intraOpDup,
+          isWarningOnly: false,
+        );
+      }
+      final dupOp = state.findDuplicateOpDesign(
+        excludeId: slot.saved?.id,
+        date: selectedDate,
+        shift: slot.shift,
+        operatorName: opName,
+        designNo: designNo,
+        isSample: slot.isSample,
+      );
+      if (dupOp != null) {
+        return (
+          entry: null,
+          errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp),
+          conflictEntry: dupOp,
+          isWarningOnly: false,
+        );
+      }
+    }
+    if (stitch > 0 || meter > 0 || slot.frameCtrl.text.trim().isNotEmpty) {
+      if (pendingDrafts != null) {
+        final f = slot.frameCtrl.text.trim().toLowerCase();
+        final dno = designNo.toLowerCase();
+        final mKey = (meter * 100).round();
+        for (final e in pendingDrafts) {
+          if (e.isBreakdown || e.isSample != slot.isSample) continue;
+          final stitchHit = !slot.isMeter && stitch > 0 && !e.isMeterMode && e.totalStitch == stitch;
+          final meterHit = slot.isMeter && meter > 0 && e.isMeterMode && (e.meter * 100).round() == mKey;
+          final frameHit = f.isNotEmpty && e.frame.trim().toLowerCase() == f;
+          final tbPosHit = tBreak > 0 && e.threadBreakCount == tBreak;
+          final designHit = dno.isNotEmpty && e.designNo.trim().toLowerCase() == dno;
+          if (((stitchHit || meterHit) && (frameHit || tbPosHit || designHit)) ||
+              (frameHit && tbPosHit && designHit)) {
+            final fields = <String>[
+              if (stitchHit) 'Stitch',
+              if (meterHit) 'Meter',
+              if (frameHit) 'Frame',
+              if (tbPosHit || (e.threadBreakCount == tBreak && frameHit && (stitchHit || meterHit))) 'T.Break',
+              if (designHit) 'Design',
+            ];
+            return (
+              entry: null,
+              errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, e, matchedFields: fields),
+              conflictEntry: e,
+              isWarningOnly: false,
+            );
+          }
+        }
+      }
+      final dupWork = state.findDuplicateWork(
+        excludeId: slot.saved?.id,
+        threadBreak: tBreak,
+        totalStitch: stitch,
+        frame: slot.frameCtrl.text.trim(),
+        designNo: designNo,
+        meter: meter,
+        isMeter: slot.isMeter,
+        isSample: slot.isSample,
+      );
+      if (dupWork != null) {
+        return (
+          entry: null,
+          errorMsg: AppStrings.formatDuplicateMatch(
+            AppStrings.errDuplicateWork,
+            dupWork.entry,
+            matchedFields: dupWork.matchedFields,
+          ),
+          conflictEntry: dupWork.entry,
+          isWarningOnly: false,
+        );
+      }
+    }
+  }
+
+  final entry = ProductionEntry(
+    id: slot.saved?.id,
+    date: selectedDate,
+    createdAt: slot.saved?.createdAt ?? DateTime.now(),
+    khataName: slot.khata,
+    machineNo: slot.machineNo,
+    shift: slot.shift,
+    operatorName: slot.operatorCtrl.text.trim().isEmpty ? 'NONE' : slot.operatorCtrl.text.trim().toUpperCase(),
+    frame: slot.isBreakdown ? '' : slot.frameCtrl.text.trim().toUpperCase(),
+    threadBreakCount: slot.isBreakdown ? 0 : tBreak,
+    totalStitch: stitch,
+    designNo: slot.isBreakdown ? '' : slot.designCtrl.text.trim().toUpperCase(),
+    embTime: slot.timeCtrl.text.trim().isEmpty ? '00:00' : slot.timeCtrl.text.trim(),
+    calculationMethod: slot.isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
+    meter: meter,
+    itemType: slot.itemCtrl.text.trim().toLowerCase() == 'none' ? '' : slot.itemCtrl.text.trim().toUpperCase(),
+    heads: heads,
+    rate: rate,
+    isBreakdown: slot.isBreakdown,
+    isSample: slot.isSample,
+    notes: slot.isBreakdown && slot.notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : slot.notesCtrl.text.trim().toUpperCase(),
+  );
+  return (entry: entry, errorMsg: null, conflictEntry: null, isWarningOnly: false);
 }

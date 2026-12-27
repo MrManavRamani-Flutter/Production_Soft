@@ -172,40 +172,12 @@ class MatrixSlotRow extends StatelessWidget {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final rowIdx = visible.indexOf(slot);
 
-    return ValueListenableBuilder<MatrixSlot?>(
-      valueListenable: focusedSlot,
-      builder: (_, focused, __) => ValueListenableBuilder<int>(
-        valueListenable: slot.tick,
-        builder: (_, __, ___) {
-          final locked = slot.isLocked;
-          final isRowFocused = focused == slot;
-          return Container(
-            key: slot.rowKey,
-            height: AppTheme.rowHeight(prefs) + 4,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            decoration: BoxDecoration(
-              color: isHighlighted
-                  ? AppTheme.dangerRed.withValues(alpha: 0.16)
-                  : swapSource == slot
-                      ? AppTheme.warningAmber.withValues(alpha: 0.14)
-                      : isRowFocused
-                          ? accent.withValues(alpha: 0.06)
-                          : locked
-                              ? AppTheme.successGreen.withValues(alpha: 0.04)
-                              : null,
-              border: Border(
-                left: isHighlighted
-                    ? const BorderSide(color: AppTheme.dangerRed, width: 3.5)
-                    : isRowFocused
-                        ? BorderSide(color: accent, width: 3)
-                        : locked
-                            ? BorderSide(color: AppTheme.successGreen.withValues(alpha: 0.6), width: 2.5)
-                            : BorderSide.none,
-                bottom: BorderSide(color: AppTheme.border(context, prefs).withValues(alpha: 0.4)),
-              ),
-            ),
-            child: Row(
-              children: [
+    final rowContent = ValueListenableBuilder<int>(
+      valueListenable: slot.tick,
+      builder: (_, __, ___) {
+        final locked = slot.isLocked;
+        return Row(
+          children: [
                 Expanded(flex: 3, child: Text('$indexNo', textAlign: TextAlign.center, style: TextStyle(fontSize: AppTheme.scaled(11, prefs), color: AppTheme.textSecondary(context, prefs)))),
                 Expanded(flex: 5, child: Text(slot.machineNo, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(12, prefs)))),
                 Expanded(flex: 4, child: Text(slot.shift, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: AppTheme.scaled(12, prefs)))),
@@ -330,7 +302,45 @@ class MatrixSlotRow extends StatelessWidget {
                 _gridField(context, rowIdx, 10, slot.notesCtrl, slot.focusNodes[10], 8, enabled: !locked, prefs: prefs, hint: 'NOTES', uppercase: true),
                 _actionColumn(context, rowIdx, locked, prefs, accent),
               ],
+            );
+      },
+    );
+
+    return ValueListenableBuilder<MatrixSlot?>(
+      valueListenable: focusedSlot,
+      child: rowContent,
+      builder: (_, focused, child) => ValueListenableBuilder<int>(
+        valueListenable: slot.tick,
+        child: child,
+        builder: (_, __, rowChild) {
+          final locked = slot.isLocked;
+          final isRowFocused = focused == slot;
+          return Container(
+            key: slot.rowKey,
+            height: AppTheme.rowHeight(prefs) + 4,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: isHighlighted
+                  ? AppTheme.dangerRed.withValues(alpha: 0.16)
+                  : swapSource == slot
+                      ? AppTheme.warningAmber.withValues(alpha: 0.14)
+                      : isRowFocused
+                          ? accent.withValues(alpha: 0.06)
+                          : locked
+                              ? AppTheme.successGreen.withValues(alpha: 0.04)
+                              : null,
+              border: Border(
+                left: isHighlighted
+                    ? const BorderSide(color: AppTheme.dangerRed, width: 3.5)
+                    : isRowFocused
+                        ? BorderSide(color: accent, width: 3)
+                        : locked
+                            ? BorderSide(color: AppTheme.successGreen.withValues(alpha: 0.6), width: 2.5)
+                            : BorderSide.none,
+                bottom: BorderSide(color: AppTheme.border(context, prefs).withValues(alpha: 0.4)),
+              ),
             ),
+            child: rowChild,
           );
         },
       ),

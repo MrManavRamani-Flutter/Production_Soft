@@ -75,7 +75,9 @@ class AppDatabase {
           await db.execute('PRAGMA synchronous = NORMAL');
         } catch (_) {}
       },
-      onOpen: (db) => _createTables(db),
+      onCreate: (db, _) => _createTables(db),
+      onUpgrade: (db, _, __) => _createTables(db),
+      onOpen: (db) => _normalizeAndMergeKhatas(db),
     );
   }
 
@@ -738,6 +740,29 @@ class AppDatabase {
     }
     await db.update(DbTables.production, map, where: '${ProductionCols.id} = ?', whereArgs: [entry.id]);
     return entry.id!;
+  }
+
+  /// Inserts or updates multiple production entries inside a single SQLite transaction batch.
+  Future<void> saveProductionEntriesBatch(List<ProductionEntry> entries) async {
+    if (entries.isEmpty) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final entry in entries) {
+        final map = entry.toMap();
+        if (entry.id == null) {
+          batch.insert(DbTables.production, map);
+        } else {
+          batch.update(
+            DbTables.production,
+            map,
+            where: '${ProductionCols.id} = ?',
+            whereArgs: [entry.id],
+          );
+        }
+      }
+      await batch.commit(noResult: true);
+    });
   }
 
   Future<void> deleteProductionEntry(ProductionEntry entry) async {

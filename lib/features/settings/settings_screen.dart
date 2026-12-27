@@ -36,6 +36,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _justSaved = false;
   AppPreferences? _lastSyncedPrefs;
   ProductionState? _stateRef;
+  double? _pendingFontScale;
+  double? _pendingRadius;
 
   static const _palette = [
     '#2563EB', '#059669', '#7C3AED', '#EA580C',
@@ -176,6 +178,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _thresholdCtrl.text = '${next.lowStitchThreshold}';
     _rateCtrl.text = '${next.defaultRate}';
     _headsCtrl.text = '${next.defaultHeads}';
+    _pendingFontScale = null;
+    _pendingRadius = null;
     await state.updatePreferences(next);
     if (mounted) AppSnackBar.showSuccess(context, message: 'Defaults restored.');
   }
@@ -339,13 +343,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Global Font Scale: ${(prefs.fontScale * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w600)),
+                                Text('Global Font Scale: ${((_pendingFontScale ?? prefs.fontScale) * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w600)),
                                 Slider(
-                                  value: prefs.fontScale,
+                                  value: (_pendingFontScale ?? prefs.fontScale).clamp(0.85, 1.35),
                                   min: 0.85,
                                   max: 1.35,
                                   divisions: 10,
-                                  onChanged: (v) => state.updatePreferences(prefs.copyWith(fontScale: v)),
+                                  onChanged: (v) => setState(() => _pendingFontScale = v),
+                                  onChangeEnd: (v) async {
+                                    await state.updatePreferences(prefs.copyWith(fontScale: v));
+                                    if (mounted) setState(() => _pendingFontScale = null);
+                                  },
                                 ),
                               ],
                             ),
@@ -355,13 +363,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Corner Radius: ${prefs.borderRadius.round()} px', style: const TextStyle(fontWeight: FontWeight.w600)),
+                                Text('Corner Radius: ${(_pendingRadius ?? prefs.borderRadius).round()} px', style: const TextStyle(fontWeight: FontWeight.w600)),
                                 Slider(
-                                  value: prefs.borderRadius,
+                                  value: (_pendingRadius ?? prefs.borderRadius).clamp(4.0, 16.0),
                                   min: 4,
                                   max: 16,
                                   divisions: 12,
-                                  onChanged: (v) => state.updatePreferences(prefs.copyWith(borderRadius: v)),
+                                  onChanged: (v) => setState(() => _pendingRadius = v),
+                                  onChangeEnd: (v) async {
+                                    await state.updatePreferences(prefs.copyWith(borderRadius: v));
+                                    if (mounted) setState(() => _pendingRadius = null);
+                                  },
                                 ),
                               ],
                             ),

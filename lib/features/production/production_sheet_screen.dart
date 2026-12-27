@@ -33,6 +33,8 @@ class ProductionSheetScreen extends StatefulWidget {
 }
 
 class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
+  static final NumberFormat _intFmt = NumberFormat.decimalPattern('en_IN');
+  static final NumberFormat _amtFmt = NumberFormat('#,##,##0.00');
   String _khataFilter = AppStrings.allKhatas;
   String _machineFilter = AppStrings.allMachines;
   String _shiftFilter = AppStrings.shiftAll;
@@ -153,10 +155,19 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     final startIndex = _rowsPerPage <= 0 ? 0 : (safePage - 1) * _rowsPerPage;
     final paged = _rowsPerPage <= 0 ? rows : rows.skip(startIndex).take(_rowsPerPage).toList();
 
-    final realRows = rows.where((r) => !r.isSample).toList();
-    final sampleRows = rows.where((r) => r.isSample).toList();
-    final totalStitches = realRows.fold<int>(0, (s, r) => s + r.totalStitch);
-    final totalAmount = realRows.fold<double>(0.0, (s, r) => s + r.finalAmount);
+    int realCount = 0;
+    int sampleCount = 0;
+    int totalStitches = 0;
+    double totalAmount = 0.0;
+    for (final r in rows) {
+      if (r.isSample) {
+        sampleCount++;
+      } else {
+        realCount++;
+        totalStitches += r.totalStitch;
+        totalAmount += r.finalAmount;
+      }
+    }
     final report = _getReport(state, rows);
 
     final bindings = <ShortcutActivator, VoidCallback>{};
@@ -352,16 +363,16 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text('Real Entries: ${realRows.length}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(12, prefs))),
-                  Text('Total Stitch: ${NumberFormat.decimalPattern('en_IN').format(totalStitches)}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: AppTheme.scaled(12, prefs))),
-                  Text('Total Amount: ₹${NumberFormat('#,##,##0.00').format(totalAmount)}', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.successGreen, fontSize: AppTheme.scaled(12, prefs))),
-                  Text('Avg Stitch: ${NumberFormat.decimalPattern('en_IN').format(report.overallAvgStitch.round())}', style: TextStyle(fontWeight: FontWeight.w600, color: accent, fontSize: AppTheme.scaled(12, prefs))),
+                  Text('Real Entries: $realCount', style: TextStyle(fontWeight: FontWeight.bold, fontSize: AppTheme.scaled(12, prefs))),
+                  Text('Total Stitch: ${_intFmt.format(totalStitches)}', style: TextStyle(fontWeight: FontWeight.w600, fontSize: AppTheme.scaled(12, prefs))),
+                  Text('Total Amount: ₹${_amtFmt.format(totalAmount)}', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.successGreen, fontSize: AppTheme.scaled(12, prefs))),
+                  Text('Avg Stitch: ${_intFmt.format(report.overallAvgStitch.round())}', style: TextStyle(fontWeight: FontWeight.w600, color: accent, fontSize: AppTheme.scaled(12, prefs))),
                   if (report.khataRanks.isNotEmpty)
                     Text('#1 Khata: ${report.khataRanks.first.khataName}', style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.warningAmber, fontSize: AppTheme.scaled(11.5, prefs))),
                   if (report.operatorRanks.isNotEmpty)
                     Text('#1 Op: ${report.operatorRanks.first.operatorName}', style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.infoBlue, fontSize: AppTheme.scaled(11.5, prefs))),
-                  if (sampleRows.isNotEmpty)
-                    Text('Samples: ${sampleRows.length}', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.samplePurple, fontSize: AppTheme.scaled(12, prefs))),
+                  if (sampleCount > 0)
+                    Text('Samples: $sampleCount', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.samplePurple, fontSize: AppTheme.scaled(12, prefs))),
                   ShortcutHintItem(keys: '↑/↓', label: 'Select', prefs: prefs),
                   ShortcutHintItem(keys: HotkeyCatalog.label(prefs, HotkeyCatalog.sheetEditRow), label: 'Edit', prefs: prefs),
                   ShortcutHintItem(keys: 'Del', label: 'Delete', prefs: prefs),
@@ -551,7 +562,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
           cell(e.frame.isEmpty ? '-' : e.frame, 4, align: TextAlign.center),
           cell('${e.threadBreakCount}', 4, align: TextAlign.center),
           cell(
-            e.totalStitch > 0 ? NumberFormat.decimalPattern('en_IN').format(e.totalStitch) : '-',
+            e.totalStitch > 0 ? _intFmt.format(e.totalStitch) : '-',
             6,
             align: TextAlign.right,
             color: (!e.isBreakdown && !e.isSample && !e.isMeterMode && e.totalStitch > 0)

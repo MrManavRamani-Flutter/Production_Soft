@@ -2287,5 +2287,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  test('ProductionState.saveEntriesBatch persists batch in one reload and verifyIntegrityAsync validates isolate backup', () async {
+    final state = ProductionState();
+    await state.initialize();
+    final baseRev = state.revision;
+    final d = DateTime(2031, 6, 15);
+    final drafts = [
+      ProductionEntry(
+        date: d,
+        createdAt: d,
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: AppStrings.shiftDay,
+        operatorName: 'BATCH_OP_1',
+        frame: '11',
+        threadBreakCount: 1,
+        totalStitch: 250000,
+        designNo: 'DB-01',
+        heads: 23,
+        rate: 1.25,
+      ),
+      ProductionEntry(
+        date: d,
+        createdAt: d,
+        khataName: 'Beads',
+        machineNo: 'M-02',
+        shift: AppStrings.shiftDay,
+        operatorName: 'BATCH_OP_2',
+        frame: '12',
+        threadBreakCount: 2,
+        totalStitch: 275000,
+        designNo: 'DB-02',
+        heads: 23,
+        rate: 1.25,
+      ),
+      ProductionEntry(
+        date: d,
+        createdAt: d,
+        khataName: '400',
+        machineNo: 'M-01',
+        shift: AppStrings.shiftDay,
+        operatorName: 'BATCH_OP_3',
+        frame: '13',
+        threadBreakCount: 3,
+        totalStitch: 300000,
+        designNo: 'DB-03',
+        heads: 28,
+        rate: 1.25,
+      ),
+    ];
+
+    await state.saveEntriesBatch(drafts);
+    expect(state.revision, baseRev + 1);
+    expect(state.entries.where((e) => e.operatorName.startsWith('BATCH_OP_')).length, 3);
+
+    final jsonStr = await state.backupService.exportBackupJson();
+    final preview = await state.backupService.verifyIntegrityAsync(jsonStr);
+    expect(preview.isValid, isTrue);
+    expect(preview.productionCount, state.entries.length);
+
+    await state.restoreBackupJson(jsonStr, merge: true);
+    expect(state.entries.where((e) => e.operatorName.startsWith('BATCH_OP_')).length, 3);
+  });
 }
 

@@ -31,10 +31,17 @@ class OperatorDetailScreen extends StatefulWidget {
 }
 
 class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
+  static final NumberFormat _intFmt = NumberFormat.decimalPattern('en_IN');
   DateTime? _fromDate;
   DateTime? _toDate;
   final ScrollController _tableScroll = ScrollController();
   int? _selectedRowIndex;
+  String _cachedSig = '';
+  List<DateTime> _cachedFactoryDates = const [];
+  OperatorAttendanceRank? _cachedStats;
+  int _cachedPresentDays = 0;
+  int _cachedAbsentDays = 0;
+  List<_TimelineRow> _cachedTimelineRows = const [];
 
   @override
   void dispose() {
@@ -42,27 +49,23 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final state = context.watch<ProductionState>();
-    final prefs = state.prefs;
-    final accent = AppTheme.parseColor(prefs.accentColorHex);
-    final border = AppTheme.border(context, prefs);
-    final fmt = NumberFormat.decimalPattern('en_IN');
+  void _ensureComputed(ProductionState state) {
+    final sig = '${state.revision}|${widget.operatorName}|$_fromDate|$_toDate';
+    if (_cachedSig == sig) return;
+    _cachedSig = sig;
+    final fromD = _fromDate != null ? DateParseUtils.dateOnly(_fromDate!) : null;
+    final toD = _toDate != null ? DateParseUtils.dateOnly(_toDate!) : null;
+    final opKey = widget.operatorName.trim().toUpperCase();
 
-    // All real entries in date range (to determine factory working days)
     final allInPeriod = state.entries.where((e) {
       if (e.isSample) return false;
       final d = DateParseUtils.dateOnly(e.date);
-      if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
-      if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
+      if (fromD != null && d.isBefore(fromD)) return false;
+      if (toD != null && d.isAfter(toD)) return false;
       return true;
     }).toList();
 
-    final opEntries = allInPeriod
-        .where((e) => e.operatorName.trim().toUpperCase() == widget.operatorName.trim().toUpperCase())
-        .toList();
-
+    final opEntries = allInPeriod.where((e) => e.operatorName.trim().toUpperCase() == opKey).toList();
     final factoryDates = allInPeriod.map((e) => DateParseUtils.dateOnly(e.date)).toSet().toList()
       ..sort((a, b) => b.compareTo(a));
 
@@ -71,12 +74,10 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
     final presentDays = stats?.presentDays ?? 0;
     final absentDays = (factoryDates.length - presentDays).clamp(0, factoryDates.length);
 
-    // Build date-wise rows (each entry, plus 'ABSENT' row for factory dates where operator has 0 entries)
     final entriesByIso = <String, List<ProductionEntry>>{};
     for (final e in opEntries) {
       entriesByIso.putIfAbsent(DateParseUtils.formatIso(e.date), () => []).add(e);
     }
-
     final timelineRows = <_TimelineRow>[];
     for (final dt in factoryDates) {
       final iso = DateParseUtils.formatIso(dt);
@@ -93,6 +94,27 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
         }
       }
     }
+
+    _cachedFactoryDates = factoryDates;
+    _cachedStats = stats;
+    _cachedPresentDays = presentDays;
+    _cachedAbsentDays = absentDays;
+    _cachedTimelineRows = timelineRows;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<ProductionState>();
+    final prefs = state.prefs;
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final border = AppTheme.border(context, prefs);
+    final fmt = _intFmt;
+    _ensureComputed(state);
+    final factoryDates = _cachedFactoryDates;
+    final stats = _cachedStats;
+    final presentDays = _cachedPresentDays;
+    final absentDays = _cachedAbsentDays;
+    final timelineRows = _cachedTimelineRows;
 
     void openOperatorPdf() {
       final periodLabel = (_fromDate != null || _toDate != null)

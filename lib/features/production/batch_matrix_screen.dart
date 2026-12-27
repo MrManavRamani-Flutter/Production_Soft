@@ -71,7 +71,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       _selectedKhata = AppStrings.allKhatas;
     }
     final sig = '${state.activeKhatas.map((k) => k.name).join(",")}|${state.activeMachines.map((m) => "${m.khataName}:${m.machineNo}:${m.headCapacity}:${m.defaultOperator}").join(",")}';
-    final entrySig = '${identityHashCode(state.entries)}|${state.entries.length}|${state.prefs.defaultRate}|${state.prefs.stitchDivider}|${state.prefs.stitchFormulaMode}';
+    final entrySig = '${state.revision}|${state.prefs.defaultRate}|${state.prefs.stitchDivider}|${state.prefs.stitchFormulaMode}';
     if (_mastersSignature.isNotEmpty && sig != _mastersSignature) {
       _buildSlots();
     } else if (_entriesSignature.isNotEmpty && entrySig != _entriesSignature) {
@@ -240,81 +240,40 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     return list;
   }
 
+  ProductionEntry? _prepareSlotEntry(
+    MatrixSlot slot,
+    ProductionState state, {
+    required bool showFeedback,
+    List<String>? batchErrors,
+    List<ProductionEntry>? pendingDrafts,
+  }) {
+    if (slot.isLocked || slot.isSaving) return null;
+    final res = prepareMatrixSlotEntry(
+      slot,
+      state,
+      selectedDate: _selectedDate,
+      pendingDrafts: pendingDrafts,
+    );
+    if (res.entry != null) return res.entry;
+    if (res.errorMsg != null) {
+      if (res.isWarningOnly) {
+        if (showFeedback) AppSnackBar.showWarning(context, message: res.errorMsg!);
+      } else if (res.conflictEntry != null) {
+        _reportConflict(res.errorMsg!, res.conflictEntry!, showFeedback: showFeedback);
+      }
+      batchErrors?.add(res.errorMsg!);
+    }
+    return null;
+  }
+
   Future<bool> _saveSlot(
     MatrixSlot slot,
     ProductionState state, {
     bool showFeedback = true,
     List<String>? batchErrors,
   }) async {
-    if (slot.isLocked || slot.isSaving) return false;
-    final stitch = slot.isBreakdown || slot.isMeter ? 0 : (int.tryParse(slot.stitchCtrl.text.trim()) ?? 0);
-    final meter = slot.isBreakdown || !slot.isMeter ? 0.0 : (double.tryParse(slot.meterCtrl.text.trim()) ?? 0.0);
-    final heads = slot.effectiveHeads();
-    final rate = slot.effectiveRate();
-    if (slot.rateCtrl.text.trim().isNotEmpty && rate <= 0) {
-      if (showFeedback) AppSnackBar.showWarning(context, message: AppStrings.errRequiredRate);
-      batchErrors?.add(AppStrings.errRequiredRate);
-      return false;
-    }
-    final tBreak = slot.tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(slot.tBreakCtrl.text.trim()) ?? 0);
-
-    final dupSlot = state.findDuplicateSlot(
-      excludeId: slot.saved?.id,
-      date: _selectedDate,
-      khata: slot.khata,
-      machineNo: slot.machineNo,
-      shift: slot.shift,
-      isSample: slot.isSample,
-    );
-    if (dupSlot != null) {
-      final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateSlot, dupSlot);
-      _reportConflict(msg, dupSlot, showFeedback: showFeedback);
-      batchErrors?.add(msg);
-      return false;
-    }
-
-    if (!slot.isBreakdown) {
-      final opName = slot.operatorCtrl.text.trim();
-      final designNo = slot.designCtrl.text.trim();
-      if (opName.isNotEmpty && designNo.isNotEmpty) {
-        final dupOp = state.findDuplicateOpDesign(
-          excludeId: slot.saved?.id,
-          date: _selectedDate,
-          shift: slot.shift,
-          operatorName: opName,
-          designNo: designNo,
-          isSample: slot.isSample,
-        );
-        if (dupOp != null) {
-          final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
-          _reportConflict(msg, dupOp, showFeedback: showFeedback);
-          batchErrors?.add(msg);
-          return false;
-        }
-      }
-      if (stitch > 0 || meter > 0 || slot.frameCtrl.text.trim().isNotEmpty) {
-        final dupWork = state.findDuplicateWork(
-          excludeId: slot.saved?.id,
-          threadBreak: tBreak,
-          totalStitch: stitch,
-          frame: slot.frameCtrl.text.trim(),
-          designNo: designNo,
-          meter: meter,
-          isMeter: slot.isMeter,
-          isSample: slot.isSample,
-        );
-        if (dupWork != null) {
-          final msg = AppStrings.formatDuplicateMatch(
-            AppStrings.errDuplicateWork,
-            dupWork.entry,
-            matchedFields: dupWork.matchedFields,
-          );
-          _reportConflict(msg, dupWork.entry, showFeedback: showFeedback);
-          batchErrors?.add(msg);
-          return false;
-        }
-      }
-    }
+    final draft = _prepareSlotEntry(slot, state, showFeedback: showFeedback, batchErrors: batchErrors);
+    if (draft == null) return false;
 
     final prevVisible = _visibleSlots;
     final prevIdx = prevVisible.indexOf(slot);
@@ -322,28 +281,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     slot.isSaving = true;
     slot.tick.value++;
     try {
-      await state.saveEntry(ProductionEntry(
-        id: slot.saved?.id,
-        date: _selectedDate,
-        createdAt: slot.saved?.createdAt ?? DateTime.now(),
-        khataName: slot.khata,
-        machineNo: slot.machineNo,
-        shift: slot.shift,
-        operatorName: slot.operatorCtrl.text.trim().isEmpty ? 'NONE' : slot.operatorCtrl.text.trim().toUpperCase(),
-        frame: slot.isBreakdown ? '' : slot.frameCtrl.text.trim().toUpperCase(),
-        threadBreakCount: slot.isBreakdown ? 0 : tBreak,
-        totalStitch: stitch,
-        designNo: slot.isBreakdown ? '' : slot.designCtrl.text.trim().toUpperCase(),
-        embTime: slot.timeCtrl.text.trim().isEmpty ? '00:00' : slot.timeCtrl.text.trim(),
-        calculationMethod: slot.isMeter ? ProductionEntry.methodMeter : ProductionEntry.methodStitch,
-        meter: meter,
-        itemType: slot.itemCtrl.text.trim().toLowerCase() == 'none' ? '' : slot.itemCtrl.text.trim().toUpperCase(),
-        heads: heads,
-        rate: rate,
-        isBreakdown: slot.isBreakdown,
-        isSample: slot.isSample,
-        notes: slot.isBreakdown && slot.notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : slot.notesCtrl.text.trim().toUpperCase(),
-      ));
+      await state.saveEntry(draft);
       if (!mounted) return true;
       if (_swapSource == slot) {
         setState(() => _swapSource = null);
@@ -499,16 +437,43 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     final errors = <String>[];
     String? firstConflictMsg;
     ProductionEntry? firstConflict;
+    final drafts = <ProductionEntry>[];
+    final draftSlots = <MatrixSlot>[];
     try {
       for (final s in pending) {
-        final ok = await _saveSlot(s, state, showFeedback: false, batchErrors: errors);
-        if (ok) {
-          saved++;
+        final draft = _prepareSlotEntry(
+          s,
+          state,
+          showFeedback: false,
+          batchErrors: errors,
+          pendingDrafts: drafts,
+        );
+        if (draft != null) {
+          drafts.add(draft);
+          draftSlots.add(s);
         } else if (firstConflict == null && _conflictEntry != null) {
           firstConflict = _conflictEntry;
           firstConflictMsg = _conflictMessage;
         }
+      }
+      if (drafts.isNotEmpty) {
+        for (final s in draftSlots) {
+          s.isSaving = true;
+          s.tick.value++;
+        }
+        try {
+          await state.saveEntriesBatch(drafts);
+          saved = drafts.length;
+        } finally {
+          for (final s in draftSlots) {
+            s.isSaving = false;
+          }
+        }
         if (!mounted) return;
+        if (_swapSource != null && draftSlots.contains(_swapSource)) {
+          setState(() => _swapSource = null);
+        }
+        _syncFromProvider(preserveUnsaved: true);
       }
       if (firstConflict != null && mounted) {
         setState(() {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -85,10 +86,10 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
           if (await tmpFile.exists()) await tmpFile.delete();
         }
       } else {
-        jsonContent = utf8.decode(bytes);
+        jsonContent = await Isolate.run(() => utf8.decode(bytes));
       }
 
-      final preview = state.backupService.verifyIntegrity(jsonContent);
+      final preview = await state.backupService.verifyIntegrityAsync(jsonContent);
       if (!preview.isValid) {
         if (mounted) {
           setState(() {

@@ -53,13 +53,18 @@ class ProductionState extends ChangeNotifier {
 
   bool _isReady = false;
   List<KhataAccount> _khatas = [];
+  List<KhataAccount> _activeKhatasCache = const [];
   List<MachineUnit> _machines = [];
+  List<MachineUnit> _activeMachinesCache = const [];
   List<OperatorProfile> _operators = [];
+  List<OperatorProfile> _activeOperatorsCache = const [];
   List<ProductionEntry> _entries = [];
   List<Map<String, dynamic>> _trash = [];
   AppPreferences _prefs = const AppPreferences();
   int _revision = 0;
 
+  final Map<String, List<MachineUnit>> _machinesByKhataCache = {};
+  final Map<String, List<OperatorProfile>> _opsByMachineCache = {};
   final Map<String, List<ProductionEntry>> _slotIndex = {};
   final Map<String, List<ProductionEntry>> _opDesignIndex = {};
   final Map<String, List<ProductionEntry>> _entriesByKhataMachine = {};
@@ -90,11 +95,11 @@ class ProductionState extends ChangeNotifier {
   bool get isReady => _isReady;
   int get revision => _revision;
   List<KhataAccount> get khatas => _khatas;
-  List<KhataAccount> get activeKhatas => _khatas.where((k) => k.isActive).toList();
+  List<KhataAccount> get activeKhatas => _activeKhatasCache;
   List<MachineUnit> get machines => _machines;
-  List<MachineUnit> get activeMachines => _machines.where((m) => m.isActive).toList();
+  List<MachineUnit> get activeMachines => _activeMachinesCache;
   List<OperatorProfile> get operators => _operators;
-  List<OperatorProfile> get activeOperators => _operators.where((o) => o.isActive).toList();
+  List<OperatorProfile> get activeOperators => _activeOperatorsCache;
   List<ProductionEntry> get entries => _entries;
   List<Map<String, dynamic>> get trash => _trash;
   AppPreferences get prefs => _prefs;
@@ -120,6 +125,11 @@ class ProductionState extends ChangeNotifier {
   }
 
   void _rebuildIndexes() {
+    _activeKhatasCache = List<KhataAccount>.unmodifiable(_khatas.where((k) => k.isActive));
+    _activeMachinesCache = List<MachineUnit>.unmodifiable(_machines.where((m) => m.isActive));
+    _activeOperatorsCache = List<OperatorProfile>.unmodifiable(_operators.where((o) => o.isActive));
+    _machinesByKhataCache.clear();
+    _opsByMachineCache.clear();
     _slotIndex.clear();
     _opDesignIndex.clear();
     _entriesByKhataMachine.clear();
@@ -169,23 +179,30 @@ class ProductionState extends ChangeNotifier {
   }
 
   List<MachineUnit> machinesForKhata(String khata) {
+    if (khata == 'All Khatas') return _activeMachinesCache;
     final target = khata.trim().toLowerCase();
-    return activeMachines
-        .where((m) => khata == 'All Khatas' || m.khataName.trim().toLowerCase() == target)
-        .toList();
+    return _machinesByKhataCache.putIfAbsent(
+      target,
+      () => List<MachineUnit>.unmodifiable(
+        _activeMachinesCache.where((m) => m.khataName.trim().toLowerCase() == target),
+      ),
+    );
   }
 
   List<OperatorProfile> operatorsForMachine(String khata, String machineNo) {
-    final assigned = activeOperators.where((o) => o.isAssignedTo(khata, machineNo)).toList();
-    if (assigned.isNotEmpty) return assigned;
+    final key = '${khata.trim().toLowerCase()}|${machineNo.trim().toUpperCase()}';
+    return _opsByMachineCache.putIfAbsent(key, () {
+      final assigned = _activeOperatorsCache.where((o) => o.isAssignedTo(khata, machineNo)).toList();
+      if (assigned.isNotEmpty) return List<OperatorProfile>.unmodifiable(assigned);
 
-    final khataPrefix = '${khata.trim().toLowerCase()}::';
-    final khataOps = activeOperators
-        .where((o) =>
-            o.assignedMachines.isEmpty ||
-            o.assignedMachines.any((m) => m.trim().toLowerCase().startsWith(khataPrefix)))
-        .toList();
-    return khataOps.isNotEmpty ? khataOps : activeOperators;
+      final khataPrefix = '${khata.trim().toLowerCase()}::';
+      final khataOps = _activeOperatorsCache
+          .where((o) =>
+              o.assignedMachines.isEmpty ||
+              o.assignedMachines.any((m) => m.trim().toLowerCase().startsWith(khataPrefix)))
+          .toList();
+      return List<OperatorProfile>.unmodifiable(khataOps.isNotEmpty ? khataOps : _activeOperatorsCache);
+    });
   }
 
   String autoOperatorFor(String khata, String machineNo) {
@@ -514,6 +531,33 @@ class ProductionState extends ChangeNotifier {
           finalAmount: calc.finalAmount,
         );
         await _db.saveProductionEntry(computed);
+        await reloadAll();
+      });
+
+  /// Saves multiple entries in one database transaction and triggers a single [reloadAll].
+  Future<void> saveEntriesBatch(List<ProductionEntry> drafts) => _serializedWrite(() async {
+        if (drafts.isEmpty) return;
+        final computedList = <ProductionEntry>[
+          for (final draft in drafts)
+            () {
+              final calc = CalculationEngine.calculate(
+                totalStitch: draft.totalStitch,
+                rate: draft.rate,
+                heads: draft.heads,
+                stitchDivider: _prefs.stitchDivider,
+                formulaMode: _prefs.stitchFormulaMode,
+                calculationMethod: draft.calculationMethod,
+                meter: draft.meter,
+                isBreakdown: draft.isBreakdown,
+              );
+              return draft.copyWith(
+                finalStitch: calc.finalStitch,
+                amount: calc.baseAmount,
+                finalAmount: calc.finalAmount,
+              );
+            }(),
+        ];
+        await _db.saveProductionEntriesBatch(computedList);
         await reloadAll();
       });
 

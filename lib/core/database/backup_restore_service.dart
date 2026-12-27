@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../models/app_preferences.dart';
@@ -71,7 +72,7 @@ class BackupRestoreService {
           .map((e) => Map<String, dynamic>.from(e))
           .toList(),
     };
-    return const JsonEncoder.withIndent('  ').convert(payload);
+    return Isolate.run(() => const JsonEncoder.withIndent('  ').convert(payload));
   }
 
   /// Reads an old or current SQLite `.db` file read-only and converts it to backup JSON.
@@ -115,13 +116,13 @@ class BackupRestoreService {
         BackupKeys.production: production,
         if (settingsRows.isNotEmpty) BackupKeys.settings: settingsRows.first,
       };
-      return const JsonEncoder.withIndent('  ').convert(payload);
+      return await Isolate.run(() => const JsonEncoder.withIndent('  ').convert(payload));
     } finally {
       await db.close();
     }
   }
 
-  Map<String, dynamic>? _unwrapRoot(String jsonString) {
+  static Map<String, dynamic>? _unwrapRoot(String jsonString) {
     final decoded = jsonDecode(jsonString);
     if (decoded is List) {
       return {BackupKeys.production: decoded};
@@ -139,7 +140,7 @@ class BackupRestoreService {
     return null;
   }
 
-  List _pickList(Map<String, dynamic> data, List<String> keys) {
+  static List _pickList(Map<String, dynamic> data, List<String> keys) {
     for (final k in keys) {
       final val = data[k];
       if (val is List) return val;
@@ -147,7 +148,7 @@ class BackupRestoreService {
     return const [];
   }
 
-  BackupPreview verifyIntegrity(String jsonString) {
+  static BackupPreview _verifyIntegritySync(String jsonString) {
     try {
       final data = _unwrapRoot(jsonString);
       if (data == null) {
@@ -191,6 +192,11 @@ class BackupRestoreService {
     }
   }
 
+  BackupPreview verifyIntegrity(String jsonString) => _verifyIntegritySync(jsonString);
+
+  Future<BackupPreview> verifyIntegrityAsync(String jsonString) =>
+      Isolate.run(() => _verifyIntegritySync(jsonString));
+
   int _toInt(dynamic raw, int fallback) {
     if (raw == null) return fallback;
     if (raw is num) return raw.toInt();
@@ -206,7 +212,7 @@ class BackupRestoreService {
   }
 
   Future<void> restoreFromJson(String jsonString, {bool merge = false}) async {
-    final data = _unwrapRoot(jsonString);
+    final data = await Isolate.run(() => _unwrapRoot(jsonString));
     if (data == null) {
       throw const FormatException('Invalid backup JSON root.');
     }
@@ -227,6 +233,23 @@ class BackupRestoreService {
       }
 
       // 1. Khatas
+      final existingKhataIds = <String, int>{};
+      final existingMachineIds = <String, int>{};
+      final existingOpIds = <String, int>{};
+      if (effectiveMerge) {
+        for (final r in await txn.query(DbTables.khatas, columns: [KhataCols.id, KhataCols.name])) {
+          existingKhataIds[(r[KhataCols.name] ?? '').toString().trim().toLowerCase()] = (r[KhataCols.id] as num).toInt();
+        }
+        for (final r in await txn.query(DbTables.machines, columns: [MachineCols.id, MachineCols.khataName, MachineCols.machineNo])) {
+          existingMachineIds['${(r[MachineCols.khataName] ?? '').toString().trim().toLowerCase()}|${(r[MachineCols.machineNo] ?? '').toString().trim().toUpperCase()}'] =
+              (r[MachineCols.id] as num).toInt();
+        }
+        for (final r in await txn.query(DbTables.operators, columns: [OperatorCols.id, OperatorCols.name])) {
+          existingOpIds[(r[OperatorCols.name] ?? '').toString().trim().toUpperCase()] = (r[OperatorCols.id] as num).toInt();
+        }
+      }
+
+      final masterBatch = txn.batch();
       final seenKhatas = <String>{};
       for (final raw in _pickList(data, [BackupKeys.khatas, BackupKeys.legacyAccounts])) {
         if (raw is! Map) continue;
@@ -243,14 +266,12 @@ class BackupRestoreService {
           isActive: _toInt(m[KhataCols.isActive], 1) == 1,
           notes: (m[KhataCols.notes] ?? '').toString().trim(),
         );
-        if (effectiveMerge) {
-          final ex = await txn.query(DbTables.khatas, where: 'LOWER(${KhataCols.name}) = LOWER(?)', whereArgs: [name]);
-          if (ex.isNotEmpty) {
-            await txn.update(DbTables.khatas, khata.toMap()..remove(KhataCols.id), where: '${KhataCols.id} = ?', whereArgs: [ex.first[KhataCols.id]]);
-            continue;
-          }
+        final exId = existingKhataIds[name.toLowerCase()];
+        if (effectiveMerge && exId != null) {
+          masterBatch.update(DbTables.khatas, khata.toMap()..remove(KhataCols.id), where: '${KhataCols.id} = ?', whereArgs: [exId]);
+        } else {
+          masterBatch.insert(DbTables.khatas, khata.toMap()..remove(KhataCols.id), conflictAlgorithm: ConflictAlgorithm.replace);
         }
-        await txn.insert(DbTables.khatas, khata.toMap()..remove(KhataCols.id), conflictAlgorithm: ConflictAlgorithm.replace);
       }
 
       // 2. Machines
@@ -264,7 +285,8 @@ class BackupRestoreService {
           (m[MachineCols.khataName] ?? m['account_name'] ?? m['accountName'] ?? '').toString(),
         );
         if (khata.isEmpty) continue;
-        if (!seenMachines.add('${khata.toLowerCase()}|$mNo')) continue;
+        final mk = '${khata.toLowerCase()}|$mNo';
+        if (!seenMachines.add(mk)) continue;
         final machine = MachineUnit(
           machineNo: mNo,
           name: (m[MachineCols.name] ?? mNo).toString().trim(),
@@ -274,18 +296,12 @@ class BackupRestoreService {
           isActive: _toInt(m[MachineCols.isActive], 1) == 1,
           notes: (m[MachineCols.notes] ?? '').toString().trim(),
         );
-        if (effectiveMerge) {
-          final ex = await txn.query(
-            DbTables.machines,
-            where: 'LOWER(${MachineCols.khataName}) = LOWER(?) AND UPPER(${MachineCols.machineNo}) = ?',
-            whereArgs: [khata, mNo],
-          );
-          if (ex.isNotEmpty) {
-            await txn.update(DbTables.machines, machine.toMap()..remove(MachineCols.id), where: '${MachineCols.id} = ?', whereArgs: [ex.first[MachineCols.id]]);
-            continue;
-          }
+        final exId = existingMachineIds[mk];
+        if (effectiveMerge && exId != null) {
+          masterBatch.update(DbTables.machines, machine.toMap()..remove(MachineCols.id), where: '${MachineCols.id} = ?', whereArgs: [exId]);
+        } else {
+          masterBatch.insert(DbTables.machines, machine.toMap()..remove(MachineCols.id), conflictAlgorithm: ConflictAlgorithm.replace);
         }
-        await txn.insert(DbTables.machines, machine.toMap()..remove(MachineCols.id), conflictAlgorithm: ConflictAlgorithm.replace);
       }
 
       // 3. Operators (filter out non-operator legacy staff if role is present and not operator)
@@ -311,15 +327,14 @@ class BackupRestoreService {
         }).toSet().toList()
           ..sort();
         final op = rawOp.copyWith(assignedMachines: normalizedMachines);
-        if (effectiveMerge) {
-          final ex = await txn.query(DbTables.operators, where: 'UPPER(${OperatorCols.name}) = ?', whereArgs: [name]);
-          if (ex.isNotEmpty) {
-            await txn.update(DbTables.operators, op.toMap()..remove(OperatorCols.id), where: '${OperatorCols.id} = ?', whereArgs: [ex.first[OperatorCols.id]]);
-            continue;
-          }
+        final exId = existingOpIds[name];
+        if (effectiveMerge && exId != null) {
+          masterBatch.update(DbTables.operators, op.toMap()..remove(OperatorCols.id), where: '${OperatorCols.id} = ?', whereArgs: [exId]);
+        } else {
+          masterBatch.insert(DbTables.operators, op.toMap()..remove(OperatorCols.id), conflictAlgorithm: ConflictAlgorithm.replace);
         }
-        await txn.insert(DbTables.operators, op.toMap()..remove(OperatorCols.id), conflictAlgorithm: ConflictAlgorithm.replace);
       }
+      await masterBatch.commit(noResult: true);
 
       // 4. Settings
       final rawSettings = data[BackupKeys.settings] ?? data[BackupKeys.legacySettings];
@@ -358,6 +373,7 @@ class BackupRestoreService {
         }
       }
 
+      final prodBatch = txn.batch();
       for (final raw in _pickList(data, [
         BackupKeys.production,
         BackupKeys.legacyProduction,
@@ -439,8 +455,9 @@ class BackupRestoreService {
         } else if (!seenSlots.add(entry.slotKey)) {
           continue;
         }
-        await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
+        prodBatch.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
       }
+      await prodBatch.commit(noResult: true);
 
       // 6. Trash items & 7. Auth settings (Full Overwrite only so Smart Merge never clobbers auth/trash)
       if (!effectiveMerge) {

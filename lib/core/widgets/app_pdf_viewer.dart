@@ -144,7 +144,9 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
         } else {
           _pages.add(nextPages.last);
         }
-        if (mounted) setState(() {});
+        if (mounted && (nextPages.length == 1 || nextPages.length % 4 == 0)) {
+          setState(() {});
+        }
       }
       if (!mounted || myGen != _generation) return;
       if (!replacedOld) {
@@ -154,18 +156,24 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
       setState(() => _loading = false);
     } on MissingPluginException {
       if (!mounted || myGen != _generation) return;
+      _evictPages(_pages);
+      _pages.clear();
       setState(() {
         _rasterUnavailable = true;
         _loading = false;
       });
     } on PlatformException catch (e) {
       if (!mounted || myGen != _generation) return;
+      _evictPages(_pages);
+      _pages.clear();
       setState(() {
         _error = e;
         _loading = false;
       });
     } catch (e) {
       if (!mounted || myGen != _generation) return;
+      _evictPages(_pages);
+      _pages.clear();
       setState(() {
         _error = e;
         _loading = false;

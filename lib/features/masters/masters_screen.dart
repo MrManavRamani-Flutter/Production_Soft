@@ -30,6 +30,8 @@ class MastersScreen extends StatefulWidget {
 }
 
 class _MastersScreenState extends State<MastersScreen> {
+  static final NumberFormat _intFmt = NumberFormat.decimalPattern('en_IN');
+  static final NumberFormat _amtFmt = NumberFormat('#,##,##0.00');
   int _tab = 0;
   String _khataFilter = AppStrings.allKhatas;
   String _statusFilter = 'All'; // All, Active, Inactive
@@ -41,6 +43,14 @@ class _MastersScreenState extends State<MastersScreen> {
   final Map<String, GlobalKey> _groupedRowKeys = {};
   String _cachedOpReportSig = '';
   ProductionAnalyticsReport? _cachedOpReport;
+  String _cachedViewSig = '';
+  List<KhataAccount> _cachedKhatas = const [];
+  List<MachineUnit> _cachedMachines = const [];
+  List<(String, List<MachineUnit>)> _cachedMachineGroups = const [];
+  List<MachineUnit> _cachedFlatMachines = const [];
+  List<OperatorProfile> _cachedOps = const [];
+  List<(String, List<OperatorProfile>)> _cachedOpGroups = const [];
+  List<OperatorProfile> _cachedFlatOps = const [];
 
   ProductionAnalyticsReport _getOperatorReport(ProductionState state) {
     final sig = '${state.revision}|${state.operators.length}';
@@ -264,26 +274,34 @@ class _MastersScreenState extends State<MastersScreen> {
       _khataFilter = AppStrings.allKhatas;
     }
 
-    final khatasFiltered = _tab == 0 ? _filteredKhatas(state) : const <KhataAccount>[];
-    final machinesFiltered = _tab == 1 ? _filteredMachines(state) : const <MachineUnit>[];
-    final opsFiltered = _tab == 2 ? _filteredOperators(state) : const <OperatorProfile>[];
-
-    final machineGroups = _tab == 1 && _khataWiseTables
-        ? _groupMachinesByKhata(state, machinesFiltered)
-        : const <(String, List<MachineUnit>)>[];
-    final flatMachines = _tab == 1 && _khataWiseTables
-        ? machineGroups.expand((g) => g.$2).toList()
-        : machinesFiltered;
-
-    final opGroups = _tab == 2 && _khataWiseTables
-        ? _groupOperatorsByKhata(state, opsFiltered)
-        : const <(String, List<OperatorProfile>)>[];
-    final flatOps = _tab == 2 && _khataWiseTables
-        ? opGroups.expand((g) => g.$2).toList()
-        : opsFiltered;
+    final viewSig = '${state.revision}|$_tab|$_khataFilter|$_statusFilter|$_khataWiseTables|${_searchCtrl.text.trim().toLowerCase()}';
+    if (_cachedViewSig != viewSig) {
+      _cachedViewSig = viewSig;
+      _cachedKhatas = _tab == 0 ? _filteredKhatas(state) : const <KhataAccount>[];
+      _cachedMachines = _tab == 1 ? _filteredMachines(state) : const <MachineUnit>[];
+      _cachedMachineGroups = _tab == 1 && _khataWiseTables
+          ? _groupMachinesByKhata(state, _cachedMachines)
+          : const <(String, List<MachineUnit>)>[];
+      _cachedFlatMachines = _tab == 1 && _khataWiseTables
+          ? _cachedMachineGroups.expand((g) => g.$2).toList()
+          : _cachedMachines;
+      _cachedOps = _tab == 2 ? _filteredOperators(state) : const <OperatorProfile>[];
+      _cachedOpGroups = _tab == 2 && _khataWiseTables
+          ? _groupOperatorsByKhata(state, _cachedOps)
+          : const <(String, List<OperatorProfile>)>[];
+      _cachedFlatOps = _tab == 2 && _khataWiseTables
+          ? _cachedOpGroups.expand((g) => g.$2).toList()
+          : _cachedOps;
+    }
+    final khatasFiltered = _cachedKhatas;
+    final machinesFiltered = _cachedMachines;
+    final opsFiltered = _cachedOps;
+    final machineGroups = _cachedMachineGroups;
+    final flatMachines = _cachedFlatMachines;
+    final opGroups = _cachedOpGroups;
+    final flatOps = _cachedFlatOps;
 
     final activeLen = _tab == 0 ? khatasFiltered.length : (_tab == 1 ? flatMachines.length : flatOps.length);
-    _groupedRowKeys.clear();
     if (_selectedRowIndex != null && _selectedRowIndex! >= activeLen) {
       _selectedRowIndex = activeLen > 0 ? activeLen - 1 : null;
     }
@@ -738,7 +756,6 @@ class _MastersScreenState extends State<MastersScreen> {
     final attMap = {
       for (final r in report.operatorRanks) r.operatorName.toUpperCase(): r,
     };
-    final fmt = NumberFormat.decimalPattern('en_IN');
 
     const headerCols = [
       ExcelColumnDef('#', 2, TextAlign.center),
@@ -790,8 +807,8 @@ class _MastersScreenState extends State<MastersScreen> {
             ExcelCellData('${att?.dayShifts ?? 0}', 3, align: TextAlign.center),
             ExcelCellData('${att?.nightShifts ?? 0}', 3, align: TextAlign.center),
             ExcelCellData('${att?.totalShifts ?? 0}', 3, align: TextAlign.center),
-            ExcelCellData(att != null && att.totalShifts > 0 ? fmt.format(att.avgStitch.round()) : '-', 5, align: TextAlign.right),
-            ExcelCellData(att != null && att.totalAmount > 0 ? '₹${NumberFormat('#,##,##0.00').format(att.totalAmount)}' : '-', 5, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
+            ExcelCellData(att != null && att.totalShifts > 0 ? _intFmt.format(att.avgStitch.round()) : '-', 5, align: TextAlign.right),
+            ExcelCellData(att != null && att.totalAmount > 0 ? '₹${_amtFmt.format(att.totalAmount)}' : '-', 5, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
           ],
           trailing: Expanded(
             flex: 5,

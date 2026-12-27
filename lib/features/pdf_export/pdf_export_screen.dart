@@ -72,6 +72,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   Timer? _debounce;
   int _previewVersion = 0;
   String _lastExternalSig = '';
+  bool _pendingExternalRefresh = false;
 
   String _cachedCountSig = '';
   List<ProductionEntry> _cachedFilteredRows = const [];
@@ -492,8 +493,19 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       _selectedColKhata = AppStrings.allKhatas;
     }
 
+    final isTabActive = TickerMode.of(context);
     final extSig = '${state.revision}';
     if (_lastExternalSig.isNotEmpty && _lastExternalSig != extSig) {
+      if (isTabActive) {
+        _pendingExternalRefresh = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _previewVersion++);
+        });
+      } else {
+        _pendingExternalRefresh = true;
+      }
+    } else if (isTabActive && _pendingExternalRefresh) {
+      _pendingExternalRefresh = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) setState(() => _previewVersion++);
       });
@@ -505,7 +517,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     final cfg = _config(orderedKhatas);
 
     final countSig =
-        '${state.revision}|$_previewVersion|$_reportType|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|${_searchCtrl.text.trim()}|$_entrySortMode|$_stitchFilter|$_amountFilter|$_rankingMode|$_machineWiseOperators|$_rankingGroupBy|$_khataWiseSeparate|$_includeAmount|${_rankingFields.join(",")}';
+        '${state.revision}|$_reportType|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|${_searchCtrl.text.trim()}|$_entrySortMode|$_stitchFilter|$_amountFilter|$_rankingMode|$_machineWiseOperators|$_rankingGroupBy|$_khataWiseSeparate|$_includeAmount|${_rankingFields.join(",")}';
     final List<ProductionEntry> rows;
     final int effectiveCount;
     if (_cachedCountSig == countSig) {

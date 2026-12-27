@@ -46,8 +46,12 @@ class _ProductionPulseAppState extends State<ProductionPulseApp> {
 
   @override
   Widget build(BuildContext context) {
-    final prefs = context.watch<ProductionState>().prefs;
+    final themeKey = context.select<ProductionState, String>(
+      (s) => '${s.prefs.themeMode}|${s.prefs.accentColorHex}|${s.prefs.borderRadius}|${s.prefs.uiDensity}|${s.prefs.fontScale}',
+    );
+    final prefs = context.read<ProductionState>().prefs;
     final auth = context.watch<AuthProvider>();
+    assert(themeKey.isNotEmpty);
     return MaterialApp(
       title: AppStrings.appTitle,
       debugShowCheckedModeBanner: false,
