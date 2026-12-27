@@ -398,12 +398,14 @@ class AppDatabase {
 
   Future<int> saveKhata(KhataAccount khata) async {
     final db = await database;
-    final map = khata.toMap();
-    if (khata.id == null) {
+    final cleanName = DbSchema.canonicalKhataName(khata.name.replaceAll(RegExp(r'\s+'), ' ').trim());
+    final cleanKhata = khata.copyWith(name: cleanName);
+    final map = cleanKhata.toMap();
+    if (cleanKhata.id == null) {
       final ex = await db.query(
         DbTables.khatas,
         where: 'LOWER(${KhataCols.name}) = LOWER(?)',
-        whereArgs: [khata.name.trim()],
+        whereArgs: [cleanName],
         limit: 1,
       );
       if (ex.isNotEmpty) {
@@ -413,18 +415,27 @@ class AppDatabase {
       }
       return db.insert(DbTables.khatas, map);
     }
+    final conflict = await db.query(
+      DbTables.khatas,
+      where: 'LOWER(${KhataCols.name}) = LOWER(?) AND ${KhataCols.id} != ?',
+      whereArgs: [cleanName, cleanKhata.id],
+      limit: 1,
+    );
+    if (conflict.isNotEmpty) {
+      throw StateError('Khata "$cleanName" already exists.');
+    }
     await db.transaction((txn) async {
       final oldRows = await txn.query(
         DbTables.khatas,
         where: '${KhataCols.id} = ?',
-        whereArgs: [khata.id],
+        whereArgs: [cleanKhata.id],
         limit: 1,
       );
       final opRows = await txn.query(DbTables.operators);
-      await txn.update(DbTables.khatas, map, where: '${KhataCols.id} = ?', whereArgs: [khata.id]);
+      await txn.update(DbTables.khatas, map, where: '${KhataCols.id} = ?', whereArgs: [cleanKhata.id]);
       if (oldRows.isNotEmpty) {
         final oldName = (oldRows.first[KhataCols.name] ?? '').toString().trim();
-        final newName = khata.name.trim();
+        final newName = cleanName;
         if (oldName.isNotEmpty && oldName != newName) {
           await txn.update(
             DbTables.machines,
@@ -513,12 +524,15 @@ class AppDatabase {
 
   Future<int> saveMachine(MachineUnit machine) async {
     final db = await database;
-    final map = machine.toMap();
-    if (machine.id == null) {
+    final cleanKhata = DbSchema.canonicalKhataName(machine.khataName.replaceAll(RegExp(r'\s+'), ' ').trim());
+    final cleanNo = machine.machineNo.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase();
+    final cleanMachine = machine.copyWith(khataName: cleanKhata, machineNo: cleanNo);
+    final map = cleanMachine.toMap();
+    if (cleanMachine.id == null) {
       final ex = await db.query(
         DbTables.machines,
         where: 'LOWER(${MachineCols.khataName}) = LOWER(?) AND UPPER(${MachineCols.machineNo}) = ?',
-        whereArgs: [machine.khataName.trim(), machine.machineNo.trim().toUpperCase()],
+        whereArgs: [cleanKhata, cleanNo],
         limit: 1,
       );
       if (ex.isNotEmpty) {
@@ -528,20 +542,29 @@ class AppDatabase {
       }
       return db.insert(DbTables.machines, map);
     }
+    final conflict = await db.query(
+      DbTables.machines,
+      where: 'LOWER(${MachineCols.khataName}) = LOWER(?) AND UPPER(${MachineCols.machineNo}) = ? AND ${MachineCols.id} != ?',
+      whereArgs: [cleanKhata, cleanNo, cleanMachine.id],
+      limit: 1,
+    );
+    if (conflict.isNotEmpty) {
+      throw StateError('Machine "$cleanNo" already exists in Khata "$cleanKhata".');
+    }
     await db.transaction((txn) async {
       final oldRows = await txn.query(
         DbTables.machines,
         where: '${MachineCols.id} = ?',
-        whereArgs: [machine.id],
+        whereArgs: [cleanMachine.id],
         limit: 1,
       );
       final opRows = await txn.query(DbTables.operators);
-      await txn.update(DbTables.machines, map, where: '${MachineCols.id} = ?', whereArgs: [machine.id]);
+      await txn.update(DbTables.machines, map, where: '${MachineCols.id} = ?', whereArgs: [cleanMachine.id]);
       if (oldRows.isNotEmpty) {
         final oldKhata = (oldRows.first[MachineCols.khataName] ?? '').toString().trim();
         final oldNoRaw = (oldRows.first[MachineCols.machineNo] ?? '').toString().trim();
-        final newKhata = machine.khataName.trim();
-        final newNo = machine.machineNo.trim().toUpperCase();
+        final newKhata = cleanKhata;
+        final newNo = cleanNo;
         if (oldKhata.isNotEmpty && oldNoRaw.isNotEmpty && (oldKhata != newKhata || oldNoRaw != newNo)) {
           await txn.update(
             DbTables.production,
@@ -617,12 +640,14 @@ class AppDatabase {
 
   Future<int> saveOperator(OperatorProfile op) async {
     final db = await database;
-    final map = op.toMap();
-    if (op.id == null) {
+    final cleanOpName = op.name.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase();
+    final cleanOp = op.copyWith(name: cleanOpName);
+    final map = cleanOp.toMap();
+    if (cleanOp.id == null) {
       final ex = await db.query(
         DbTables.operators,
         where: 'UPPER(${OperatorCols.name}) = UPPER(?)',
-        whereArgs: [op.name.trim()],
+        whereArgs: [cleanOpName],
         limit: 1,
       );
       if (ex.isNotEmpty) {
@@ -632,11 +657,20 @@ class AppDatabase {
       }
       return db.insert(DbTables.operators, map);
     }
+    final conflict = await db.query(
+      DbTables.operators,
+      where: 'UPPER(${OperatorCols.name}) = UPPER(?) AND ${OperatorCols.id} != ?',
+      whereArgs: [cleanOpName, cleanOp.id],
+      limit: 1,
+    );
+    if (conflict.isNotEmpty) {
+      throw StateError('Operator "$cleanOpName" already exists.');
+    }
     await db.transaction((txn) async {
       final oldRows = await txn.query(
         DbTables.operators,
         where: '${OperatorCols.id} = ?',
-        whereArgs: [op.id],
+        whereArgs: [cleanOp.id],
         limit: 1,
       );
       await txn.update(DbTables.operators, map, where: '${OperatorCols.id} = ?', whereArgs: [op.id]);
@@ -733,6 +767,20 @@ class AppDatabase {
     final payload = jsonDecode((rows.first[TrashCols.payload] ?? '{}').toString()) as Map<String, dynamic>;
     final entry = ProductionEntry.fromMap(payload).copyWith(id: null);
     await db.transaction((txn) async {
+      if (!entry.isSample) {
+        final prodRows = await txn.query(
+          DbTables.production,
+          where: '${ProductionCols.isSample} = 0 AND UPPER(${ProductionCols.machineNo}) = ?',
+          whereArgs: [entry.machineNo.trim().toUpperCase()],
+        );
+        for (final r in prodRows) {
+          if (ProductionEntry.fromMap(r).slotKey == entry.slotKey) {
+            throw StateError(
+              'Duplicate slot: ${DateParseUtils.formatDmy(entry.date)} • ${entry.khataName} • ${entry.machineNo} (${entry.shift}) already exists.',
+            );
+          }
+        }
+      }
       await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
       await txn.delete(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId]);
     });

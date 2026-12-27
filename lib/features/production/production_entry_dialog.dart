@@ -118,9 +118,11 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     _notesCtrl = TextEditingController(text: e?.notes ?? '');
 
     void schedule() => _scheduleLiveMatch(state);
+    _operatorCtrl.addListener(schedule);
     _frameCtrl.addListener(schedule);
     _tBreakCtrl.addListener(schedule);
     _stitchCtrl.addListener(schedule);
+    _meterCtrl.addListener(schedule);
     _designCtrl.addListener(schedule);
   }
 
@@ -129,19 +131,28 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     _matchDebounce = Timer(const Duration(milliseconds: 120), () {
       if (!mounted) return;
       final stitch = _isBreakdown || _isMeter ? 0 : (int.tryParse(_stitchCtrl.text.trim()) ?? 0);
+      final meter = _isBreakdown || !_isMeter ? 0.0 : (double.tryParse(_meterCtrl.text.trim()) ?? 0.0);
       final tBreak = _isBreakdown ? 0 : (int.tryParse(_tBreakCtrl.text.trim()) ?? 0);
       final hit = state.findBestFieldMatch(
         excludeId: widget.existing?.id,
+        date: _date,
+        shift: _shift,
+        operatorName: _operatorCtrl.text.trim(),
         khata: _khata,
         machineNo: _machineNo,
         frame: _frameCtrl.text.trim(),
         threadBreak: tBreak,
         totalStitch: stitch,
         designNo: _designCtrl.text.trim(),
+        meter: meter,
+        isMeter: _isMeter,
         isSample: _isSample,
         isBreakdown: _isBreakdown,
       );
       if (hit?.entry.id != _matchAlert?.entry.id ||
+          hit?.sameKhata != _matchAlert?.sameKhata ||
+          hit?.sameMachine != _matchAlert?.sameMachine ||
+          hit?.isHardDuplicate != _matchAlert?.isHardDuplicate ||
           hit?.matchedFields.join(',') != _matchAlert?.matchedFields.join(',')) {
         setState(() => _matchAlert = hit);
       }
@@ -271,6 +282,8 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         totalStitch: stitch,
         frame: _frameCtrl.text.trim(),
         designNo: _designCtrl.text.trim(),
+        meter: meter,
+        isMeter: _isMeter,
         isSample: _isSample,
       );
       if (dupWork != null) {
@@ -413,6 +426,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                                 _date = picked;
                                 _refreshRememberedDefaults(state);
                               });
+                              _scheduleLiveMatch(state);
                             }
                           },
                         ),
@@ -446,6 +460,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                             _operatorCtrl.text = _operator;
                           }
                         });
+                        _scheduleLiveMatch(state);
                       },
                     ),
                   ),
@@ -464,6 +479,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                           _operator = state.autoOperatorFor(_khata, v);
                           _operatorCtrl.text = _operator;
                         });
+                        _scheduleLiveMatch(state);
                       },
                     ),
                   ),
@@ -477,10 +493,13 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                         DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
                         DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
                       ],
-                      onChanged: (v) => setState(() {
-                        _shift = v ?? _shift;
-                        _refreshRememberedDefaults(state);
-                      }),
+                      onChanged: (v) {
+                        setState(() {
+                          _shift = v ?? _shift;
+                          _refreshRememberedDefaults(state);
+                        });
+                        _scheduleLiveMatch(state);
+                      },
                     ),
                   ),
                 ],
@@ -659,35 +678,63 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                 children: [
                   InkWell(
                     borderRadius: BorderRadius.circular(prefs.borderRadius),
-                    onTap: _isBreakdown ? null : () => setState(() => _isMeter = !_isMeter),
+                    onTap: _isBreakdown
+                        ? null
+                        : () {
+                            setState(() => _isMeter = !_isMeter);
+                            _scheduleLiveMatch(state);
+                          },
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Switch(value: _isMeter, onChanged: _isBreakdown ? null : (v) => setState(() => _isMeter = v)),
+                      Switch(
+                        value: _isMeter,
+                        onChanged: _isBreakdown
+                            ? null
+                            : (v) {
+                                setState(() => _isMeter = v);
+                                _scheduleLiveMatch(state);
+                              },
+                      ),
                       const Text('Meter Mode'),
                       const SizedBox(width: 6),
                     ]),
                   ),
                   InkWell(
                     borderRadius: BorderRadius.circular(prefs.borderRadius),
-                    onTap: () => setState(() => _isBreakdown = !_isBreakdown),
+                    onTap: () {
+                      setState(() => _isBreakdown = !_isBreakdown);
+                      _scheduleLiveMatch(state);
+                    },
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Checkbox(value: _isBreakdown, onChanged: (v) => setState(() => _isBreakdown = v ?? false)),
+                      Checkbox(
+                        value: _isBreakdown,
+                        onChanged: (v) {
+                          setState(() => _isBreakdown = v ?? false);
+                          _scheduleLiveMatch(state);
+                        },
+                      ),
                       const Text('Machine Off (Breakdown)'),
                       const SizedBox(width: 6),
                     ]),
                   ),
                   InkWell(
                     borderRadius: BorderRadius.circular(prefs.borderRadius),
-                    onTap: () => setState(() {
-                      _isSample = !_isSample;
-                      _refreshRememberedDefaults(state);
-                    }),
+                    onTap: () {
+                      setState(() {
+                        _isSample = !_isSample;
+                        _refreshRememberedDefaults(state);
+                      });
+                      _scheduleLiveMatch(state);
+                    },
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       Checkbox(
                         value: _isSample,
-                        onChanged: (v) => setState(() {
-                          _isSample = v ?? false;
-                          _refreshRememberedDefaults(state);
-                        }),
+                        onChanged: (v) {
+                          setState(() {
+                            _isSample = v ?? false;
+                            _refreshRememberedDefaults(state);
+                          });
+                          _scheduleLiveMatch(state);
+                        },
                       ),
                       const Text('Sample (Exclude from Real Prod.)'),
                       const SizedBox(width: 6),

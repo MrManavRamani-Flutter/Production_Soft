@@ -151,6 +151,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       _scheduleLiveMatch(slot, state);
     }
 
+    slot.operatorCtrl.addListener(() {
+      if (!slot.suppressListeners) _scheduleLiveMatch(slot, state);
+    });
     slot.stitchCtrl.addListener(touch);
     slot.frameCtrl.addListener(touch);
     slot.tBreakCtrl.addListener(touch);
@@ -289,13 +292,15 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
           return false;
         }
       }
-      if (stitch > 0 || slot.frameCtrl.text.trim().isNotEmpty) {
+      if (stitch > 0 || meter > 0 || slot.frameCtrl.text.trim().isNotEmpty) {
         final dupWork = state.findDuplicateWork(
           excludeId: slot.saved?.id,
           threadBreak: tBreak,
           totalStitch: stitch,
           frame: slot.frameCtrl.text.trim(),
           designNo: designNo,
+          meter: meter,
+          isMeter: slot.isMeter,
           isSample: slot.isSample,
         );
         if (dupWork != null) {
@@ -343,7 +348,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       if (_swapSource == slot) {
         setState(() => _swapSource = null);
       }
-      if (_conflictMessage != null || _matchAlert != null || _highlightedSlotKey != null) {
+      if (showFeedback && (_conflictMessage != null || _matchAlert != null || _highlightedSlotKey != null)) {
         setState(() {
           _conflictMessage = null;
           _conflictEntry = null;
@@ -351,7 +356,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
           _highlightedSlotKey = null;
         });
       }
-      _syncFromProvider(preserveUnsaved: true);
+      _syncFromProvider(preserveUnsaved: true, onlySlot: slot);
       if (showFeedback) {
         AppSnackBar.showSuccess(context, message: AppStrings.msgSaved);
         _focusNextUnlockedSlot(prevVisible, prevIdx, savedSlot: slot);
@@ -405,7 +410,11 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         selectedDate: _selectedDate,
         state: state,
       );
-      if (hit?.entry.slotKey != _matchAlert?.entry.slotKey ||
+      if (hit?.entry.id != _matchAlert?.entry.id ||
+          hit?.entry.slotKey != _matchAlert?.entry.slotKey ||
+          hit?.sameKhata != _matchAlert?.sameKhata ||
+          hit?.sameMachine != _matchAlert?.sameMachine ||
+          hit?.isHardDuplicate != _matchAlert?.isHardDuplicate ||
           hit?.matchedFields.join(',') != _matchAlert?.matchedFields.join(',') ||
           hit?.isUnsaved != _matchAlert?.isUnsaved) {
         setState(() => _matchAlert = hit);
@@ -441,6 +450,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       return;
     }
     final targetDate = DateParseUtils.dateOnly(match.date);
+    final sameDate = DateParseUtils.isSameDay(targetDate, _selectedDate);
     setState(() {
       _selectedDate = targetDate;
       if (_selectedKhata != AppStrings.allKhatas &&
@@ -452,12 +462,15 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         _shiftFilter = 'All';
       }
       _hideSaved = false;
-      _highlightedSlotKey = '${DateParseUtils.formatIso(targetDate)}|${match.slotKey}';
+      _highlightedSlotKey = match.slotKey;
     });
-    _syncFromProvider();
+    if (!sameDate) {
+      _syncFromProvider(preserveUnsaved: true);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final target = _visibleSlots.where((s) => s.keyId == match.slotKey).firstOrNull;
+      final dateIso = DateParseUtils.formatIso(targetDate);
+      final target = _visibleSlots.where((s) => '$dateIso|${s.keyId}' == match.slotKey).firstOrNull;
       if (target != null) {
         if (target.isLocked) {
           target.saveFocusNode.requestFocus();
@@ -470,15 +483,21 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   }
 
   Future<void> _saveAll() async {
+    if (_savingAll) return;
     final state = context.read<ProductionState>();
     final pending = _visibleSlots.where((s) => s.hasPendingInput).toList();
     if (pending.isEmpty) {
       AppSnackBar.showWarning(context, message: 'No entered rows to save.');
       return;
     }
-    setState(() => _savingAll = true);
+    setState(() {
+      _savingAll = true;
+      _conflictMessage = null;
+      _conflictEntry = null;
+    });
     int saved = 0;
     final errors = <String>[];
+    String? firstConflictMsg;
     ProductionEntry? firstConflict;
     try {
       for (final s in pending) {
@@ -487,11 +506,17 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
           saved++;
         } else if (firstConflict == null && _conflictEntry != null) {
           firstConflict = _conflictEntry;
+          firstConflictMsg = _conflictMessage;
         }
         if (!mounted) return;
       }
-      if (firstConflict != null) {
-        _conflictEntry = firstConflict;
+      if (firstConflict != null && mounted) {
+        setState(() {
+          _conflictEntry = firstConflict;
+          _conflictMessage = firstConflictMsg;
+        });
+      } else if (errors.isEmpty && mounted) {
+        setState(() => _matchAlert = null);
       }
       if (mounted) {
         if (errors.isEmpty) {
@@ -532,36 +557,13 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     }
     final a = _swapSource!;
     final b = slot;
-    void swapCtrl(TextEditingController x, TextEditingController y) {
-      final t = x.text;
-      x.text = y.text;
-      y.text = t;
-    }
-    a.suppressListeners = true;
-    b.suppressListeners = true;
-    swapCtrl(a.operatorCtrl, b.operatorCtrl);
-    swapCtrl(a.frameCtrl, b.frameCtrl);
-    swapCtrl(a.tBreakCtrl, b.tBreakCtrl);
-    swapCtrl(a.stitchCtrl, b.stitchCtrl);
-    swapCtrl(a.designCtrl, b.designCtrl);
-    swapCtrl(a.timeCtrl, b.timeCtrl);
-    swapCtrl(a.itemCtrl, b.itemCtrl);
-    swapCtrl(a.meterCtrl, b.meterCtrl);
-    swapCtrl(a.headsCtrl, b.headsCtrl);
-    swapCtrl(a.rateCtrl, b.rateCtrl);
-    swapCtrl(a.notesCtrl, b.notesCtrl);
-    final tm = a.isMeter; a.isMeter = b.isMeter; b.isMeter = tm;
-    final tb = a.isBreakdown; a.isBreakdown = b.isBreakdown; b.isBreakdown = tb;
-    final ts = a.isSample; a.isSample = b.isSample; b.isSample = ts;
-    final ld = a.lastDesignText; a.lastDesignText = b.lastDesignText; b.lastDesignText = ld;
-    a.suppressListeners = false;
-    b.suppressListeners = false;
-    a.recalc(state);
-    b.recalc(state);
-    a.tick.value++;
-    b.tick.value++;
-    setState(() => _swapSource = null);
+    swapMatrixSlots(a, b, state);
+    setState(() {
+      _swapSource = null;
+      _matchAlert = null;
+    });
     _totalsTick.value++;
+    _scheduleLiveMatch(b, state);
   }
 
   void _moveGrid(List<MatrixSlot> visible, int rowIdx, int colIdx, int dRow, int dCol) {
@@ -636,11 +638,16 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     setState(() {
       _selectedDate = _selectedDate.add(Duration(days: deltaDays));
       _swapSource = null;
+      _conflictMessage = null;
+      _conflictEntry = null;
+      _matchAlert = null;
+      _highlightedSlotKey = null;
     });
     _syncFromProvider();
   }
 
   void _saveFocusedSlot(ProductionState state) {
+    if (_savingAll) return;
     final slot = _focusedSlot.value;
     if (slot == null) return;
     if (slot.isLocked) {
@@ -659,6 +666,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     slot.recalc(state);
     slot.tick.value++;
     _totalsTick.value++;
+    _scheduleLiveMatch(slot, state);
   }
 
   void _toggleFocusedBreakdown(ProductionState state) {
@@ -668,6 +676,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     slot.recalc(state);
     slot.tick.value++;
     _totalsTick.value++;
+    _scheduleLiveMatch(slot, state);
   }
 
   void _toggleFocusedSample() {
@@ -676,6 +685,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     slot.isSample = !slot.isSample;
     slot.tick.value++;
     _totalsTick.value++;
+    _scheduleLiveMatch(slot, context.read<ProductionState>());
   }
 
   void _editFocusedSlot() {
@@ -821,6 +831,10 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                           setState(() {
                             _selectedDate = picked;
                             _swapSource = null;
+                            _conflictMessage = null;
+                            _conflictEntry = null;
+                            _matchAlert = null;
+                            _highlightedSlotKey = null;
                           });
                           _syncFromProvider();
                         }
@@ -952,6 +966,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                                   onMoveGrid: (r, c, dr, dc) => _moveGrid(visible, r, c, dr, dc),
                                   onSaveSlot: (s) => _saveSlot(s, state),
                                   onSwapSlot: (s) => _handleSwap(s, state),
+                                  onFieldToggled: (s) => _scheduleLiveMatch(s, state),
                                 ),
                               ),
                           ],

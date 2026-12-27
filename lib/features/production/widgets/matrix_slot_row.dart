@@ -99,6 +99,7 @@ class MatrixSlotRow extends StatelessWidget {
   final void Function(int rowIdx, int colIdx, int dRow, int dCol) onMoveGrid;
   final Future<bool> Function(MatrixSlot slot) onSaveSlot;
   final void Function(MatrixSlot slot) onSwapSlot;
+  final void Function(MatrixSlot slot)? onFieldToggled;
 
   const MatrixSlotRow({
     super.key,
@@ -114,6 +115,7 @@ class MatrixSlotRow extends StatelessWidget {
     required this.onMoveGrid,
     required this.onSaveSlot,
     required this.onSwapSlot,
+    this.onFieldToggled,
   });
 
   KeyEventResult _handleCellKeyEvent(
@@ -245,6 +247,7 @@ class MatrixSlotRow extends StatelessWidget {
                                 slot.recalc(state);
                                 slot.tick.value++;
                                 totalsTick.value++;
+                                onFieldToggled?.call(slot);
                               },
                       ),
                     ),
@@ -299,6 +302,7 @@ class MatrixSlotRow extends StatelessWidget {
                                 slot.recalc(state);
                                 slot.tick.value++;
                                 totalsTick.value++;
+                                onFieldToggled?.call(slot);
                               },
                       ),
                     ),
@@ -317,6 +321,7 @@ class MatrixSlotRow extends StatelessWidget {
                                 slot.isSample = v ?? false;
                                 slot.tick.value++;
                                 totalsTick.value++;
+                                onFieldToggled?.call(slot);
                               },
                       ),
                     ),

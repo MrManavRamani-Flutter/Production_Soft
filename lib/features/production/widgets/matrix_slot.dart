@@ -101,7 +101,11 @@ class MatrixSlot {
       (stitchCtrl.text.trim().isNotEmpty ||
           designCtrl.text.trim().isNotEmpty ||
           meterCtrl.text.trim().isNotEmpty ||
-          isBreakdown);
+          frameCtrl.text.trim().isNotEmpty ||
+          (tBreakCtrl.text.trim().isNotEmpty && tBreakCtrl.text.trim() != '0') ||
+          isBreakdown ||
+          isMeter ||
+          isSample);
 
   void loadFromSaved(
     ProductionEntry? e,
@@ -196,4 +200,37 @@ class MatrixSlot {
     liveAmount.dispose();
     tick.dispose();
   }
+}
+
+/// Swaps all editable inputs and flags between two unlocked [MatrixSlot] rows.
+void swapMatrixSlots(MatrixSlot a, MatrixSlot b, ProductionState state) {
+  void swapCtrl(TextEditingController x, TextEditingController y) {
+    final t = x.text;
+    x.text = y.text;
+    y.text = t;
+  }
+
+  a.suppressListeners = true;
+  b.suppressListeners = true;
+  swapCtrl(a.operatorCtrl, b.operatorCtrl);
+  swapCtrl(a.frameCtrl, b.frameCtrl);
+  swapCtrl(a.tBreakCtrl, b.tBreakCtrl);
+  swapCtrl(a.stitchCtrl, b.stitchCtrl);
+  swapCtrl(a.designCtrl, b.designCtrl);
+  swapCtrl(a.timeCtrl, b.timeCtrl);
+  swapCtrl(a.itemCtrl, b.itemCtrl);
+  swapCtrl(a.meterCtrl, b.meterCtrl);
+  swapCtrl(a.headsCtrl, b.headsCtrl);
+  swapCtrl(a.rateCtrl, b.rateCtrl);
+  swapCtrl(a.notesCtrl, b.notesCtrl);
+  final tm = a.isMeter; a.isMeter = b.isMeter; b.isMeter = tm;
+  final tb = a.isBreakdown; a.isBreakdown = b.isBreakdown; b.isBreakdown = tb;
+  final ts = a.isSample; a.isSample = b.isSample; b.isSample = ts;
+  final ld = a.lastDesignText; a.lastDesignText = b.lastDesignText; b.lastDesignText = ld;
+  a.suppressListeners = false;
+  b.suppressListeners = false;
+  a.recalc(state);
+  b.recalc(state);
+  a.tick.value++;
+  b.tick.value++;
 }

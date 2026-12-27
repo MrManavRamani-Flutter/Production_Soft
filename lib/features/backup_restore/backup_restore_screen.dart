@@ -199,6 +199,10 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                   setState(() => _selectedTrashIndex = null);
                   AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
                 }
+              }).catchError((Object e) {
+                if (context.mounted) {
+                  AppSnackBar.showError(context, message: e.toString().replaceFirst('Bad state: ', ''));
+                }
               });
             }
             return KeyEventResult.handled;
@@ -525,10 +529,16 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                                 onPressed: () async {
                                                   final id = (item['id'] as num?)?.toInt();
                                                   if (id != null) {
-                                                    await state.restoreFromTrash(id);
-                                                    if (context.mounted) {
-                                                      setState(() => _selectedTrashIndex = null);
-                                                      AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
+                                                    try {
+                                                      await state.restoreFromTrash(id);
+                                                      if (context.mounted) {
+                                                        setState(() => _selectedTrashIndex = null);
+                                                        AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
+                                                      }
+                                                    } catch (e) {
+                                                      if (context.mounted) {
+                                                        AppSnackBar.showError(context, message: e.toString().replaceFirst('Bad state: ', ''));
+                                                      }
                                                     }
                                                   }
                                                 },

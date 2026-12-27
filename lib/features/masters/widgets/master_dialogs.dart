@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_strings.dart';
+import '../../../core/database/schema/db_schema.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_dropdown.dart';
 import '../../../core/widgets/app_snack_bar.dart';
@@ -106,13 +107,17 @@ class _KhataDialogState extends State<_KhataDialog> {
 
   Future<void> _save() async {
     if (_saving) return;
-    final name = _nameCtrl.text.trim();
-    if (name.isEmpty) {
+    final raw = _nameCtrl.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (raw.isEmpty) {
       setState(() => _inlineError = 'Khata Name is required.');
       return;
     }
+    final name = DbSchema.canonicalKhataName(raw);
     final dup = widget.state.khatas
-        .where((k) => k.id != widget.existing?.id && k.name.trim().toLowerCase() == name.toLowerCase())
+        .where((k) =>
+            k.id != widget.existing?.id &&
+            DbSchema.canonicalKhataName(k.name.replaceAll(RegExp(r'\s+'), ' ').trim()).toLowerCase() ==
+                name.toLowerCase())
         .firstOrNull;
     if (dup != null) {
       setState(() => _inlineError =
@@ -242,7 +247,8 @@ class _MachineDialogState extends State<_MachineDialog> {
 
   Future<void> _save() async {
     if (_saving) return;
-    final mNo = _noCtrl.text.trim().toUpperCase();
+    final mNo = _noCtrl.text.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase();
+    final canonicalKhata = DbSchema.canonicalKhataName(_khata.replaceAll(RegExp(r'\s+'), ' ').trim());
     if (mNo.isEmpty) {
       setState(() => _inlineError = 'Machine No. is required.');
       return;
@@ -259,8 +265,8 @@ class _MachineDialogState extends State<_MachineDialog> {
     final dup = widget.state.machines
         .where((m) =>
             m.id != widget.existing?.id &&
-            m.khataName.trim().toLowerCase() == _khata.trim().toLowerCase() &&
-            m.machineNo.trim().toUpperCase() == mNo)
+            DbSchema.canonicalKhataName(m.khataName).toLowerCase() == canonicalKhata.toLowerCase() &&
+            m.machineNo.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase() == mNo)
         .firstOrNull;
     if (dup != null) {
       setState(() => _inlineError =
@@ -410,13 +416,13 @@ class _OperatorDialogState extends State<_OperatorDialog> {
 
   Future<void> _save() async {
     if (_saving) return;
-    final opName = _nameCtrl.text.trim().toUpperCase();
+    final opName = _nameCtrl.text.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase();
     if (opName.isEmpty) {
       setState(() => _inlineError = 'Operator Name is required.');
       return;
     }
     final dup = widget.state.operators
-        .where((o) => o.id != widget.existing?.id && o.name.trim().toUpperCase() == opName)
+        .where((o) => o.id != widget.existing?.id && o.name.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase() == opName)
         .firstOrNull;
     if (dup != null) {
       setState(() => _inlineError =

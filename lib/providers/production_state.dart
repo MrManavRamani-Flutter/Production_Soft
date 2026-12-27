@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/database/app_database.dart';
 import '../core/database/backup_restore_service.dart';
@@ -59,14 +60,32 @@ class ProductionState extends ChangeNotifier {
   AppPreferences _prefs = const AppPreferences();
   int _revision = 0;
 
-  final Map<String, ProductionEntry> _slotIndex = {};
+  final Map<String, List<ProductionEntry>> _slotIndex = {};
   final Map<String, List<ProductionEntry>> _opDesignIndex = {};
   final Map<String, List<ProductionEntry>> _entriesByKhataMachine = {};
   final Map<String, List<ProductionEntry>> _entriesByKhata = {};
   final Map<int, List<ProductionEntry>> _entriesByStitch = {};
+  final Map<int, List<ProductionEntry>> _entriesByMeter = {};
   final Map<String, List<ProductionEntry>> _entriesByDesign = {};
   final Map<String, List<ProductionEntry>> _entriesByFrame = {};
   final Map<int, List<ProductionEntry>> _entriesByTBreak = {};
+  Completer<void>? _writeLock;
+
+  Future<T> _serializedWrite<T>(Future<T> Function() action) async {
+    while (_writeLock != null) {
+      await _writeLock!.future;
+    }
+    final lock = Completer<void>();
+    _writeLock = lock;
+    try {
+      return await action();
+    } finally {
+      _writeLock = null;
+      lock.complete();
+    }
+  }
+
+  static int _meterKey(double meter) => (meter * 100).round();
 
   bool get isReady => _isReady;
   int get revision => _revision;
@@ -106,6 +125,7 @@ class ProductionState extends ChangeNotifier {
     _entriesByKhataMachine.clear();
     _entriesByKhata.clear();
     _entriesByStitch.clear();
+    _entriesByMeter.clear();
     _entriesByDesign.clear();
     _entriesByFrame.clear();
     _entriesByTBreak.clear();
@@ -117,7 +137,7 @@ class ProductionState extends ChangeNotifier {
       _entriesByKhataMachine.putIfAbsent('$kLow|$mUp', () => []).add(e);
 
       if (!e.isSample) {
-        _slotIndex.putIfAbsent(e.slotKey, () => e);
+        _slotIndex.putIfAbsent(e.slotKey, () => []).add(e);
       }
 
       final op = e.operatorName.trim().toLowerCase();
@@ -128,8 +148,11 @@ class ProductionState extends ChangeNotifier {
       }
 
       if (!e.isBreakdown) {
-        if (e.totalStitch > 0) {
+        if (!e.isMeterMode && e.totalStitch > 0) {
           _entriesByStitch.putIfAbsent(e.totalStitch, () => []).add(e);
+        }
+        if (e.isMeterMode && e.meter > 0) {
+          _entriesByMeter.putIfAbsent(_meterKey(e.meter), () => []).add(e);
         }
         if (dno.isNotEmpty) {
           _entriesByDesign.putIfAbsent(dno, () => []).add(e);
@@ -305,8 +328,9 @@ class ProductionState extends ChangeNotifier {
     if (isSample) return null;
     final key =
         '${DateParseUtils.formatIso(date)}|${khata.trim().toLowerCase()}|${machineNo.trim().toUpperCase()}|${shift.trim().toLowerCase()}';
-    final hit = _slotIndex[key];
-    if (hit != null && hit.id != excludeId) return hit;
+    for (final hit in (_slotIndex[key] ?? const [])) {
+      if (hit.id != excludeId) return hit;
+    }
     return null;
   }
 
@@ -329,37 +353,45 @@ class ProductionState extends ChangeNotifier {
   }
 
   /// Checks whether the candidate matches existing work strongly enough to block save
-  /// (Stitch + Frame/T.Break(>0)/Design, or Frame + T.Break(>0) + Design) and returns matched fields.
+  /// (Stitch/Meter + Frame/T.Break(>0)/Design, or Frame + T.Break(>0) + Design) and returns matched fields.
   ({ProductionEntry entry, List<String> matchedFields})? findDuplicateWork({
     int? excludeId,
     required int threadBreak,
     required int totalStitch,
     required String frame,
     String designNo = '',
+    double meter = 0.0,
+    bool isMeter = false,
     bool isSample = false,
   }) {
     final f = frame.trim().toLowerCase();
     final dno = designNo.trim().toLowerCase();
+    final mKey = _meterKey(meter);
     final candidates = <ProductionEntry>{};
-    if (totalStitch > 0) {
+    if (!isMeter && totalStitch > 0) {
       candidates.addAll(_entriesByStitch[totalStitch] ?? const []);
+    }
+    if (isMeter && meter > 0) {
+      candidates.addAll(_entriesByMeter[mKey] ?? const []);
     }
     if (f.isNotEmpty && threadBreak > 0 && dno.isNotEmpty) {
       candidates.addAll(_entriesByDesign[dno] ?? const []);
     }
     for (final e in candidates) {
       if (e.id == excludeId || e.isBreakdown || e.isSample != isSample) continue;
-      final stitchHit = totalStitch > 0 && e.totalStitch == totalStitch;
+      final stitchHit = !isMeter && totalStitch > 0 && !e.isMeterMode && e.totalStitch == totalStitch;
+      final meterHit = isMeter && meter > 0 && e.isMeterMode && _meterKey(e.meter) == mKey;
       final frameHit = f.isNotEmpty && e.frame.trim().toLowerCase() == f;
       final tbPosHit = threadBreak > 0 && e.threadBreakCount == threadBreak;
       final designHit = dno.isNotEmpty && e.designNo.trim().toLowerCase() == dno;
-      final hardStitchCombo = stitchHit && (frameHit || tbPosHit || designHit);
+      final hardWorkCombo = (stitchHit || meterHit) && (frameHit || tbPosHit || designHit);
       final hardNonStitchCombo = frameHit && tbPosHit && designHit;
-      if (hardStitchCombo || hardNonStitchCombo) {
+      if (hardWorkCombo || hardNonStitchCombo) {
         final fields = <String>[
           if (stitchHit) 'Stitch',
+          if (meterHit) 'Meter',
           if (frameHit) 'Frame',
-          if (tbPosHit || (e.threadBreakCount == threadBreak && frameHit && stitchHit)) 'T.Break',
+          if (tbPosHit || (e.threadBreakCount == threadBreak && frameHit && (stitchHit || meterHit))) 'T.Break',
           if (designHit) 'Design',
         ];
         return (entry: e, matchedFields: fields);
@@ -368,16 +400,21 @@ class ProductionState extends ChangeNotifier {
     return null;
   }
 
-  /// Finds the strongest live field match across `{Stitch, Frame, T.Break, Design}`,
+  /// Finds the strongest live field match across `{Op+Design, Stitch, Meter, Frame, T.Break, Design}`,
   /// prioritizing Same Machine -> Same Khata -> Cross-Khata via O(1) hash indexes.
   EntryMatchResult? findBestFieldMatch({
     int? excludeId,
+    DateTime? date,
+    String shift = '',
+    String operatorName = '',
     required String khata,
     required String machineNo,
     required String frame,
     required int threadBreak,
     required int totalStitch,
     required String designNo,
+    double meter = 0.0,
+    bool isMeter = false,
     bool isSample = false,
     bool isBreakdown = false,
   }) {
@@ -386,9 +423,32 @@ class ProductionState extends ChangeNotifier {
     final mUp = machineNo.trim().toUpperCase();
     final fLow = frame.trim().toLowerCase();
     final dLow = designNo.trim().toLowerCase();
+    final mKey = _meterKey(meter);
+
+    if (date != null && shift.trim().isNotEmpty && operatorName.trim().isNotEmpty && dLow.isNotEmpty) {
+      final opDup = findDuplicateOpDesign(
+        excludeId: excludeId,
+        date: date,
+        shift: shift,
+        operatorName: operatorName,
+        designNo: designNo,
+        isSample: isSample,
+      );
+      if (opDup != null) {
+        final sameK = opDup.khataName.trim().toLowerCase() == kLow;
+        return EntryMatchResult(
+          entry: opDup,
+          matchedFields: const ['Operator', 'Design', 'Shift'],
+          sameKhata: sameK,
+          sameMachine: sameK && opDup.machineNo.trim().toUpperCase() == mUp,
+          isHardDuplicate: true,
+        );
+      }
+    }
 
     final pool = <ProductionEntry>{};
-    if (totalStitch > 0) pool.addAll(_entriesByStitch[totalStitch] ?? const []);
+    if (!isMeter && totalStitch > 0) pool.addAll(_entriesByStitch[totalStitch] ?? const []);
+    if (isMeter && meter > 0) pool.addAll(_entriesByMeter[mKey] ?? const []);
     if (fLow.isNotEmpty) pool.addAll(_entriesByFrame[fLow] ?? const []);
     if (dLow.isNotEmpty) pool.addAll(_entriesByDesign[dLow] ?? const []);
     if (threadBreak > 0) pool.addAll(_entriesByTBreak[threadBreak] ?? const []);
@@ -399,23 +459,26 @@ class ProductionState extends ChangeNotifier {
 
     for (final e in pool) {
       if (e.id == excludeId || e.isBreakdown || e.isSample != isSample) continue;
-      final stitchHit = totalStitch > 0 && e.totalStitch == totalStitch;
+      final stitchHit = !isMeter && totalStitch > 0 && !e.isMeterMode && e.totalStitch == totalStitch;
+      final meterHit = isMeter && meter > 0 && e.isMeterMode && _meterKey(e.meter) == mKey;
       final frameHit = fLow.isNotEmpty && e.frame.trim().toLowerCase() == fLow;
       final tbPosHit = threadBreak > 0 && e.threadBreakCount == threadBreak;
       final designHit = dLow.isNotEmpty && e.designNo.trim().toLowerCase() == dLow;
-      if (!stitchHit && !frameHit && !tbPosHit && !designHit) continue;
+      if (!stitchHit && !meterHit && !frameHit && !tbPosHit && !designHit) continue;
 
       final sameKhata = e.khataName.trim().toLowerCase() == kLow;
       final sameMachine = sameKhata && e.machineNo.trim().toUpperCase() == mUp;
       final fields = <String>[
         if (stitchHit) 'Stitch',
+        if (meterHit) 'Meter',
         if (frameHit) 'Frame',
-        if (tbPosHit || (e.threadBreakCount == threadBreak && (stitchHit || frameHit || designHit))) 'T.Break',
+        if (tbPosHit || (e.threadBreakCount == threadBreak && (stitchHit || meterHit || frameHit || designHit))) 'T.Break',
         if (designHit) 'Design',
       ];
-      final isHard = (stitchHit && (frameHit || tbPosHit || designHit)) || (frameHit && tbPosHit && designHit);
+      final isHard = ((stitchHit || meterHit) && (frameHit || tbPosHit || designHit)) ||
+          (frameHit && tbPosHit && designHit);
       final score = (sameMachine ? 40 : (sameKhata ? 20 : 0)) +
-          (stitchHit ? 35 : 0) +
+          (stitchHit || meterHit ? 35 : 0) +
           (frameHit ? 15 : 0) +
           (designHit ? 15 : 0) +
           (tbPosHit ? 12 : 0) +
@@ -434,40 +497,40 @@ class ProductionState extends ChangeNotifier {
     return best;
   }
 
-  Future<void> saveEntry(ProductionEntry draft) async {
-    final calc = CalculationEngine.calculate(
-      totalStitch: draft.totalStitch,
-      rate: draft.rate,
-      heads: draft.heads,
-      stitchDivider: _prefs.stitchDivider,
-      formulaMode: _prefs.stitchFormulaMode,
-      calculationMethod: draft.calculationMethod,
-      meter: draft.meter,
-      isBreakdown: draft.isBreakdown,
-    );
-    final computed = draft.copyWith(
-      finalStitch: calc.finalStitch,
-      amount: calc.baseAmount,
-      finalAmount: calc.finalAmount,
-    );
-    await _db.saveProductionEntry(computed);
-    await reloadAll();
-  }
+  Future<void> saveEntry(ProductionEntry draft) => _serializedWrite(() async {
+        final calc = CalculationEngine.calculate(
+          totalStitch: draft.totalStitch,
+          rate: draft.rate,
+          heads: draft.heads,
+          stitchDivider: _prefs.stitchDivider,
+          formulaMode: _prefs.stitchFormulaMode,
+          calculationMethod: draft.calculationMethod,
+          meter: draft.meter,
+          isBreakdown: draft.isBreakdown,
+        );
+        final computed = draft.copyWith(
+          finalStitch: calc.finalStitch,
+          amount: calc.baseAmount,
+          finalAmount: calc.finalAmount,
+        );
+        await _db.saveProductionEntry(computed);
+        await reloadAll();
+      });
 
-  Future<void> deleteEntry(ProductionEntry entry) async {
-    await _db.deleteProductionEntry(entry);
-    await reloadAll();
-  }
+  Future<void> deleteEntry(ProductionEntry entry) => _serializedWrite(() async {
+        await _db.deleteProductionEntry(entry);
+        await reloadAll();
+      });
 
-  Future<void> restoreFromTrash(int trashId) async {
-    await _db.restoreTrashItem(trashId);
-    await reloadAll();
-  }
+  Future<void> restoreFromTrash(int trashId) => _serializedWrite(() async {
+        await _db.restoreTrashItem(trashId);
+        await reloadAll();
+      });
 
-  Future<void> deleteTrashItem(int trashId) async {
-    await _db.deleteTrashItem(trashId);
-    await reloadAll();
-  }
+  Future<void> deleteTrashItem(int trashId) => _serializedWrite(() async {
+        await _db.deleteTrashItem(trashId);
+        await reloadAll();
+      });
 
   Future<int> restoreAllFromTrash() async {
     final count = await _db.restoreAllTrashItems();

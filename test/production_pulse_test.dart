@@ -2127,5 +2127,165 @@ void main() {
     expect(rankBytes.length, greaterThan(1000));
     expect(sw.elapsedMilliseconds, lessThan(5000));
   });
+
+  test('Meter duplicate guard, Trash restore slot block, Sample Meter backup dedup, and Master alias rename guard', () async {
+    final state = ProductionState();
+    await state.initialize();
+    final d = DateTime(2031, 4, 1);
+
+    // 1. Meter mode duplicate detection (findBestFieldMatch & findDuplicateWork)
+    await state.saveEntry(ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'OPM',
+      calculationMethod: ProductionEntry.methodMeter,
+      meter: 120.5,
+      designNo: 'DM-10',
+      heads: 23,
+      rate: 40.0,
+    ));
+    final mMatch = state.findBestFieldMatch(
+      khata: 'Beads',
+      machineNo: 'M-02',
+      frame: '',
+      threadBreak: 0,
+      totalStitch: 0,
+      designNo: 'DM-10',
+      meter: 120.5,
+      isMeter: true,
+    );
+    expect(mMatch, isNotNull);
+    expect(mMatch!.isHardDuplicate, isTrue);
+    expect(mMatch.matchedFields, containsAll(['Meter', 'Design']));
+    expect(
+      state.findDuplicateWork(
+        threadBreak: 0,
+        totalStitch: 0,
+        frame: '',
+        designNo: 'DM-10',
+        meter: 120.5,
+        isMeter: true,
+      ),
+      isNotNull,
+    );
+
+    // 2. Trash single-item restore rejects duplicate real slot
+    final saved = state.entries.firstWhere((e) => e.khataName == 'Beads' && e.machineNo == 'M-01' && e.designNo == 'DM-10');
+    await state.deleteEntry(saved);
+    final trashId = (state.trash.first['id'] as num).toInt();
+    await state.saveEntry(ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'OPM2',
+      totalStitch: 222222,
+      designNo: 'DM-11',
+      heads: 23,
+      rate: 1.25,
+    ));
+    await expectLater(state.restoreFromTrash(trashId), throwsStateError);
+
+    // 3. Smart Merge preserves distinct Sample Meter values and prevents re-merge duplicates
+    const sampleMetersJson = '''
+{
+  "app": "Production Pulse",
+  "version": "1.2.0",
+  "khata_accounts": [{"name": "Beads", "display_order": 1, "is_active": 1}],
+  "machines": [{"machine_no": "M-01", "name": "M-01", "khata_name": "Beads", "head_capacity": 23, "is_active": 1}],
+  "operators": [],
+  "production_entries": [
+    {
+      "date": "2031-04-02",
+      "created_at": "2031-04-02T10:00:00",
+      "khata_name": "Beads",
+      "machine_no": "M-01",
+      "shift": "Day",
+      "operator_name": "RAMU",
+      "total_stitch": 999,
+      "calculation_method": "Rate * Meter",
+      "meter": 12.5,
+      "design_no": "DM-SMP",
+      "heads": 23,
+      "rate": 40.0,
+      "is_sample": 1
+    },
+    {
+      "date": "2031-04-02",
+      "created_at": "2031-04-02T11:00:00",
+      "khata_name": "Beads",
+      "machine_no": "M-01",
+      "shift": "Day",
+      "operator_name": "RAMU",
+      "total_stitch": 0,
+      "calculation_method": "Rate * Meter",
+      "meter": 25.0,
+      "design_no": "DM-SMP",
+      "heads": 23,
+      "rate": 40.0,
+      "is_sample": 1
+    }
+  ]
+}
+''';
+    await state.restoreBackupJson(sampleMetersJson, merge: true);
+    expect(state.entries.where((e) => e.isSample && e.designNo == 'DM-SMP').length, 2);
+    await state.restoreBackupJson(sampleMetersJson, merge: true);
+    expect(state.entries.where((e) => e.isSample && e.designNo == 'DM-SMP').length, 2);
+
+    // 4. Master Khata alias rename conflict blocked at DB layer
+    final beads = state.khatas.firstWhere((k) => k.name == 'Beads');
+    await expectLater(state.saveKhata(beads.copyWith(name: '400 Area')), throwsStateError);
+  });
+
+  testWidgets('BatchMatrixScreen Save All retains conflict banner after later row saves & Locate Row jumps accurately', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+    final testDate = DateTime(2031, 5, 1);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(home: BatchMatrixScreen(initialDate: testDate)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fields = find.descendant(of: find.byType(ListView).first, matching: find.byType(TextField));
+    // Row 0 (valid)
+    await tester.enterText(fields.at(0), 'OP_ALPHA');
+    await tester.enterText(fields.at(3), '212121');
+    await tester.enterText(fields.at(4), 'D-501');
+    // Row 1 (duplicate Op+Design / Work of Row 0)
+    await tester.enterText(fields.at(11), 'OP_ALPHA');
+    await tester.enterText(fields.at(11 + 3), '212121');
+    await tester.enterText(fields.at(11 + 4), 'D-501');
+    // Row 2 (valid after conflict row)
+    await tester.enterText(fields.at(22), 'OP_BETA');
+    await tester.enterText(fields.at(22 + 3), '313131');
+    await tester.enterText(fields.at(22 + 4), 'D-502');
+    await tester.pump();
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('${AppStrings.btnSaveAll} (3)'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+
+    // Red conflict banner must still be visible and Locate Row must focus cleanly without error
+    expect(find.text('Locate Row'), findsOneWidget);
+    expect(find.textContaining('D.No: D-501'), findsAtLeastNWidgets(1));
+    await tester.tap(find.text('Locate Row'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }
 

@@ -227,12 +227,14 @@ class BackupRestoreService {
       }
 
       // 1. Khatas
+      final seenKhatas = <String>{};
       for (final raw in _pickList(data, [BackupKeys.khatas, BackupKeys.legacyAccounts])) {
         if (raw is! Map) continue;
         final m = Map<String, dynamic>.from(raw);
         var name = (m[KhataCols.name] ?? m['account_name'] ?? '').toString().trim();
         if (name.isEmpty) continue;
         name = DbSchema.canonicalKhataName(name);
+        if (!seenKhatas.add(name.toLowerCase())) continue;
         final khata = KhataAccount(
           name: name,
           area: (m[KhataCols.area] ?? '').toString().trim(),
@@ -252,6 +254,7 @@ class BackupRestoreService {
       }
 
       // 2. Machines
+      final seenMachines = <String>{};
       for (final raw in _pickList(data, [BackupKeys.machines])) {
         if (raw is! Map) continue;
         final m = Map<String, dynamic>.from(raw);
@@ -261,6 +264,7 @@ class BackupRestoreService {
           (m[MachineCols.khataName] ?? m['account_name'] ?? m['accountName'] ?? '').toString(),
         );
         if (khata.isEmpty) continue;
+        if (!seenMachines.add('${khata.toLowerCase()}|$mNo')) continue;
         final machine = MachineUnit(
           machineNo: mNo,
           name: (m[MachineCols.name] ?? mNo).toString().trim(),
@@ -345,7 +349,9 @@ class BackupRestoreService {
         for (final r in curRows) {
           final existing = ProductionEntry.fromMap(r);
           if (existing.isSample) {
-            seenSamples.add('${existing.slotKey}|${existing.designNo.toUpperCase()}|${existing.totalStitch}|${existing.operatorName.toUpperCase()}');
+            seenSamples.add(
+              '${existing.slotKey}|${existing.designNo.toUpperCase()}|${existing.calculationMethod}|${existing.totalStitch}|${existing.meter.toStringAsFixed(2)}|${existing.operatorName.toUpperCase()}',
+            );
           } else {
             seenSlots.add(existing.slotKey);
           }
@@ -404,7 +410,7 @@ class BackupRestoreService {
           operatorName: (m[ProductionCols.operatorName] ?? m['operatorName'] ?? '').toString().trim().toUpperCase(),
           frame: (m[ProductionCols.frame] ?? '').toString().trim(),
           threadBreakCount: _toInt(m[ProductionCols.threadBreak] ?? m['threadBreakingCount'], 0),
-          totalStitch: isBreakdown ? 0 : stitch,
+          totalStitch: (isBreakdown || calcMethod == ProductionEntry.methodMeter) ? 0 : stitch,
           finalStitch: _toDouble(m[ProductionCols.finalStitch], 0.0) > 0
               ? _toDouble(m[ProductionCols.finalStitch], 0.0)
               : calc.finalStitch,
@@ -427,7 +433,8 @@ class BackupRestoreService {
         );
 
         if (isSample) {
-          final smpKey = '${entry.slotKey}|${entry.designNo.toUpperCase()}|${entry.totalStitch}|${entry.operatorName.toUpperCase()}';
+          final smpKey =
+              '${entry.slotKey}|${entry.designNo.toUpperCase()}|${entry.calculationMethod}|${entry.totalStitch}|${entry.meter.toStringAsFixed(2)}|${entry.operatorName.toUpperCase()}';
           if (!seenSamples.add(smpKey)) continue;
         } else if (!seenSlots.add(entry.slotKey)) {
           continue;
