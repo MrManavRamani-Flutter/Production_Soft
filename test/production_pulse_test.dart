@@ -1300,6 +1300,11 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
 
+    expect(tester.takeException(), isNull);
+    expect(find.text('Report & Ranking Mode'), findsOneWidget);
+    expect(find.text('Stitch & Amount Filters'), findsOneWidget);
+    expect(find.text('Data Scope & Date Filters'), findsOneWidget);
+
     await tester.tap(find.text('Production Sheet (Khata-wise)'));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.text('Operator Ranking & Attendance').last);
@@ -1307,8 +1312,107 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(tester.takeException(), isNull);
-    expect(find.text('2. Ranking Mode & Visible Fields'), findsOneWidget);
     expect(find.text('Operator Ranking Mode'), findsOneWidget);
+  });
+
+  test('ProductionPdfBuilder assigns 1..16 per-Khata Stitch & Amount ranks, sorts Machine Ascending, and filters separately', () async {
+    final d = DateTime(2026, 12, 27);
+    final entries = <ProductionEntry>[];
+    // Add 16 entries (8 machines x Day & Night) in reverse machine order for Beads
+    for (int m = 8; m >= 1; m--) {
+      final mNo = 'M-${m.toString().padLeft(2, '0')}';
+      // Day: M-08 gets highest stitch (480k), low rate (1.0 -> amt 480); M-01 gets 250k with high rate (3.0 -> amt 750)
+      final dayStitch = m * 60000;
+      final dayAmt = m == 1 ? 750.0 : (m * 50.0);
+      entries.add(ProductionEntry(
+        date: d,
+        createdAt: d,
+        khataName: 'Beads',
+        machineNo: mNo,
+        shift: AppStrings.shiftDay,
+        operatorName: 'OP_D_$m',
+        totalStitch: dayStitch,
+        finalAmount: dayAmt,
+      ));
+      // Night: M-08 gets 475k; M-02 gets highest amount (900.0) with moderate stitch (310k)
+      final nightStitch = m == 2 ? 310000 : (m * 55000);
+      final nightAmt = m == 2 ? 900.0 : (m * 45.0);
+      entries.add(ProductionEntry(
+        date: d,
+        createdAt: d,
+        khataName: 'Beads',
+        machineNo: mNo,
+        shift: AppStrings.shiftNight,
+        operatorName: 'OP_N_$m',
+        totalStitch: nightStitch,
+        finalAmount: nightAmt,
+      ));
+    }
+
+    const prefs = AppPreferences();
+    // 1. Default Machine Ascending order with all 16 ranks
+    final ascGroups = ProductionPdfBuilder.prepareProductionGroups(
+      entries,
+      prefs,
+      const PdfReportConfig(
+        headerTitle: 'TEST',
+        entrySortMode: PdfEntrySortMode.machineAsc,
+        khataOrder: ['Beads'],
+      ),
+    );
+    final beadsRows = ascGroups['Beads']!;
+    expect(beadsRows.length, 16);
+    expect(beadsRows.first.entry.machineNo, 'M-01');
+    expect(beadsRows.first.entry.shift, AppStrings.shiftDay);
+    expect(beadsRows.last.entry.machineNo, 'M-08');
+    expect(beadsRows.last.entry.shift, AppStrings.shiftNight);
+
+    // Every rank 1..16 exists once for both Stitch Rank and Amount Rank
+    expect(beadsRows.map((r) => r.stitchRank).toSet(), {for (int i = 1; i <= 16; i++) i});
+    expect(beadsRows.map((r) => r.amountRank).toSet(), {for (int i = 1; i <= 16; i++) i});
+
+    // Highest stitch is M-08 Day (480k -> stitchRank 1), highest amount is M-02 Night (900 -> amountRank 1)
+    final m08Day = beadsRows.firstWhere((r) => r.entry.machineNo == 'M-08' && r.entry.shift == AppStrings.shiftDay);
+    final m02Night = beadsRows.firstWhere((r) => r.entry.machineNo == 'M-02' && r.entry.shift == AppStrings.shiftNight);
+    expect(m08Day.stitchRank, 1);
+    expect(m02Night.amountRank, 1);
+    expect(m02Night.stitchRank, greaterThan(1));
+
+    // 2. Separate Stitch Filter (Top 5 Stitch) vs Separate Amount Filter (Top 3 Amount)
+    final top5StitchGroups = ProductionPdfBuilder.prepareProductionGroups(
+      entries,
+      prefs,
+      const PdfReportConfig(
+        headerTitle: 'TEST',
+        stitchFilter: StitchFilterOption.top5,
+        entrySortMode: PdfEntrySortMode.stitchDesc,
+      ),
+    );
+    expect(top5StitchGroups['Beads']!.length, 5);
+    expect(top5StitchGroups['Beads']!.map((r) => r.stitchRank).toList(), [1, 2, 3, 4, 5]);
+
+    final top3AmtGroups = ProductionPdfBuilder.prepareProductionGroups(
+      entries,
+      prefs,
+      const PdfReportConfig(
+        headerTitle: 'TEST',
+        amountFilter: AmountFilterOption.top3,
+        entrySortMode: PdfEntrySortMode.amountDesc,
+      ),
+    );
+    expect(top3AmtGroups['Beads']!.length, 3);
+    expect(top3AmtGroups['Beads']!.map((r) => r.amountRank).toList(), [1, 2, 3]);
+
+    final pdfBytes = await ProductionPdfBuilder.build(
+      rows: entries,
+      prefs: prefs,
+      config: const PdfReportConfig(
+        headerTitle: 'PRODUCTION PULSE',
+        entrySortMode: PdfEntrySortMode.machineAsc,
+      ),
+    );
+    expect(pdfBytes.length, greaterThan(200));
+    expect(String.fromCharCodes(pdfBytes.take(4)), '%PDF');
   });
 }
 

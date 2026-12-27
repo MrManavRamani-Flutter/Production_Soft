@@ -38,6 +38,7 @@ abstract final class PerformanceClassifier {
 
 class OperatorAttendanceRank {
   final int rank;
+  final int amountRank;
   final int avgRank;
   final int dayAvgRank;
   final int workingDayAvgRank;
@@ -60,6 +61,7 @@ class OperatorAttendanceRank {
 
   const OperatorAttendanceRank({
     required this.rank,
+    this.amountRank = 0,
     required this.avgRank,
     required this.dayAvgRank,
     required this.workingDayAvgRank,
@@ -169,6 +171,50 @@ class ProductionAnalyticsReport {
 }
 
 abstract final class ProductionAnalytics {
+  static final RegExp _firstDigits = RegExp(r'(\d+)');
+
+  /// Natural ascending comparator for machine numbers (e.g. M-01 < M-02 < M-09 < M-10).
+  static int compareMachineNo(String a, String b) {
+    final sa = a.trim().toUpperCase();
+    final sb = b.trim().toUpperCase();
+    if (sa == sb) return 0;
+    final ma = _firstDigits.firstMatch(sa);
+    final mb = _firstDigits.firstMatch(sb);
+    if (ma != null && mb != null) {
+      final pa = sa.substring(0, ma.start);
+      final pb = sb.substring(0, mb.start);
+      final pCmp = pa.compareTo(pb);
+      if (pCmp != 0) return pCmp;
+      final na = int.tryParse(ma.group(1)!) ?? 0;
+      final nb = int.tryParse(mb.group(1)!) ?? 0;
+      if (na != nb) return na.compareTo(nb);
+    }
+    return sa.compareTo(sb);
+  }
+
+  /// Deterministic machine-ascending comparator for production entries (Khata -> M.No -> Day/Night -> Date).
+  static int compareEntryMachineAsc(
+    ProductionEntry a,
+    ProductionEntry b, {
+    Map<String, int>? khataOrder,
+  }) {
+    if (khataOrder != null) {
+      final ka = khataOrder[a.khataName.trim().toLowerCase()] ?? 9999;
+      final kb = khataOrder[b.khataName.trim().toLowerCase()] ?? 9999;
+      if (ka != kb) return ka.compareTo(kb);
+    }
+    final kCmp = a.khataName.trim().toLowerCase().compareTo(b.khataName.trim().toLowerCase());
+    if (kCmp != 0) return kCmp;
+    final mCmp = compareMachineNo(a.machineNo, b.machineNo);
+    if (mCmp != 0) return mCmp;
+    final sa = a.shift.trim().toLowerCase() == 'day' ? 0 : 1;
+    final sb = b.shift.trim().toLowerCase() == 'day' ? 0 : 1;
+    if (sa != sb) return sa.compareTo(sb);
+    final dCmp = a.date.compareTo(b.date);
+    if (dCmp != 0) return dCmp;
+    return (a.id ?? 0).compareTo(b.id ?? 0);
+  }
+
   static List<OperatorAttendanceRank> _buildOperatorRankList(
     Iterable<_OpAcc> values, {
     required bool includeZeroWork,
@@ -177,6 +223,14 @@ abstract final class ProductionAnalytics {
         .where((a) => a.totalShifts > 0 || a.offCount > 0 || includeZeroWork)
         .toList();
 
+    final byAmount = [...opList]
+      ..sort((a, b) {
+        final c = b.totalAmount.compareTo(a.totalAmount);
+        return c != 0 ? c : b.totalStitch.compareTo(a.totalStitch);
+      });
+    final amountRankMap = <String, int>{
+      for (var i = 0; i < byAmount.length; i++) byAmount[i].sortKey: i + 1,
+    };
     final byAvg = [...opList]..sort((a, b) => b.avgStitch.compareTo(a.avgStitch));
     final avgRankMap = <String, int>{
       for (var i = 0; i < byAvg.length; i++) byAvg[i].sortKey: i + 1,
@@ -195,7 +249,7 @@ abstract final class ProductionAnalytics {
       if (c != 0) return c;
       final kCmp = a.khataLabel.compareTo(b.khataLabel);
       if (kCmp != 0) return kCmp;
-      final mCmp = a.machineLabel.compareTo(b.machineLabel);
+      final mCmp = compareMachineNo(a.machineLabel, b.machineLabel);
       if (mCmp != 0) return mCmp;
       return a.name.compareTo(b.name);
     });
@@ -204,6 +258,7 @@ abstract final class ProductionAnalytics {
       for (var i = 0; i < opList.length; i++)
         OperatorAttendanceRank(
           rank: i + 1,
+          amountRank: amountRankMap[opList[i].sortKey] ?? (i + 1),
           avgRank: avgRankMap[opList[i].sortKey] ?? (i + 1),
           dayAvgRank: dayAvgRankMap[opList[i].sortKey] ?? (i + 1),
           workingDayAvgRank: workDayAvgRankMap[opList[i].sortKey] ?? (i + 1),
@@ -479,11 +534,11 @@ class _OpAcc {
     if (fixedMachine != null) return fixedMachine!;
     if (machines.isEmpty) {
       if (assignedMachines.isEmpty) return '-';
-      final list = assignedMachines.toList()..sort();
+      final list = assignedMachines.toList()..sort(ProductionAnalytics.compareMachineNo);
       return list.join(', ');
     }
     if (khatas.length <= 1 || khataMachinePairs.length == machines.length) {
-      final list = machines.toList()..sort();
+      final list = machines.toList()..sort(ProductionAnalytics.compareMachineNo);
       return list.join(', ');
     }
     final list = khataMachinePairs.toList()..sort();

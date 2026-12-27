@@ -18,14 +18,14 @@ import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/app_text_field.dart';
 import '../../core/widgets/shortcut_badge.dart';
+import '../../models/khata_account.dart';
+import '../../models/machine_unit.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
+import 'widgets/pdf_filter_groups.dart';
 
-/// Dedicated PDF Export & Live Preview Studio:
-/// - Single Date or Date Range + full filters
-/// - Editable Header & Footer (debounced preview update to avoid unnecessary reloads)
-/// - Khata-wise separate tables & per-Khata column visibility customization
-/// - Auto-hide empty Item/Meter option & Light-Red highlight for low stitch rows
+/// Dedicated PDF Export & Live Preview Studio with grouped filter sections,
+/// Khata-wise Stitch & Amount rankings, Machine Ascending ordering, and live preview.
 class PdfExportScreen extends StatefulWidget {
   const PdfExportScreen({super.key});
 
@@ -56,18 +56,18 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   bool _autoHideEmptyItemMeter = true;
   bool _includeAmount = true;
   String _reportType = 'production'; // 'production' | 'operator_ranking'
+  PdfEntrySortMode _entrySortMode = PdfEntrySortMode.machineAsc;
+  StitchFilterOption _stitchFilter = StitchFilterOption.all;
+  AmountFilterOption _amountFilter = AmountFilterOption.all;
   RankingCalcMode _rankingMode = RankingCalcMode.totalStitch;
-  PerformanceTier? _performanceFilter;
   bool _machineWiseOperators = false;
   String _rankingGroupBy = 'khata'; // 'none' | 'khata' | 'machine'
   final Set<String> _rankingFields = Set<String>.from(PdfReportConfig.defaultRankingFields);
 
-  // Column customization (Default + Khata-wise overrides)
   String _selectedColKhata = AppStrings.allKhatas;
   PdfColumnConfig _defaultCols = const PdfColumnConfig();
   final Map<String, PdfColumnConfig> _khataCols = {};
 
-  // Debounced preview trigger so typing doesn't reload the preview on every keystroke
   Timer? _debounce;
   int _previewVersion = 0;
 
@@ -98,7 +98,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
             ..clear()
             ..addAll((decoded['rankingFields'] as List).map((e) => e.toString()));
           if (!_rankingFields.contains('machine')) {
-            _rankingFields.addAll(['khata', 'machine']);
+            _rankingFields.addAll(['khata', 'machine', 'amt_rank']);
           }
         }
       } catch (_) {}
@@ -152,6 +152,22 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     _persistPdfColumns(context.read<ProductionState>());
   }
 
+  void _resetScopeFilters() {
+    setState(() {
+      _khataFilter = AppStrings.allKhatas;
+      _machineFilter = AppStrings.allMachines;
+      _shiftFilter = AppStrings.shiftAll;
+      _operatorFilter = AppStrings.allOperators;
+      _sampleFilter = 'Real';
+      _singleDateMode = true;
+      _singleDate = null;
+      _fromDate = null;
+      _toDate = null;
+      _searchCtrl.clear();
+    });
+    _triggerPreview(immediate: true);
+  }
+
   List<String> _scopedKnownOperators(ProductionState state) {
     if (_operatorFilter != AppStrings.allOperators) return [_operatorFilter];
     return state.activeOperators.where((o) {
@@ -167,91 +183,6 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       return true;
     }).map((o) => o.name).toList();
   }
-
-  List<ProductionEntry> _filtered(ProductionState state) {
-    final q = _searchCtrl.text.trim().toLowerCase();
-    return state.entries.where((e) {
-      if (_khataFilter != AppStrings.allKhatas && e.khataName != _khataFilter) return false;
-      if (_machineFilter != AppStrings.allMachines) {
-        final parts = _machineFilter.split('::');
-        if (parts.length == 2) {
-          if (e.khataName.trim().toLowerCase() != parts[0].trim().toLowerCase() ||
-              e.machineNo.trim().toUpperCase() != parts[1].trim().toUpperCase()) {
-            return false;
-          }
-        } else if (e.machineNo != _machineFilter) {
-          return false;
-        }
-      }
-      if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
-      if (_operatorFilter != AppStrings.allOperators && e.operatorName != _operatorFilter) return false;
-      if (_sampleFilter == 'Real' && e.isSample) return false;
-      if (_sampleFilter == 'Sample' && !e.isSample) return false;
-      if (_reportType == 'production' && _performanceFilter != null) {
-        if (e.isBreakdown || e.isSample || e.isMeterMode) return false;
-        if (PerformanceClassifier.classify(e.totalStitch, state.prefs.lowStitchThreshold) != _performanceFilter) {
-          return false;
-        }
-      }
-      final d = DateParseUtils.dateOnly(e.date);
-      if (_singleDateMode) {
-        if (_singleDate != null && !DateParseUtils.isSameDay(d, _singleDate!)) return false;
-      } else {
-        if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
-        if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
-      }
-      if (q.isNotEmpty) {
-        return e.khataName.toLowerCase().contains(q) ||
-            e.machineNo.toLowerCase().contains(q) ||
-            e.operatorName.toLowerCase().contains(q) ||
-            e.designNo.toLowerCase().contains(q) ||
-            e.notes.toLowerCase().contains(q);
-      }
-      return true;
-    }).toList();
-  }
-
-  String _filterSummary() {
-    final parts = <String>[
-      'Khata: $_khataFilter',
-      'Machine: $_machineFilter',
-      'Shift: $_shiftFilter',
-      'Operator: $_operatorFilter',
-      'Type: $_sampleFilter',
-    ];
-    if (_singleDateMode && _singleDate != null) {
-      parts.add('Date: ${DateParseUtils.formatDmy(_singleDate!)}');
-    } else if (!_singleDateMode && (_fromDate != null || _toDate != null)) {
-      final f = _fromDate != null ? DateParseUtils.formatDmy(_fromDate!) : '...';
-      final t = _toDate != null ? DateParseUtils.formatDmy(_toDate!) : '...';
-      parts.add('Date: $f to $t');
-    }
-    if (_searchCtrl.text.trim().isNotEmpty) {
-      parts.add('Search: "${_searchCtrl.text.trim()}"');
-    }
-    return parts.join('  |  ');
-  }
-
-  PdfReportConfig _config() => PdfReportConfig(
-        headerTitle: _headerTitleCtrl.text.trim(),
-        headerSubtitle: _headerSubCtrl.text.trim(),
-        footerLeft: _footerLeftCtrl.text.trim(),
-        footerRight: _footerRightCtrl.text.trim(),
-        filterSummary: _filterSummary(),
-        khataWiseSeparate: _khataWiseSeparate,
-        highlightLowStitch: _highlightLowStitch,
-        showSummaryBar: _showSummaryBar,
-        autoHideEmptyItemMeter: _autoHideEmptyItemMeter,
-        includeAmount: _includeAmount,
-        defaultColumns: _defaultCols,
-        khataColumns: _khataCols,
-        rankingMode: _rankingMode,
-        performanceFilter: _performanceFilter,
-        rankingFields: _rankingFields,
-        machineWiseOperators: _machineWiseOperators,
-        rankingGroupBy: _rankingGroupBy,
-        sampleMode: _sampleFilter,
-      );
 
   Map<String, List<String>> _scopedOperatorMachines(ProductionState state) {
     final out = <String, List<String>>{};
@@ -281,7 +212,111 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     return out;
   }
 
-  Future<void> _saveFinalPdf(List<ProductionEntry> rows, ProductionState state) async {
+  List<ProductionEntry> _filtered(ProductionState state) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    return state.entries.where((e) {
+      if (_khataFilter != AppStrings.allKhatas && e.khataName != _khataFilter) return false;
+      if (_machineFilter != AppStrings.allMachines) {
+        final parts = _machineFilter.split('::');
+        if (parts.length == 2) {
+          if (e.khataName.trim().toLowerCase() != parts[0].trim().toLowerCase() ||
+              e.machineNo.trim().toUpperCase() != parts[1].trim().toUpperCase()) {
+            return false;
+          }
+        } else if (e.machineNo != _machineFilter) {
+          return false;
+        }
+      }
+      if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
+      if (_operatorFilter != AppStrings.allOperators && e.operatorName != _operatorFilter) return false;
+      if (_sampleFilter == 'Real' && e.isSample) return false;
+      if (_sampleFilter == 'Sample' && !e.isSample) return false;
+      final d = DateParseUtils.dateOnly(e.date);
+      if (_singleDateMode) {
+        if (_singleDate != null && !DateParseUtils.isSameDay(d, _singleDate!)) return false;
+      } else {
+        if (_fromDate != null && d.isBefore(DateParseUtils.dateOnly(_fromDate!))) return false;
+        if (_toDate != null && d.isAfter(DateParseUtils.dateOnly(_toDate!))) return false;
+      }
+      if (q.isNotEmpty) {
+        return e.khataName.toLowerCase().contains(q) ||
+            e.machineNo.toLowerCase().contains(q) ||
+            e.operatorName.toLowerCase().contains(q) ||
+            e.designNo.toLowerCase().contains(q) ||
+            e.notes.toLowerCase().contains(q);
+      }
+      return true;
+    }).toList();
+  }
+
+  String _filterSummary() {
+    final parts = <String>[
+      'Khata: $_khataFilter',
+      'Machine: $_machineFilter',
+      'Shift: $_shiftFilter',
+      'Operator: $_operatorFilter',
+      'Type: $_sampleFilter',
+      if (_stitchFilter != StitchFilterOption.all) 'Stitch: ${_stitchFilter.label}',
+      if (_amountFilter != AmountFilterOption.all) 'Amount: ${_amountFilter.label}',
+    ];
+    if (_singleDateMode && _singleDate != null) {
+      parts.add('Date: ${DateParseUtils.formatDmy(_singleDate!)}');
+    } else if (!_singleDateMode && (_fromDate != null || _toDate != null)) {
+      final f = _fromDate != null ? DateParseUtils.formatDmy(_fromDate!) : '...';
+      final t = _toDate != null ? DateParseUtils.formatDmy(_toDate!) : '...';
+      parts.add('Date: $f to $t');
+    }
+    if (_searchCtrl.text.trim().isNotEmpty) {
+      parts.add('Search: "${_searchCtrl.text.trim()}"');
+    }
+    return parts.join('  |  ');
+  }
+
+  List<KhataAccount> _orderedKhatas(ProductionState state) {
+    final list = List<KhataAccount>.from(state.activeKhatas)
+      ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    return list;
+  }
+
+  List<MachineUnit> _orderedMachines(ProductionState state, List<KhataAccount> orderedKhatas) {
+    final orderMap = <String, int>{
+      for (var i = 0; i < orderedKhatas.length; i++) orderedKhatas[i].name.trim().toLowerCase(): i,
+    };
+    final list = List<MachineUnit>.from(state.machinesForKhata(_khataFilter))
+      ..sort((a, b) {
+        final ka = orderMap[a.khataName.trim().toLowerCase()] ?? 9999;
+        final kb = orderMap[b.khataName.trim().toLowerCase()] ?? 9999;
+        if (ka != kb) return ka.compareTo(kb);
+        return ProductionAnalytics.compareMachineNo(a.machineNo, b.machineNo);
+      });
+    return list;
+  }
+
+  PdfReportConfig _config(List<KhataAccount> orderedKhatas) => PdfReportConfig(
+        headerTitle: _headerTitleCtrl.text.trim(),
+        headerSubtitle: _headerSubCtrl.text.trim(),
+        footerLeft: _footerLeftCtrl.text.trim(),
+        footerRight: _footerRightCtrl.text.trim(),
+        filterSummary: _filterSummary(),
+        khataWiseSeparate: _khataWiseSeparate,
+        highlightLowStitch: _highlightLowStitch,
+        showSummaryBar: _showSummaryBar,
+        autoHideEmptyItemMeter: _autoHideEmptyItemMeter,
+        includeAmount: _includeAmount,
+        defaultColumns: _defaultCols,
+        khataColumns: _khataCols,
+        rankingMode: _rankingMode,
+        rankingFields: _rankingFields,
+        machineWiseOperators: _machineWiseOperators,
+        rankingGroupBy: _rankingGroupBy,
+        sampleMode: _sampleFilter,
+        entrySortMode: _entrySortMode,
+        stitchFilter: _stitchFilter,
+        amountFilter: _amountFilter,
+        khataOrder: orderedKhatas.map((k) => k.name).toList(),
+      );
+
+  Future<void> _saveFinalPdf(List<ProductionEntry> rows, ProductionState state, PdfReportConfig cfg) async {
     final bytes = _reportType == 'operator_ranking'
         ? await ProductionPdfBuilder.buildOperatorRanking(
             report: ProductionAnalytics.analyze(
@@ -291,13 +326,13 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
               sampleMode: _sampleFilter,
             ),
             prefs: state.prefs,
-            config: _config(),
+            config: cfg,
             rawEntries: rows,
           )
         : await ProductionPdfBuilder.build(
             rows: rows,
             prefs: state.prefs,
-            config: _config(),
+            config: cfg,
           );
     final prefix = _reportType == 'operator_ranking' ? 'Operator_Ranking' : 'Production_Report';
     final saved = await FilePicker.saveFile(
@@ -331,7 +366,11 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       _operatorFilter = AppStrings.allOperators;
     }
 
+    final orderedKhatas = _orderedKhatas(state);
+    final orderedMachines = _orderedMachines(state, orderedKhatas);
     final rows = _filtered(state);
+    final cfg = _config(orderedKhatas);
+
     final rankingReport = _reportType == 'operator_ranking'
         ? ProductionAnalytics.analyze(
             rows,
@@ -344,537 +383,516 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         ? const <OperatorAttendanceRank>[]
         : (_machineWiseOperators ? rankingReport.machineOperatorRanks : rankingReport.operatorRanks);
     final effectiveCount = _reportType == 'operator_ranking'
-        ? (_performanceFilter == null
-            ? opSourceList.length
-            : opSourceList
-                .where((r) => PerformanceClassifier.classify(r.avgStitchPerDay, prefs.lowStitchThreshold) == _performanceFilter)
-                .length)
-        : rows.length;
+        ? RankingsPdfBuilder.filterOperators(
+            opSourceList,
+            stitchFilter: _stitchFilter,
+            amountFilter: _amountFilter,
+            lowStitchThreshold: prefs.lowStitchThreshold,
+          ).length
+        : ProductionPdfBuilder.prepareProductionGroups(rows, prefs, cfg)
+            .values
+            .fold<int>(0, (s, grp) => s + grp.length);
     final isExportEmpty = effectiveCount == 0;
     final colCfg = _activeEditingCols;
 
+    final scopeActiveCount = (_khataFilter != AppStrings.allKhatas ? 1 : 0) +
+        (_machineFilter != AppStrings.allMachines ? 1 : 0) +
+        (_shiftFilter != AppStrings.shiftAll ? 1 : 0) +
+        (_operatorFilter != AppStrings.allOperators ? 1 : 0) +
+        (_sampleFilter != 'Real' ? 1 : 0) +
+        (_singleDateMode ? (_singleDate != null ? 1 : 0) : (_fromDate != null || _toDate != null ? 1 : 0)) +
+        (_searchCtrl.text.trim().isNotEmpty ? 1 : 0);
+
     final bindings = <ShortcutActivator, VoidCallback>{};
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.pdfSave, () {
-      if (!isExportEmpty) _saveFinalPdf(rows, state);
+      if (!isExportEmpty) _saveFinalPdf(rows, state, cfg);
     });
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.pdfSearch, _searchFocus.requestFocus);
 
     return CallbackShortcuts(
       bindings: bindings,
       child: Row(
-      children: [
-        // Left Controls: Filters, Header/Footer, and Khata-wise Column Selector
-        Container(
-          width: 345,
-          decoration: BoxDecoration(
-            color: AppTheme.cardBg(context, prefs),
-            border: Border(right: BorderSide(color: border)),
-          ),
-          child: Column(
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border))),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.picture_as_pdf_rounded, color: AppTheme.dangerRed, size: 20),
-                        const SizedBox(width: 8),
-                        const Expanded(
-                          child: Text(
-                            'PDF Export Studio',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                          tooltip: 'Refresh Preview',
-                          onPressed: () => _triggerPreview(immediate: true),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: isExportEmpty ? null : () => _saveFinalPdf(rows, state),
-                        icon: const Icon(Icons.download_rounded, size: 16),
-                        label: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text('Save PDF'),
-                            const SizedBox(width: 6),
-                            ShortcutBadge(
-                              HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSave),
-                              prefs: prefs,
-                              inverted: true,
-                              disabled: isExportEmpty,
-                            ),
-                          ],
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: accent,
-                          foregroundColor: AppTheme.contrastText(accent),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(14),
+        children: [
+          Container(
+            width: 350,
+            decoration: BoxDecoration(
+              color: AppTheme.cardBg(context, prefs),
+              border: Border(right: BorderSide(color: border)),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border))),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Report Mode & Amount', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
-                      const SizedBox(height: 8),
-                      AppDropdown<String>(
-                        label: 'PDF Report Type',
-                        value: _reportType,
-                        prefs: prefs,
-                        items: const [
-                          DropdownMenuItem(value: 'production', child: Text('Production Sheet (Khata-wise)')),
-                          DropdownMenuItem(value: 'operator_ranking', child: Text('Operator Ranking & Attendance')),
-                        ],
-                        onChanged: (v) {
-                          setState(() => _reportType = v ?? 'production');
-                          _triggerPreview(immediate: true);
-                        },
-                      ),
-                      const SizedBox(height: 4),
-                      SwitchListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('With Amount (Include Amount Column)'),
-                        value: _includeAmount,
-                        onChanged: (v) {
-                          setState(() => _includeAmount = v);
-                          _triggerPreview(immediate: true);
-                        },
-                      ),
-                      Divider(color: border),
-                      const SizedBox(height: 6),
-                      Text(
-                        _reportType == 'operator_ranking'
-                            ? '1. Data Filters ($effectiveCount operators / ${rows.length} entries)'
-                            : '1. Data Filters (${rows.length} entries)',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: accent),
-                      ),
-                      const SizedBox(height: 8),
-                      AppTextField(
-                        label: 'Search M.No, Operator, D.No (${HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSearch)})',
-                        controller: _searchCtrl,
-                        focusNode: _searchFocus,
-                        prefs: prefs,
-                        prefixIcon: Icons.search_rounded,
-                        onChanged: (_) => _triggerPreview(),
-                      ),
-                      const SizedBox(height: 8),
-                      AppDropdown<String>(
-                        label: AppStrings.colKhata,
-                        value: _khataFilter,
-                        prefs: prefs,
-                        items: [
-                          const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
-                          ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
-                        ],
-                        onChanged: (v) {
-                          setState(() {
-                            _khataFilter = v ?? AppStrings.allKhatas;
-                            _machineFilter = AppStrings.allMachines;
-                          });
-                          _triggerPreview(immediate: true);
-                        },
-                      ),
-                      const SizedBox(height: 8),
-                      AppDropdown<String>(
-                        label: AppStrings.colMachine,
-                        value: _machineFilter,
-                        prefs: prefs,
-                        items: [
-                          const DropdownMenuItem(value: AppStrings.allMachines, child: Text(AppStrings.allMachines)),
-                          ...state.machinesForKhata(_khataFilter).map((m) => DropdownMenuItem(
-                                value: '${m.khataName}::${m.machineNo}',
-                                child: Text('${m.machineNo} (${m.khataName})'),
-                              )),
-                        ],
-                        onChanged: (v) {
-                          setState(() => _machineFilter = v ?? AppStrings.allMachines);
-                          _triggerPreview(immediate: true);
-                        },
-                      ),
-                      const SizedBox(height: 8),
                       Row(
                         children: [
-                          Expanded(
-                            child: AppDropdown<String>(
-                              label: AppStrings.colShift,
-                              value: _shiftFilter,
-                              prefs: prefs,
-                              items: const [
-                                DropdownMenuItem(value: AppStrings.shiftAll, child: Text(AppStrings.shiftAll)),
-                                DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
-                                DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
-                              ],
-                              onChanged: (v) {
-                                setState(() => _shiftFilter = v ?? AppStrings.shiftAll);
-                                _triggerPreview(immediate: true);
-                              },
-                            ),
-                          ),
+                          const Icon(Icons.picture_as_pdf_rounded, color: AppTheme.dangerRed, size: 20),
                           const SizedBox(width: 8),
-                          Expanded(
-                            child: AppDropdown<String>(
-                              label: 'Type',
-                              value: _sampleFilter,
-                              prefs: prefs,
-                              items: const [
-                                DropdownMenuItem(value: 'Real', child: Text('Real')),
-                                DropdownMenuItem(value: 'Sample', child: Text('Sample')),
-                                DropdownMenuItem(value: 'All', child: Text('All')),
-                              ],
-                              onChanged: (v) {
-                                setState(() => _sampleFilter = v ?? 'Real');
-                                _triggerPreview(immediate: true);
-                              },
+                          const Expanded(
+                            child: Text(
+                              'PDF Export Studio',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                             ),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      AppDropdown<String>(
-                        label: AppStrings.colOperator,
-                        value: _operatorFilter,
-                        prefs: prefs,
-                        items: [
-                          const DropdownMenuItem(value: AppStrings.allOperators, child: Text(AppStrings.allOperators)),
-                          ...state.activeOperators.map((o) => DropdownMenuItem(value: o.name, child: Text(o.name))),
-                        ],
-                        onChanged: (v) {
-                          setState(() => _operatorFilter = v ?? AppStrings.allOperators);
-                          _triggerPreview(immediate: true);
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          ChoiceChip(
-                            label: const Text('Single Date'),
-                            selected: _singleDateMode,
-                            onSelected: (_) => setState(() {
-                              _singleDateMode = true;
-                              _previewVersion++;
-                            }),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: accent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              _reportType == 'operator_ranking'
+                                  ? '$effectiveCount ops'
+                                  : '$effectiveCount rows',
+                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: accent),
+                            ),
                           ),
-                          ChoiceChip(
-                            label: const Text('Date Range'),
-                            selected: !_singleDateMode,
-                            onSelected: (_) => setState(() {
-                              _singleDateMode = false;
-                              _previewVersion++;
-                            }),
+                          IconButton(
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            tooltip: 'Refresh Preview',
+                            onPressed: () => _triggerPreview(immediate: true),
                           ),
                         ],
                       ),
                       const SizedBox(height: 6),
-                      if (_singleDateMode)
-                        AppDateField(
-                          value: _singleDate,
-                          hint: 'Single Date (DD-MM-YYYY)',
-                          prefs: prefs,
-                          allowClear: true,
-                          onChanged: (d) {
-                            setState(() => _singleDate = d);
-                            _triggerPreview(immediate: true);
-                          },
-                        )
-                      else ...[
-                        const Text('From Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 3),
-                        AppDateField(
-                          value: _fromDate,
-                          prefs: prefs,
-                          allowClear: true,
-                          onChanged: (d) {
-                            setState(() => _fromDate = d);
-                            _triggerPreview(immediate: true);
-                          },
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: isExportEmpty ? null : () => _saveFinalPdf(rows, state, cfg),
+                          icon: const Icon(Icons.download_rounded, size: 16),
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('Save PDF'),
+                              const SizedBox(width: 6),
+                              ShortcutBadge(
+                                HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSave),
+                                prefs: prefs,
+                                inverted: true,
+                                disabled: isExportEmpty,
+                              ),
+                            ],
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: accent,
+                            foregroundColor: AppTheme.contrastText(accent),
+                          ),
                         ),
-                        const SizedBox(height: 6),
-                        const Text('To Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 3),
-                        AppDateField(
-                          value: _toDate,
-                          prefs: prefs,
-                          allowClear: true,
-                          onChanged: (d) {
-                            setState(() => _toDate = d);
-                            _triggerPreview(immediate: true);
-                          },
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      AppDropdown<PerformanceTier?>(
-                        label: 'Performance Filter (Green / Orange / Red)',
-                        value: _performanceFilter,
-                        prefs: prefs,
-                        items: [
-                          const DropdownMenuItem(value: null, child: Text('All Performance Tiers')),
-                          ...PerformanceTier.values.map((t) => DropdownMenuItem(value: t, child: Text(t.filterLabel))),
-                        ],
-                        onChanged: (v) {
-                          setState(() => _performanceFilter = v);
-                          _triggerPreview(immediate: true);
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      Divider(color: border),
-                      const SizedBox(height: 6),
-                      Text(
-                        _reportType == 'operator_ranking'
-                            ? '2. Ranking Mode & Visible Fields'
-                            : '2. PDF Columns & Khata-wise Fields',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: accent),
-                      ),
-                      const SizedBox(height: 6),
-                      if (_reportType == 'operator_ranking') ...[
-                        AppDropdown<bool>(
-                          label: 'Operator Ranking Mode',
-                          value: _machineWiseOperators,
-                          prefs: prefs,
-                          items: const [
-                            DropdownMenuItem(value: false, child: Text('Operator-wise (Combined + M.No)')),
-                            DropdownMenuItem(value: true, child: Text('Machine-wise (Op + M.No Pairs)')),
-                          ],
-                          onChanged: (v) {
-                            setState(() => _machineWiseOperators = v ?? false);
-                            _triggerPreview(immediate: true);
-                          },
-                        ),
-                        const SizedBox(height: 8),
-                        AppDropdown<String>(
-                          label: 'Ranking Tables Grouping',
-                          value: _rankingGroupBy,
-                          prefs: prefs,
-                          items: const [
-                            DropdownMenuItem(value: 'none', child: Text('Single Combined Table')),
-                            DropdownMenuItem(value: 'khata', child: Text('Khata-wise Separate Tables')),
-                            DropdownMenuItem(value: 'machine', child: Text('Machine-wise Separate Tables')),
-                          ],
-                          onChanged: (v) {
-                            setState(() => _rankingGroupBy = v ?? 'khata');
-                            _triggerPreview(immediate: true);
-                          },
-                        ),
-                        const SizedBox(height: 8),
-                        AppDropdown<RankingCalcMode>(
-                          label: 'Ranking Calculation Mode',
-                          value: _rankingMode,
-                          prefs: prefs,
-                          items: RankingCalcMode.values
-                              .map((m) => DropdownMenuItem(value: m, child: Text(m.label)))
-                              .toList(),
-                          onChanged: (v) {
-                            setState(() => _rankingMode = v ?? RankingCalcMode.totalStitch);
-                            _triggerPreview(immediate: true);
-                          },
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            for (final item in const [
-                              ('rank', 'Rank'),
-                              ('perf', 'Perf (R/O/G)'),
-                              ('khata', 'Khata'),
-                              ('machine', 'M.No'),
-                              ('working_days', 'W.Days'),
-                              ('day', 'Day'),
-                              ('night', 'Night'),
-                              ('shifts', 'Shifts'),
-                              ('off', 'Off'),
-                              ('total_stitch', 'Total Stitch'),
-                              ('stitch_day', 'Stitch/Day'),
-                              ('day_avg', 'Day Avg'),
-                              ('night_avg', 'Night Avg'),
-                              ('day_rank', 'Day Rank'),
-                              ('workday_rank', 'WorkDay Rank'),
-                            ])
-                              _colChip(item.$2, _rankingFields.contains(item.$1), (v) {
-                                setState(() {
-                                  if (v) {
-                                    _rankingFields.add(item.$1);
-                                  } else {
-                                    _rankingFields.remove(item.$1);
-                                  }
-                                  _previewVersion++;
-                                });
-                                _persistPdfColumns(state);
-                              }),
-                          ],
-                        ),
-                      ] else ...[
-                        AppDropdown<String>(
-                          label: 'Customize Columns For',
-                          value: _selectedColKhata,
-                          prefs: prefs,
-                          items: [
-                            const DropdownMenuItem(value: AppStrings.allKhatas, child: Text('Default (All Khatas)')),
-                            ...state.activeKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text('${k.name} (Custom)'))),
-                          ],
-                          onChanged: (v) => setState(() => _selectedColKhata = v ?? AppStrings.allKhatas),
-                        ),
-                        const SizedBox(height: 6),
-                        SwitchListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('Auto-hide Empty Item / Meter'),
-                          value: _autoHideEmptyItemMeter,
-                          onChanged: (v) {
-                            setState(() => _autoHideEmptyItemMeter = v);
-                            _triggerPreview(immediate: true);
-                          },
-                        ),
-                      ],
-                      if (_reportType != 'operator_ranking')
-                        Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          _colChip('Frame', colCfg.showFrame, (v) => _updateActiveCols(colCfg.copyWith(showFrame: v))),
-                          _colChip('T.Break', colCfg.showTBreak, (v) => _updateActiveCols(colCfg.copyWith(showTBreak: v))),
-                          _colChip('Time', colCfg.showTime, (v) => _updateActiveCols(colCfg.copyWith(showTime: v))),
-                          _colChip('Item', colCfg.showItem, (v) => _updateActiveCols(colCfg.copyWith(showItem: v))),
-                          _colChip('Meter', colCfg.showMeter, (v) => _updateActiveCols(colCfg.copyWith(showMeter: v))),
-                          _colChip('Heads', colCfg.showHeads, (v) => _updateActiveCols(colCfg.copyWith(showHeads: v))),
-                          _colChip('Rate', colCfg.showRate, (v) => _updateActiveCols(colCfg.copyWith(showRate: v))),
-                          _colChip('Off (Break)', colCfg.showOff, (v) => _updateActiveCols(colCfg.copyWith(showOff: v))),
-                          _colChip('Sample', colCfg.showSample, (v) => _updateActiveCols(colCfg.copyWith(showSample: v))),
-                          _colChip('Notes', colCfg.showNotes, (v) => _updateActiveCols(colCfg.copyWith(showNotes: v))),
-                          _colChip('Meter?', colCfg.showMeterSwitch, (v) => _updateActiveCols(colCfg.copyWith(showMeterSwitch: v))),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Divider(color: border),
-                      const SizedBox(height: 6),
-                      Text('3. PDF Header & Footer', style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
-                      const SizedBox(height: 8),
-                      AppTextField(
-                        label: 'Header Title',
-                        controller: _headerTitleCtrl,
-                        prefs: prefs,
-                        onChanged: (_) => _triggerPreview(),
-                      ),
-                      const SizedBox(height: 8),
-                      AppTextField(
-                        label: 'Header Subtitle',
-                        controller: _headerSubCtrl,
-                        prefs: prefs,
-                        onChanged: (_) => _triggerPreview(),
-                      ),
-                      const SizedBox(height: 8),
-                      AppTextField(
-                        label: 'Footer Left',
-                        controller: _footerLeftCtrl,
-                        prefs: prefs,
-                        onChanged: (_) => _triggerPreview(),
-                      ),
-                      const SizedBox(height: 8),
-                      AppTextField(
-                        label: 'Footer Right (optional)',
-                        controller: _footerRightCtrl,
-                        prefs: prefs,
-                        onChanged: (_) => _triggerPreview(),
-                      ),
-                      const SizedBox(height: 8),
-                      SwitchListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Khata-wise Separate Tables'),
-                        value: _khataWiseSeparate,
-                        onChanged: (v) {
-                          setState(() => _khataWiseSeparate = v);
-                          _triggerPreview(immediate: true);
-                        },
-                      ),
-                      SwitchListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Highlight Performance (Green / Orange / Red)'),
-                        value: _highlightLowStitch,
-                        onChanged: (v) {
-                          setState(() => _highlightLowStitch = v);
-                          _triggerPreview(immediate: true);
-                        },
-                      ),
-                      SwitchListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Show Summary Bar'),
-                        value: _showSummaryBar,
-                        onChanged: (v) {
-                          setState(() => _showSummaryBar = v);
-                          _triggerPreview(immediate: true);
-                        },
                       ),
                     ],
                   ),
                 ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        // Right Panel: Live PDF Preview (only reloads when _previewVersion increments)
-        Expanded(
-          child: PdfPreview(
-            key: ValueKey('pdf_preview_$_previewVersion'),
-            canChangeOrientation: false,
-            canChangePageFormat: false,
-            allowSharing: false,
-            allowPrinting: true,
-            useActions: true,
-            build: (_) => _reportType == 'operator_ranking'
-                ? ProductionPdfBuilder.buildOperatorRanking(
-                    report: ProductionAnalytics.analyze(
-                      rows,
-                      knownOperators: _scopedKnownOperators(state),
-                      knownOperatorMachines: _scopedOperatorMachines(state),
-                      sampleMode: _sampleFilter,
-                    ),
-                    prefs: prefs,
-                    config: _config(),
-                    rawEntries: rows,
-                  )
-                : ProductionPdfBuilder.build(
-                    rows: rows,
-                    prefs: prefs,
-                    config: _config(),
-                  ),
-          ),
-        ),
-      ],
-    ),
-    );
-  }
+                Expanded(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Group 1: Report Mode & Ranking Order
+                          PdfFilterGroupCard(
+                            title: 'Report & Ranking Mode',
+                            icon: Icons.leaderboard_rounded,
+                            prefs: prefs,
+                            border: border,
+                            accent: accent,
+                            badgeText: _reportType == 'operator_ranking' ? 'Operators' : 'Sheet',
+                            children: [
+                              AppDropdown<String>(
+                                label: 'PDF Report Type',
+                                value: _reportType,
+                                prefs: prefs,
+                                items: const [
+                                  DropdownMenuItem(value: 'production', child: Text('Production Sheet (Khata-wise)')),
+                                  DropdownMenuItem(value: 'operator_ranking', child: Text('Operator Ranking & Attendance')),
+                                ],
+                                onChanged: (v) {
+                                  setState(() => _reportType = v ?? 'production');
+                                  _triggerPreview(immediate: true);
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                              if (_reportType == 'production')
+                                AppDropdown<PdfEntrySortMode>(
+                                  label: 'Row Order (Per Khata Rank #1..N)',
+                                  value: _entrySortMode,
+                                  prefs: prefs,
+                                  items: PdfEntrySortMode.values
+                                      .map((m) => DropdownMenuItem(value: m, child: Text(m.label)))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    setState(() => _entrySortMode = v ?? PdfEntrySortMode.machineAsc);
+                                    _triggerPreview(immediate: true);
+                                  },
+                                )
+                              else ...[
+                                AppDropdown<bool>(
+                                  label: 'Operator Ranking Mode',
+                                  value: _machineWiseOperators,
+                                  prefs: prefs,
+                                  items: const [
+                                    DropdownMenuItem(value: false, child: Text('Operator-wise (Combined + M.No)')),
+                                    DropdownMenuItem(value: true, child: Text('Machine-wise (Op + M.No Pairs)')),
+                                  ],
+                                  onChanged: (v) {
+                                    setState(() => _machineWiseOperators = v ?? false);
+                                    _triggerPreview(immediate: true);
+                                  },
+                                ),
+                                const SizedBox(height: 8),
+                                AppDropdown<String>(
+                                  label: 'Ranking Tables Grouping',
+                                  value: _rankingGroupBy,
+                                  prefs: prefs,
+                                  items: const [
+                                    DropdownMenuItem(value: 'none', child: Text('Single Combined Table')),
+                                    DropdownMenuItem(value: 'khata', child: Text('Khata-wise Separate Tables')),
+                                    DropdownMenuItem(value: 'machine', child: Text('Machine-wise Separate Tables')),
+                                  ],
+                                  onChanged: (v) {
+                                    setState(() => _rankingGroupBy = v ?? 'khata');
+                                    _triggerPreview(immediate: true);
+                                  },
+                                ),
+                                const SizedBox(height: 8),
+                                AppDropdown<RankingCalcMode>(
+                                  label: 'Ranking Calculation Mode',
+                                  value: _rankingMode,
+                                  prefs: prefs,
+                                  items: RankingCalcMode.values
+                                      .map((m) => DropdownMenuItem(value: m, child: Text(m.label)))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    setState(() => _rankingMode = v ?? RankingCalcMode.totalStitch);
+                                    _triggerPreview(immediate: true);
+                                  },
+                                ),
+                              ],
+                              const SizedBox(height: 4),
+                              SwitchListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('With Amount (Amount & Amt.#)', style: TextStyle(fontSize: 12.5)),
+                                value: _includeAmount,
+                                onChanged: (v) {
+                                  setState(() => _includeAmount = v);
+                                  _triggerPreview(immediate: true);
+                                },
+                              ),
+                            ],
+                          ),
 
-  Widget _colChip(String label, bool selected, ValueChanged<bool> onChanged) {
-    return FilterChip(
-      label: Text(label, style: const TextStyle(fontSize: 11)),
-      selected: selected,
-      onSelected: onChanged,
-      visualDensity: VisualDensity.compact,
+                          // Group 2: Separate Stitch-wise & Amount-wise Filters
+                          PdfStitchAmountFilterGroup(
+                            prefs: prefs,
+                            border: border,
+                            accent: accent,
+                            stitchFilter: _stitchFilter,
+                            amountFilter: _amountFilter,
+                            includeAmount: _includeAmount,
+                            onStitchChanged: (v) {
+                              setState(() => _stitchFilter = v);
+                              _triggerPreview(immediate: true);
+                            },
+                            onAmountChanged: (v) {
+                              setState(() => _amountFilter = v);
+                              _triggerPreview(immediate: true);
+                            },
+                            onReset: () {
+                              setState(() {
+                                _stitchFilter = StitchFilterOption.all;
+                                _amountFilter = AmountFilterOption.all;
+                              });
+                              _triggerPreview(immediate: true);
+                            },
+                          ),
+
+                          // Group 3: Data Scope & Date Filters
+                          PdfFilterGroupCard(
+                            title: 'Data Scope & Date Filters',
+                            icon: Icons.tune_rounded,
+                            prefs: prefs,
+                            border: border,
+                            accent: accent,
+                            badgeText: scopeActiveCount > 0 ? '$scopeActiveCount active' : 'All',
+                            badgeColor: scopeActiveCount > 0 ? AppTheme.warningAmber : accent,
+                            headerAction: scopeActiveCount > 0
+                                ? TextButton(
+                                    onPressed: _resetScopeFilters,
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                                      minimumSize: const Size(0, 24),
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: const Text('Reset', style: TextStyle(fontSize: 11)),
+                                  )
+                                : null,
+                            children: [
+                              AppTextField(
+                                label: 'Search M.No, Op, D.No (${HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSearch)})',
+                                controller: _searchCtrl,
+                                focusNode: _searchFocus,
+                                prefs: prefs,
+                                prefixIcon: Icons.search_rounded,
+                                onChanged: (_) => _triggerPreview(),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: AppDropdown<String>(
+                                      label: AppStrings.colKhata,
+                                      value: _khataFilter,
+                                      prefs: prefs,
+                                      items: [
+                                        const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
+                                        ...orderedKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
+                                      ],
+                                      onChanged: (v) {
+                                        setState(() {
+                                          _khataFilter = v ?? AppStrings.allKhatas;
+                                          _machineFilter = AppStrings.allMachines;
+                                        });
+                                        _triggerPreview(immediate: true);
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: AppDropdown<String>(
+                                      label: AppStrings.colMachine,
+                                      value: _machineFilter,
+                                      prefs: prefs,
+                                      items: [
+                                        const DropdownMenuItem(value: AppStrings.allMachines, child: Text(AppStrings.allMachines)),
+                                        ...orderedMachines.map((m) => DropdownMenuItem(
+                                              value: '${m.khataName}::${m.machineNo}',
+                                              child: Text('${m.machineNo} (${m.khataName})'),
+                                            )),
+                                      ],
+                                      onChanged: (v) {
+                                        setState(() => _machineFilter = v ?? AppStrings.allMachines);
+                                        _triggerPreview(immediate: true);
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: AppDropdown<String>(
+                                      label: AppStrings.colShift,
+                                      value: _shiftFilter,
+                                      prefs: prefs,
+                                      items: const [
+                                        DropdownMenuItem(value: AppStrings.shiftAll, child: Text(AppStrings.shiftAll)),
+                                        DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
+                                        DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
+                                      ],
+                                      onChanged: (v) {
+                                        setState(() => _shiftFilter = v ?? AppStrings.shiftAll);
+                                        _triggerPreview(immediate: true);
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: AppDropdown<String>(
+                                      label: 'Type',
+                                      value: _sampleFilter,
+                                      prefs: prefs,
+                                      items: const [
+                                        DropdownMenuItem(value: 'Real', child: Text('Real')),
+                                        DropdownMenuItem(value: 'Sample', child: Text('Sample')),
+                                        DropdownMenuItem(value: 'All', child: Text('All')),
+                                      ],
+                                      onChanged: (v) {
+                                        setState(() => _sampleFilter = v ?? 'Real');
+                                        _triggerPreview(immediate: true);
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              AppDropdown<String>(
+                                label: AppStrings.colOperator,
+                                value: _operatorFilter,
+                                prefs: prefs,
+                                items: [
+                                  const DropdownMenuItem(value: AppStrings.allOperators, child: Text(AppStrings.allOperators)),
+                                  ...state.activeOperators.map((o) => DropdownMenuItem(value: o.name, child: Text(o.name))),
+                                ],
+                                onChanged: (v) {
+                                  setState(() => _operatorFilter = v ?? AppStrings.allOperators);
+                                  _triggerPreview(immediate: true);
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  ChoiceChip(
+                                    label: const Text('Single Date'),
+                                    selected: _singleDateMode,
+                                    onSelected: (_) => setState(() {
+                                      _singleDateMode = true;
+                                      _previewVersion++;
+                                    }),
+                                  ),
+                                  ChoiceChip(
+                                    label: const Text('Date Range'),
+                                    selected: !_singleDateMode,
+                                    onSelected: (_) => setState(() {
+                                      _singleDateMode = false;
+                                      _previewVersion++;
+                                    }),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              if (_singleDateMode)
+                                AppDateField(
+                                  value: _singleDate,
+                                  hint: 'Single Date (DD-MM-YYYY)',
+                                  prefs: prefs,
+                                  allowClear: true,
+                                  onChanged: (d) {
+                                    setState(() => _singleDate = d);
+                                    _triggerPreview(immediate: true);
+                                  },
+                                )
+                              else ...[
+                                const Text('From Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 3),
+                                AppDateField(
+                                  value: _fromDate,
+                                  prefs: prefs,
+                                  allowClear: true,
+                                  onChanged: (d) {
+                                    setState(() => _fromDate = d);
+                                    _triggerPreview(immediate: true);
+                                  },
+                                ),
+                                const SizedBox(height: 6),
+                                const Text('To Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 3),
+                                AppDateField(
+                                  value: _toDate,
+                                  prefs: prefs,
+                                  allowClear: true,
+                                  onChanged: (d) {
+                                    setState(() => _toDate = d);
+                                    _triggerPreview(immediate: true);
+                                  },
+                                ),
+                              ],
+                            ],
+                          ),
+
+                          // Group 4: Columns & Table Style (Collapsible)
+                          PdfColumnsStyleGroup(
+                            prefs: prefs,
+                            border: border,
+                            accent: accent,
+                            reportType: _reportType,
+                            rankingFields: _rankingFields,
+                            orderedKhatas: orderedKhatas,
+                            selectedColKhata: _selectedColKhata,
+                            colCfg: colCfg,
+                            autoHideEmptyItemMeter: _autoHideEmptyItemMeter,
+                            khataWiseSeparate: _khataWiseSeparate,
+                            highlightLowStitch: _highlightLowStitch,
+                            showSummaryBar: _showSummaryBar,
+                            onToggleRankingField: (fieldId, selected) {
+                              setState(() {
+                                if (selected) {
+                                  _rankingFields.add(fieldId);
+                                } else {
+                                  _rankingFields.remove(fieldId);
+                                }
+                                _previewVersion++;
+                              });
+                              _persistPdfColumns(state);
+                            },
+                            onSelectedColKhataChanged: (v) => setState(() => _selectedColKhata = v),
+                            onUpdateActiveCols: _updateActiveCols,
+                            onAutoHideChanged: (v) {
+                              setState(() => _autoHideEmptyItemMeter = v);
+                              _triggerPreview(immediate: true);
+                            },
+                            onKhataSeparateChanged: (v) {
+                              setState(() => _khataWiseSeparate = v);
+                              _triggerPreview(immediate: true);
+                            },
+                            onHighlightChanged: (v) {
+                              setState(() => _highlightLowStitch = v);
+                              _triggerPreview(immediate: true);
+                            },
+                            onSummaryBarChanged: (v) {
+                              setState(() => _showSummaryBar = v);
+                              _triggerPreview(immediate: true);
+                            },
+                          ),
+
+                          // Group 5: Header & Footer Customization (Collapsible)
+                          PdfHeaderFooterGroup(
+                            prefs: prefs,
+                            border: border,
+                            accent: accent,
+                            headerTitleCtrl: _headerTitleCtrl,
+                            headerSubCtrl: _headerSubCtrl,
+                            footerLeftCtrl: _footerLeftCtrl,
+                            footerRightCtrl: _footerRightCtrl,
+                            onChanged: _triggerPreview,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: PdfPreview(
+              key: ValueKey('pdf_preview_$_previewVersion'),
+              canChangeOrientation: false,
+              canChangePageFormat: false,
+              allowSharing: false,
+              allowPrinting: true,
+              useActions: true,
+              build: (_) => _reportType == 'operator_ranking'
+                  ? ProductionPdfBuilder.buildOperatorRanking(
+                      report: ProductionAnalytics.analyze(
+                        rows,
+                        knownOperators: _scopedKnownOperators(state),
+                        knownOperatorMachines: _scopedOperatorMachines(state),
+                        sampleMode: _sampleFilter,
+                      ),
+                      prefs: prefs,
+                      config: cfg,
+                      rawEntries: rows,
+                    )
+                  : ProductionPdfBuilder.build(
+                      rows: rows,
+                      prefs: prefs,
+                      config: cfg,
+                    ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

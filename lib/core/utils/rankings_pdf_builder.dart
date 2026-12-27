@@ -8,15 +8,61 @@ import 'production_analytics.dart';
 
 /// Ranking calculation modes selectable by the user on [RankingsScreen].
 enum RankingCalcMode {
-  totalStitch('Total Stitch'),
+  totalStitch('Stitch Wise (High -> Low)'),
+  totalAmount('Amount Wise (High -> Low)'),
   workDayAvg('Stitch / Working Day'),
   dayAvg('Day Shift Avg'),
   nightAvg('Night Shift Avg'),
-  totalAmount('Total Amount'),
-  totalShifts('Total Shifts');
+  totalShifts('Total Shifts'),
+  machineAsc('Machine Ascending (M-01 -> M-16)');
 
   final String label;
   const RankingCalcMode(this.label);
+}
+
+/// Sort order options for Production Sheet PDF rows inside each Khata.
+enum PdfEntrySortMode {
+  machineAsc('Machine Ascending (M-01 -> M-16)'),
+  stitchDesc('Stitch Rank (#1 High -> Low)'),
+  stitchAsc('Stitch (Low -> High)'),
+  amountDesc('Amount Rank (#1 High -> Low)'),
+  amountAsc('Amount (Low -> High)');
+
+  final String label;
+  const PdfEntrySortMode(this.label);
+}
+
+/// Independent Stitch-wise filter for PDF reports.
+enum StitchFilterOption {
+  all('All Stitch'),
+  topGreen('Top (Green)'),
+  avgOrange('Avg (Orange)'),
+  lowRed('Low (Red)'),
+  top3('Top 3 Stitch'),
+  top5('Top 5 Stitch'),
+  top8('Top 8 Stitch'),
+  top10('Top 10 Stitch'),
+  bottom5('Bottom 5 Stitch'),
+  nonZero('Stitch > 0 Only');
+
+  final String label;
+  const StitchFilterOption(this.label);
+}
+
+/// Independent Amount-wise filter for PDF reports.
+enum AmountFilterOption {
+  all('All Amount'),
+  aboveAvg('Above Avg Amount'),
+  belowAvg('Below Avg Amount'),
+  top3('Top 3 Amount'),
+  top5('Top 5 Amount'),
+  top8('Top 8 Amount'),
+  top10('Top 10 Amount'),
+  bottom5('Bottom 5 Amount'),
+  nonZero('Amount > 0 Only');
+
+  final String label;
+  const AmountFilterOption(this.label);
 }
 
 /// Column descriptor for [RankingsScreen] and [RankingsPdfBuilder].
@@ -209,6 +255,15 @@ abstract final class RankingsPdfBuilder {
   ) {
     final list = List<OperatorAttendanceRank>.from(input);
     list.sort((a, b) {
+      if (mode == RankingCalcMode.machineAsc) {
+        final kCmp = a.khataName.trim().toLowerCase().compareTo(b.khataName.trim().toLowerCase());
+        if (kCmp != 0) return kCmp;
+        final mCmp = ProductionAnalytics.compareMachineNo(a.machineNo, b.machineNo);
+        if (mCmp != 0) return mCmp;
+        final sCmp = b.totalStitch.compareTo(a.totalStitch);
+        if (sCmp != 0) return sCmp;
+        return a.operatorName.compareTo(b.operatorName);
+      }
       final cmp = switch (mode) {
         RankingCalcMode.totalStitch => b.totalStitch.compareTo(a.totalStitch),
         RankingCalcMode.workDayAvg => b.avgStitchPerDay.compareTo(a.avgStitchPerDay),
@@ -216,11 +271,70 @@ abstract final class RankingsPdfBuilder {
         RankingCalcMode.nightAvg => b.nightAvgStitch.compareTo(a.nightAvgStitch),
         RankingCalcMode.totalAmount => b.totalAmount.compareTo(a.totalAmount),
         RankingCalcMode.totalShifts => b.totalShifts.compareTo(a.totalShifts),
+        RankingCalcMode.machineAsc => 0,
       };
       if (cmp != 0) return cmp;
       return b.totalStitch.compareTo(a.totalStitch);
     });
     return list;
+  }
+
+  /// Applies independent [StitchFilterOption] and [AmountFilterOption] to operator ranks.
+  static List<OperatorAttendanceRank> filterOperators(
+    List<OperatorAttendanceRank> input, {
+    required StitchFilterOption stitchFilter,
+    required AmountFilterOption amountFilter,
+    required int lowStitchThreshold,
+  }) {
+    if (input.isEmpty) return input;
+    final n = input.length;
+    final avgAmt = n == 0 ? 0.0 : input.fold<double>(0.0, (s, r) => s + r.totalAmount) / n;
+    final maxRankStitch = switch (stitchFilter) {
+      StitchFilterOption.top3 => 3,
+      StitchFilterOption.top5 => 5,
+      StitchFilterOption.top8 => 8,
+      StitchFilterOption.top10 => 10,
+      _ => 0,
+    };
+    final maxRankAmt = switch (amountFilter) {
+      AmountFilterOption.top3 => 3,
+      AmountFilterOption.top5 => 5,
+      AmountFilterOption.top8 => 8,
+      AmountFilterOption.top10 => 10,
+      _ => 0,
+    };
+
+    return input.where((r) {
+      final tier = PerformanceClassifier.classify(r.avgStitchPerDay, lowStitchThreshold);
+      final stitchOk = switch (stitchFilter) {
+        StitchFilterOption.all => true,
+        StitchFilterOption.topGreen => tier == PerformanceTier.top,
+        StitchFilterOption.avgOrange => tier == PerformanceTier.average,
+        StitchFilterOption.lowRed => tier == PerformanceTier.low,
+        StitchFilterOption.top3 ||
+        StitchFilterOption.top5 ||
+        StitchFilterOption.top8 ||
+        StitchFilterOption.top10 =>
+          r.rank <= maxRankStitch,
+        StitchFilterOption.bottom5 => r.rank > (n - 5).clamp(0, n),
+        StitchFilterOption.nonZero => r.totalStitch > 0,
+      };
+      if (!stitchOk) return false;
+
+      final amtOk = switch (amountFilter) {
+        AmountFilterOption.all => true,
+        AmountFilterOption.aboveAvg => r.totalAmount >= avgAmt && r.totalAmount > 0,
+        AmountFilterOption.belowAvg => r.totalAmount < avgAmt,
+        AmountFilterOption.top3 ||
+        AmountFilterOption.top5 ||
+        AmountFilterOption.top8 ||
+        AmountFilterOption.top10 =>
+          r.amountRank <= maxRankAmt,
+        AmountFilterOption.bottom5 => r.amountRank > (n - 5).clamp(0, n),
+        AmountFilterOption.nonZero => r.totalAmount > 0,
+      };
+      return amtOk;
+    }).toList();
   }
 }
 

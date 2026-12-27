@@ -49,7 +49,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
   String _groupBy = 'none'; // 'none' | 'khata' | 'machine'
 
   static const List<RankingColumnSpec> _operatorCols = [
-    RankingColumnSpec(id: 'rank', label: 'Rank', flex: 2, centerAlign: true, locked: true),
+    RankingColumnSpec(id: 'rank', label: 'St Rank', flex: 2, centerAlign: true, locked: true),
+    RankingColumnSpec(id: 'amt_rank', label: 'Amt Rank', flex: 2, centerAlign: true),
     RankingColumnSpec(id: 'perf', label: 'Perf', flex: 2, centerAlign: true),
     RankingColumnSpec(id: 'operator', label: 'Operator', flex: 5, locked: true),
     RankingColumnSpec(id: 'khata', label: 'Khata', flex: 3, centerAlign: true),
@@ -77,9 +78,9 @@ class _RankingsScreenState extends State<RankingsScreen> {
     _enabledOpCols = Set<String>.from(
       saved.isNotEmpty ? saved : AppPreferences.defaultRankingFields,
     );
-    // Upgrade legacy saved lists that predate Khata & M.No columns so machines are visible immediately.
+    // Upgrade legacy saved lists that predate Khata, M.No & Amt Rank columns.
     if (saved.isNotEmpty && !saved.contains('machine')) {
-      _enabledOpCols.addAll(['khata', 'machine']);
+      _enabledOpCols.addAll(['khata', 'machine', 'amt_rank']);
     }
   }
 
@@ -431,7 +432,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
     bool forPdf = false,
   }) {
     return switch (colId) {
-      'rank' => '#$displayRank',
+      'rank' => _calcMode == RankingCalcMode.machineAsc ? '#${r.rank}' : '#$displayRank',
+      'amt_rank' => '#${r.amountRank > 0 ? r.amountRank : displayRank}',
       'perf' => PerformanceClassifier.classify(r.avgStitchPerDay, lowThreshold).shortLabel,
       'operator' => r.operatorName,
       'khata' => r.khataName.isEmpty ? '-' : r.khataName,
@@ -689,6 +691,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                     RankingCalcMode.nightAvg => 'Night Shift Stitch ÷ Night Shifts',
                     RankingCalcMode.totalAmount => 'Highest earned amount (Rs.)',
                     RankingCalcMode.totalShifts => 'Most shifts worked (Day + Night)',
+                    RankingCalcMode.machineAsc => 'Sorted in Machine Ascending order (M-01 -> M-16)',
                   }}',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: accent),
                 ),
@@ -760,7 +763,16 @@ class _RankingsScreenState extends State<RankingsScreen> {
       byGroup.putIfAbsent(key, () => []).add(e);
     }
     final keys = byGroup.keys.toList();
-    if (isMachineGroup) keys.sort();
+    if (isMachineGroup) {
+      keys.sort((a, b) {
+        final pa = a.split(' • ');
+        final pb = b.split(' • ');
+        final ka = pa.first.toLowerCase();
+        final kb = pb.first.toLowerCase();
+        if (ka != kb) return ka.compareTo(kb);
+        return ProductionAnalytics.compareMachineNo(pa.last, pb.last);
+      });
+    }
     final groups = <({String label, List<OperatorAttendanceRank> ops})>[];
     for (final key in keys) {
       final kReport = ProductionAnalytics.analyze(byGroup[key]!, sampleMode: _sampleFilter);
@@ -865,6 +877,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                         final text = _opCellValue(r, displayRank, c.id, fmt, amtFmt, prefs.lowStitchThreshold);
                         Color? color;
                         if (c.id == 'rank' && displayRank <= 3) color = AppTheme.warningAmber;
+                        if (c.id == 'amt_rank') color = AppTheme.successGreen;
                         if (c.id == 'perf') color = tier.color;
                         if (c.id == 'operator' || c.id == 'working_days') color = AppTheme.infoBlue;
                         if (c.id == 'machine') color = accent;

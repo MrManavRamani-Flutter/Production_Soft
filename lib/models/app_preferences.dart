@@ -31,6 +31,7 @@ class AppPreferences {
 
   static const List<String> defaultRankingFields = [
     'rank',
+    'amt_rank',
     'perf',
     'operator',
     'khata',
