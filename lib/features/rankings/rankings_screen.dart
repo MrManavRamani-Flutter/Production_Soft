@@ -12,6 +12,7 @@ import '../../core/utils/production_analytics.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
 import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_excel_table.dart';
+import '../../core/widgets/confirm_dialog.dart';
 import '../../models/app_preferences.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
@@ -78,10 +79,6 @@ class _RankingsScreenState extends State<RankingsScreen> {
     _enabledOpCols = Set<String>.from(
       saved.isNotEmpty ? saved : AppPreferences.defaultRankingFields,
     );
-    // Upgrade genuine pre-tier v1 saved lists cleanly without overriding manual user toggles.
-    if (saved.isNotEmpty && !saved.contains('perf')) {
-      _enabledOpCols.addAll(['khata', 'machine', 'amt_rank', 'perf']);
-    }
   }
 
   @override
@@ -540,8 +537,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
               _groupBy == 'none' &&
               _selectedRowIndex != null &&
               _selectedRowIndex! < sortedOps.length) {
-            final focused = FocusManager.instance.primaryFocus?.context?.widget;
-            if (focused is ButtonStyleButton || focused is IconButton) return KeyEventResult.ignored;
+            if (isButtonFocusActive()) return KeyEventResult.ignored;
             Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: sortedOps[_selectedRowIndex!].operatorName)),
             );

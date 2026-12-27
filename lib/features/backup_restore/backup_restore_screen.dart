@@ -191,8 +191,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
           if ((ev.logicalKey == LogicalKeyboardKey.enter || ev.logicalKey == LogicalKeyboardKey.numpadEnter) &&
               _selectedTrashIndex != null &&
               _selectedTrashIndex! < state.trash.length) {
-            final focused = FocusManager.instance.primaryFocus?.context?.widget;
-            if (focused is ButtonStyleButton || focused is IconButton) return KeyEventResult.ignored;
+            if (isButtonFocusActive()) return KeyEventResult.ignored;
             final id = (state.trash[_selectedTrashIndex!]['id'] as num?)?.toInt();
             if (id != null) {
               state.restoreFromTrash(id).then((_) {

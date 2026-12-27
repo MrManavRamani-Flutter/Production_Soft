@@ -223,6 +223,7 @@ class BackupRestoreService {
         await txn.delete(DbTables.production);
         await txn.delete(DbTables.settings);
         await txn.delete(DbTables.trash);
+        await txn.delete(DbTables.auth, where: '${AuthCols.key} = ?', whereArgs: ['auth_session_v1']);
       }
 
       // 1. Khatas

@@ -63,14 +63,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _stateRef = context.read<ProductionState>();
     final p = _stateRef!.prefs;
     if (_debounce?.isActive ?? false) return;
-    final fw = FocusManager.instance.primaryFocus?.context?.widget;
-    final editingCalc = fw is EditableText &&
-        (fw.controller == _companyCtrl ||
-            fw.controller == _hexCtrl ||
-            fw.controller == _dividerCtrl ||
-            fw.controller == _thresholdCtrl ||
-            fw.controller == _rateCtrl ||
-            fw.controller == _headsCtrl);
+    final ed = activeEditableText();
+    final editingCalc = ed != null &&
+        (ed.controller == _companyCtrl ||
+            ed.controller == _hexCtrl ||
+            ed.controller == _dividerCtrl ||
+            ed.controller == _thresholdCtrl ||
+            ed.controller == _rateCtrl ||
+            ed.controller == _headsCtrl);
     if (editingCalc) return;
     if (_lastSyncedPrefs != p) {
       _lastSyncedPrefs = p;
@@ -141,7 +141,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       defaultHeads: heads,
     );
     _lastSyncedPrefs = next;
-    await state.updatePreferences(next);
+    await state.updatePreferences(next, notify: notifyUi);
     if (notifyUi && mounted) {
       setState(() => _justSaved = true);
       Future.delayed(const Duration(seconds: 2), () {
@@ -208,7 +208,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Icon(Icons.palette_rounded, color: accent, size: 22),
               const SizedBox(width: 8),
-              const Text('Theme Studio & Auto-Save Settings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const Flexible(
+                child: Text(
+                  'Theme Studio & Auto-Save Settings',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
               const SizedBox(width: 12),
               AnimatedOpacity(
                 opacity: _justSaved ? 1.0 : 0.7,

@@ -251,9 +251,11 @@ class AppDatabase {
     if (!needsKhataFix && !needsMachineFix && !needsProdFix && !needsOpFix) return;
 
     await db.transaction((txn) async {
-      // 1. Merge Khatas
+      // 1. Merge Khatas (delete duplicates before renaming to satisfy UNIQUE constraint)
       if (needsKhataFix) {
         final keptByCanonical = <String, int>{};
+        final toDelete = <int>[];
+        final toUpdate = <(int, String)>[];
         for (final r in kRows) {
           final id = (r[KhataCols.id] as num).toInt();
           final rawName = (r[KhataCols.name] ?? '').toString();
@@ -262,22 +264,30 @@ class AppDatabase {
           if (!keptByCanonical.containsKey(key)) {
             keptByCanonical[key] = id;
             if (rawName != canonical) {
-              await txn.update(
-                DbTables.khatas,
-                {KhataCols.name: canonical},
-                where: '${KhataCols.id} = ?',
-                whereArgs: [id],
-              );
+              toUpdate.add((id, canonical));
             }
           } else {
-            await txn.delete(DbTables.khatas, where: '${KhataCols.id} = ?', whereArgs: [id]);
+            toDelete.add(id);
           }
+        }
+        for (final id in toDelete) {
+          await txn.delete(DbTables.khatas, where: '${KhataCols.id} = ?', whereArgs: [id]);
+        }
+        for (final u in toUpdate) {
+          await txn.update(
+            DbTables.khatas,
+            {KhataCols.name: u.$2},
+            where: '${KhataCols.id} = ?',
+            whereArgs: [u.$1],
+          );
         }
       }
 
-      // 2. Merge / Normalize Machines
+      // 2. Merge / Normalize Machines (delete duplicates before renaming)
       if (needsMachineFix) {
         final seenMachines = <String>{};
+        final toDelete = <int>[];
+        final toUpdate = <(int, String)>[];
         for (final r in mRows) {
           final id = (r[MachineCols.id] as num).toInt();
           final rawKhata = (r[MachineCols.khataName] ?? '').toString();
@@ -286,16 +296,22 @@ class AppDatabase {
           final key = '${canonical.toLowerCase()}|$mNo';
           if (seenMachines.add(key)) {
             if (rawKhata != canonical) {
-              await txn.update(
-                DbTables.machines,
-                {MachineCols.khataName: canonical},
-                where: '${MachineCols.id} = ?',
-                whereArgs: [id],
-              );
+              toUpdate.add((id, canonical));
             }
           } else {
-            await txn.delete(DbTables.machines, where: '${MachineCols.id} = ?', whereArgs: [id]);
+            toDelete.add(id);
           }
+        }
+        for (final id in toDelete) {
+          await txn.delete(DbTables.machines, where: '${MachineCols.id} = ?', whereArgs: [id]);
+        }
+        for (final u in toUpdate) {
+          await txn.update(
+            DbTables.machines,
+            {MachineCols.khataName: u.$2},
+            where: '${MachineCols.id} = ?',
+            whereArgs: [u.$1],
+          );
         }
       }
 

@@ -336,8 +336,7 @@ class _MastersScreenState extends State<MastersScreen> {
               _selectedRowIndex != null &&
               _tab == 2 &&
               _selectedRowIndex! < flatOps.length) {
-            final focused = FocusManager.instance.primaryFocus?.context?.widget;
-            if (focused is ButtonStyleButton || focused is IconButton) return KeyEventResult.ignored;
+            if (isButtonFocusActive()) return KeyEventResult.ignored;
             Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: flatOps[_selectedRowIndex!].name)),
             );

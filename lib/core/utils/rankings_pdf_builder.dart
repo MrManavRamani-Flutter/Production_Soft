@@ -345,7 +345,7 @@ abstract final class RankingsPdfBuilder {
         StitchFilterOption.top5 ||
         StitchFilterOption.top8 ||
         StitchFilterOption.top10 =>
-          r.rank <= maxRankStitch,
+          r.rank <= maxRankStitch && (activeCount == 0 || r.totalShifts > 0),
         StitchFilterOption.bottom5 => r.rank > (effectiveN - 5).clamp(0, effectiveN) && (activeCount == 0 || r.totalShifts > 0),
         StitchFilterOption.nonZero => r.totalStitch > 0,
       };
@@ -359,7 +359,7 @@ abstract final class RankingsPdfBuilder {
         AmountFilterOption.top5 ||
         AmountFilterOption.top8 ||
         AmountFilterOption.top10 =>
-          r.amountRank <= maxRankAmt,
+          r.amountRank <= maxRankAmt && (activeCount == 0 || r.totalShifts > 0),
         AmountFilterOption.bottom5 => r.amountRank > (effectiveN - 5).clamp(0, effectiveN) && (activeCount == 0 || r.totalShifts > 0),
         AmountFilterOption.nonZero => r.totalAmount > 0,
       };

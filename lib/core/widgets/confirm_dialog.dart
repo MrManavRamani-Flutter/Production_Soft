@@ -16,6 +16,22 @@ bool isButtonFocusActive() {
   return hit;
 }
 
+/// Returns the ancestor [EditableText] holding primary focus, if any.
+EditableText? activeEditableText() {
+  EditableText? match;
+  FocusManager.instance.primaryFocus?.context?.visitAncestorElements((el) {
+    if (el.widget is EditableText) {
+      match = el.widget as EditableText;
+      return false;
+    }
+    return true;
+  });
+  return match;
+}
+
+/// Returns `true` when primary focus currently sits inside any [EditableText].
+bool isEditableFocusActive() => activeEditableText() != null;
+
 Future<bool> showConfirmDialog(
   BuildContext context, {
   required String title,

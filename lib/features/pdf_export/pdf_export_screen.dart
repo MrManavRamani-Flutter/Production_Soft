@@ -97,9 +97,6 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
           _rankingFields
             ..clear()
             ..addAll((decoded['rankingFields'] as List).map((e) => e.toString()));
-          if (!_rankingFields.contains('perf')) {
-            _rankingFields.addAll(['khata', 'machine', 'amt_rank', 'perf']);
-          }
         }
       } catch (_) {}
     }
@@ -462,8 +459,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       _selectedColKhata = AppStrings.allKhatas;
     }
 
-    final firstId = state.entries.isEmpty ? 0 : (state.entries.first.id ?? 0);
-    final extSig = '${state.entries.length}|$firstId|${state.activeKhatas.length}|${state.activeMachines.length}|${state.activeOperators.length}|${prefs.lowStitchThreshold}|${prefs.companyName}';
+    final extSig = '${state.revision}';
     if (_lastExternalSig.isNotEmpty && _lastExternalSig != extSig) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) setState(() => _previewVersion++);

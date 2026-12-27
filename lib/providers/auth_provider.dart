@@ -46,6 +46,8 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> initialize() async {
     _isLoading = true;
+    _users = [];
+    _currentUser = null;
     notifyListeners();
 
     try {

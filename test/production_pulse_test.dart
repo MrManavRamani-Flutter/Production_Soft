@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:production_pulse/core/constants/app_strings.dart';
 import 'package:production_pulse/core/database/app_database.dart';
 import 'package:production_pulse/core/database/backup_restore_service.dart';
+import 'package:production_pulse/core/database/schema/db_schema.dart';
 import 'package:production_pulse/core/theme/app_theme.dart';
 import 'package:production_pulse/core/utils/calculation_engine.dart';
 import 'package:production_pulse/core/utils/hotkey_catalog.dart';
@@ -15,12 +16,15 @@ import 'package:production_pulse/core/utils/rankings_pdf_builder.dart';
 import 'package:production_pulse/core/widgets/app_dropdown.dart';
 import 'package:production_pulse/core/widgets/confirm_dialog.dart';
 import 'package:production_pulse/core/widgets/grid_autocomplete_cell.dart';
+import 'package:production_pulse/core/widgets/production_calendar_dialog.dart';
 import 'package:production_pulse/core/widgets/time_colon_formatter.dart';
 import 'package:production_pulse/core/widgets/upper_case_formatter.dart';
 import 'package:production_pulse/features/pdf_export/pdf_export_screen.dart';
 import 'package:production_pulse/features/production/batch_matrix_screen.dart';
 import 'package:production_pulse/features/production/production_entry_dialog.dart';
+import 'package:production_pulse/features/production/production_sheet_screen.dart';
 import 'package:production_pulse/features/rankings/rankings_screen.dart';
+import 'package:production_pulse/features/settings/settings_screen.dart';
 import 'package:production_pulse/models/app_preferences.dart';
 import 'package:production_pulse/models/khata_account.dart';
 import 'package:production_pulse/models/machine_unit.dart';
@@ -1638,6 +1642,205 @@ void main() {
     fn.requestFocus();
     await tester.pumpAndSettle();
     expect(find.text('BEADS'), findsNothing);
+  });
+
+  test('DB Khata/Machine merge order, TimeColonFormatter backspace after colon, AuthProvider reset on overwrite, and PDF Top-3 / grouped summary fixes', () async {
+    // 1. DB Khata & Machine merge succeeds when non-canonical row precedes canonical row in display_order
+    final db = await AppDatabase.instance.database;
+    await db.delete(DbTables.machines);
+    await db.delete(DbTables.khatas);
+    await db.insert(DbTables.khatas, {
+      KhataCols.name: '400 Area',
+      KhataCols.displayOrder: 0,
+      KhataCols.isActive: 1,
+    });
+    await db.insert(DbTables.khatas, {
+      KhataCols.name: '400',
+      KhataCols.displayOrder: 2,
+      KhataCols.isActive: 1,
+    });
+    await db.insert(DbTables.machines, {
+      MachineCols.khataName: '400 Area',
+      MachineCols.machineNo: 'M-01',
+      MachineCols.name: 'M-01',
+      MachineCols.headCapacity: 28,
+      MachineCols.isActive: 1,
+    });
+    await db.insert(DbTables.machines, {
+      MachineCols.khataName: '400',
+      MachineCols.machineNo: 'M-01',
+      MachineCols.name: 'M-01',
+      MachineCols.headCapacity: 28,
+      MachineCols.isActive: 1,
+    });
+    await AppDatabase.instance.closeForTest();
+    AppDatabase.instance.configureTestPath('${tmpDir.path}/test.db');
+    final db2 = await AppDatabase.instance.database;
+    final khataRows = await db2.query(DbTables.khatas, where: '${KhataCols.name} = ?', whereArgs: ['400']);
+    final machRows = await db2.query(DbTables.machines, where: '${MachineCols.machineNo} = ?', whereArgs: ['M-01']);
+    expect(khataRows.length, 1);
+    expect(machRows.length, 1);
+    expect(machRows.first[MachineCols.khataName], '400');
+
+    // 2. TimeColonFormatter deletes digit before ':' on Backspace right after colon
+    const timeFmt = TimeColonFormatter();
+    final bs = timeFmt.formatEditUpdate(
+      const TextEditingValue(text: '10:30', selection: TextSelection.collapsed(offset: 3)),
+      const TextEditingValue(text: '1030', selection: TextSelection.collapsed(offset: 2)),
+    );
+    expect(bs.text, '13:0');
+    expect(bs.selection.baseOffset, 1);
+
+    // 3. AuthProvider resets stale logged-in session when initialize() runs after overwrite
+    final state = ProductionState();
+    await state.initialize();
+    final auth = AuthProvider();
+    await auth.initialize();
+    expect(await auth.login('admin', 'admin123'), isTrue);
+    expect(auth.isAuthenticated, isTrue);
+    const overwriteBackup = '{"app":"Production Pulse","version":"1.2.0","khata_accounts":[],"machines":[],"operators":[],"production_entries":[]}';
+    await state.restoreBackupJson(overwriteBackup, merge: false);
+    await auth.initialize();
+    expect(auth.isAuthenticated, isFalse);
+
+    // 4. RankingsPdfBuilder filterOperators Top-3 skips zero-shift operators & grouped summary PDF builds cleanly
+    final d = DateTime(2026, 12, 27);
+    final entries = <ProductionEntry>[
+      for (int i = 1; i <= 4; i++)
+        ProductionEntry(
+          date: d,
+          createdAt: d,
+          khataName: i.isEven ? '400' : 'Beads',
+          machineNo: 'M-0$i',
+          shift: AppStrings.shiftDay,
+          operatorName: 'OP$i',
+          totalStitch: i * 100000,
+          finalAmount: i * 100.0,
+        ),
+    ];
+    final report = ProductionAnalytics.analyze(
+      entries,
+      knownOperators: const ['OP1', 'OP2', 'OP3', 'OP4', 'IDLE1', 'IDLE2'],
+    );
+    final top3 = RankingsPdfBuilder.filterOperators(
+      report.operatorRanks,
+      stitchFilter: StitchFilterOption.top3,
+      amountFilter: AmountFilterOption.all,
+      lowStitchThreshold: 300000,
+    );
+    expect(top3.length, 3);
+    expect(top3.every((r) => r.totalShifts > 0), isTrue);
+
+    final groupedPdf = await ProductionPdfBuilder.buildOperatorRanking(
+      report: report,
+      prefs: const AppPreferences(),
+      config: const PdfReportConfig(
+        headerTitle: 'OP GROUPED',
+        khataWiseSeparate: true,
+        rankingMode: RankingCalcMode.totalStitch,
+        includeAmount: true,
+      ),
+      rawEntries: entries,
+    );
+    expect(groupedPdf.length, greaterThan(100));
+  });
+
+  testWidgets('SettingsScreen disposes cleanly with pending debounce, ProductionCalendarDialog confirms Enter after tap, and ProductionSheetScreen handles composite machine filter & revision cache', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = ProductionState();
+    final auth = AuthProvider();
+    await tester.runAsync(() async {
+      await state.initialize();
+      await state.saveKhata(const KhataAccount(name: 'Beads', displayOrder: 1));
+      await state.saveKhata(const KhataAccount(name: '400', displayOrder: 2));
+      await state.saveMachine(const MachineUnit(machineNo: 'M-01', name: 'M-01', khataName: 'Beads', headCapacity: 23));
+      await state.saveMachine(const MachineUnit(machineNo: 'M-01', name: 'M-01', khataName: '400', headCapacity: 28));
+      await state.saveEntry(
+        ProductionEntry(
+          date: DateTime(2026, 12, 27),
+          createdAt: DateTime(2026, 12, 27),
+          khataName: 'Beads',
+          machineNo: 'M-01',
+          shift: AppStrings.shiftDay,
+          operatorName: 'OP1',
+          totalStitch: 200000,
+          finalAmount: 250.0,
+        ),
+      );
+      await auth.initialize();
+    });
+
+    // 1. SettingsScreen dispose while calculation debounce timer is active
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ProductionState>.value(value: state),
+          ChangeNotifierProvider<AuthProvider>.value(value: auth),
+        ],
+        child: const MaterialApp(home: Scaffold(body: SettingsScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final thrField = find.widgetWithText(TextField, '${state.prefs.lowStitchThreshold}');
+    expect(thrField, findsOneWidget);
+    await tester.enterText(thrField, '325000');
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox.shrink())));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 250)));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(state.prefs.lowStitchThreshold, 325000);
+
+    // 2. ProductionCalendarDialog tapping a day cell and pressing Enter confirms selected date
+    DateTime? picked;
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () async {
+                  picked = await showDialog<DateTime>(
+                    context: ctx,
+                    builder: (_) => ProductionCalendarDialog(initialDate: DateTime(2026, 12, 27)),
+                  );
+                },
+                child: const Text('PickDate'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('PickDate'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('15').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(picked, DateTime(2026, 12, 15));
+
+    // 3. ProductionSheetScreen renders cleanly with duplicate M-01 across two Khatas and invalidates KPI cache on edit
+    final revBefore = state.revision;
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: const MaterialApp(home: Scaffold(body: ProductionSheetScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('OP1'), findsOneWidget);
+    final saved = state.entries.first;
+    await tester.runAsync(() => state.saveEntry(saved.copyWith(totalStitch: 450000, finalAmount: 550.0)));
+    expect(state.revision, greaterThan(revBefore));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 }
 

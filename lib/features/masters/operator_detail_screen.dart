@@ -10,6 +10,7 @@ import '../../core/utils/production_analytics.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
 import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_date_field.dart';
+import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../models/production_entry.dart';
@@ -175,7 +176,7 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
             Navigator.of(context).pop();
             return KeyEventResult.handled;
           }
-          if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
+          if (isEditableFocusActive()) {
             return KeyEventResult.ignored;
           }
           if (ev.logicalKey == LogicalKeyboardKey.arrowDown && timelineRows.isNotEmpty) {

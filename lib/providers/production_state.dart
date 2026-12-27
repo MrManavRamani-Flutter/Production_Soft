@@ -23,8 +23,10 @@ class ProductionState extends ChangeNotifier {
   List<ProductionEntry> _entries = [];
   List<Map<String, dynamic>> _trash = [];
   AppPreferences _prefs = const AppPreferences();
+  int _revision = 0;
 
   bool get isReady => _isReady;
+  int get revision => _revision;
   List<KhataAccount> get khatas => _khatas;
   List<KhataAccount> get activeKhatas => _khatas.where((k) => k.isActive).toList();
   List<MachineUnit> get machines => _machines;
@@ -50,6 +52,7 @@ class ProductionState extends ChangeNotifier {
     _entries = await _db.getProductionEntries();
     _trash = await _db.getTrashItems();
     _prefs = await _db.getPreferences();
+    _revision++;
     notifyListeners();
   }
 
@@ -346,9 +349,14 @@ class ProductionState extends ChangeNotifier {
     await reloadAll();
   }
 
-  Future<void> updatePreferences(AppPreferences next) async {
+  Future<void> updatePreferences(AppPreferences next, {bool notify = true}) async {
     _prefs = next;
-    notifyListeners();
+    _revision++;
+    if (notify) {
+      notifyListeners();
+    } else {
+      Future.microtask(notifyListeners);
+    }
     await _db.savePreferences(next);
   }
 

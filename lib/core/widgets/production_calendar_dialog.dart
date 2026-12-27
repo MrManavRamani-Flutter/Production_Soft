@@ -231,6 +231,7 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
                 }
 
                 return InkWell(
+                  canRequestFocus: false,
                   onTap: () => setState(() => _selected = dt),
                   onDoubleTap: () => Navigator.of(context).pop(dt),
                   borderRadius: BorderRadius.circular(prefs.borderRadius),

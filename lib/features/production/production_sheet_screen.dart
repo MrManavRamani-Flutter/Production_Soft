@@ -75,8 +75,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   }
 
   ProductionAnalyticsReport _getReport(ProductionState state, List<ProductionEntry> rows) {
-    final firstId = state.entries.isEmpty ? 0 : (state.entries.first.id ?? 0);
-    final sig = '${state.entries.length}|$firstId|${state.activeOperators.length}|${state.prefs.lowStitchThreshold}|${rows.length}|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_perfFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|${_searchCtrl.text}';
+    final sig = '${state.revision}|${rows.length}|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_perfFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|${_searchCtrl.text}';
     if (_cachedReport != null && _cachedReportSig == sig) return _cachedReport!;
     _cachedReportSig = sig;
     _cachedReport = ProductionAnalytics.analyze(
@@ -90,7 +89,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     final q = _searchCtrl.text.trim().toLowerCase();
     return state.entries.where((e) {
       if (_khataFilter != AppStrings.allKhatas && e.khataName != _khataFilter) return false;
-      if (_machineFilter != AppStrings.allMachines && e.machineNo != _machineFilter) return false;
+      if (_machineFilter != AppStrings.allMachines && '${e.khataName}::${e.machineNo}' != _machineFilter) return false;
       if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
       if (_operatorFilter != AppStrings.allOperators && e.operatorName != _operatorFilter) return false;
       if (_sampleFilter == 'Real' && e.isSample) return false;
@@ -132,7 +131,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
       _machineFilter = AppStrings.allMachines;
     }
     if (_machineFilter != AppStrings.allMachines &&
-        !state.machinesForKhata(_khataFilter).any((m) => m.machineNo == _machineFilter)) {
+        !state.machinesForKhata(_khataFilter).any((m) => '${m.khataName}::${m.machineNo}' == _machineFilter)) {
       _machineFilter = AppStrings.allMachines;
     }
     if (_operatorFilter != AppStrings.allOperators &&
@@ -162,7 +161,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetSearch, _searchFocus.requestFocus);
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetFilters, () => setState(() => _showFilters = !_showFilters));
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetEditRow, () {
-      if (FocusManager.instance.primaryFocus?.context?.widget is! EditableText &&
+      if (!isEditableFocusActive() &&
           _selectedRowIndex != null &&
           _selectedRowIndex! < paged.length) {
         showDialog(context: context, builder: (_) => ProductionEntryDialog(existing: paged[_selectedRowIndex!]));
@@ -186,7 +185,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
             }
             return KeyEventResult.ignored;
           }
-          if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
+          if (isEditableFocusActive()) {
             return KeyEventResult.ignored;
           }
           if (ev.logicalKey == LogicalKeyboardKey.arrowDown && paged.isNotEmpty) {
@@ -640,7 +639,12 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                   prefs: prefs,
                   items: [
                     const DropdownMenuItem(value: AppStrings.allMachines, child: Text(AppStrings.allMachines)),
-                    ...state.machinesForKhata(_khataFilter).map((m) => DropdownMenuItem(value: m.machineNo, child: Text('${m.machineNo} (${m.khataName})'))),
+                    ...state.machinesForKhata(_khataFilter).map(
+                          (m) => DropdownMenuItem(
+                            value: '${m.khataName}::${m.machineNo}',
+                            child: Text('${m.machineNo} (${m.khataName})'),
+                          ),
+                        ),
                   ],
                   onChanged: (v) => setState(() {
                     _machineFilter = v ?? AppStrings.allMachines;

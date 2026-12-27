@@ -325,8 +325,7 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
           if ((ev.logicalKey == LogicalKeyboardKey.enter || ev.logicalKey == LogicalKeyboardKey.numpadEnter) &&
               _selectedRowIndex != null &&
               _selectedRowIndex! < list.length) {
-            final focused = FocusManager.instance.primaryFocus?.context?.widget;
-            if (focused is ButtonStyleButton || focused is IconButton) return KeyEventResult.ignored;
+            if (isButtonFocusActive()) return KeyEventResult.ignored;
             _recordHotkey(context, state, list[_selectedRowIndex!]);
             return KeyEventResult.handled;
           }

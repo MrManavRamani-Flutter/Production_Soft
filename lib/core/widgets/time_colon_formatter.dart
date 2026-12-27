@@ -12,14 +12,21 @@ class TimeColonFormatter extends TextInputFormatter {
     final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
     final clamped = digits.length > 4 ? digits.substring(0, 4) : digits;
 
-    // Allow clean backspacing across the colon
-    if (newValue.text.length < oldValue.text.length &&
-        oldValue.text.endsWith(':') &&
-        !newValue.text.contains(':')) {
-      final trimmed = clamped.isNotEmpty ? clamped.substring(0, clamped.length - 1) : '';
+    // Allow clean backspacing across ':' even when digits follow (e.g. '10:|30' -> '13:0')
+    if (newValue.text.length == oldValue.text.length - 1 &&
+        oldValue.text.contains(':') &&
+        !newValue.text.contains(':') &&
+        clamped.length >= 2) {
+      final deletedDigit = '${clamped[0]}${clamped.substring(2)}';
+      final b = StringBuffer();
+      for (int i = 0; i < deletedDigit.length; i++) {
+        if (i == 2) b.write(':');
+        b.write(deletedDigit[i]);
+      }
+      final formatted = b.toString();
       return TextEditingValue(
-        text: trimmed,
-        selection: TextSelection.collapsed(offset: trimmed.length),
+        text: formatted,
+        selection: TextSelection.collapsed(offset: 1.clamp(0, formatted.length)),
       );
     }
 

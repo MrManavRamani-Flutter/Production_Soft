@@ -192,7 +192,7 @@ abstract final class ProductionPdfBuilder {
         StitchFilterOption.top5 ||
         StitchFilterOption.top8 ||
         StitchFilterOption.top10 =>
-          stR <= maxStRank,
+          (activeRows.isEmpty || !e.isBreakdown) && stR <= maxStRank,
         StitchFilterOption.bottom5 => (activeRows.isEmpty || !e.isBreakdown) && stR > (activeN - 5).clamp(0, activeN),
         StitchFilterOption.nonZero => e.totalStitch > 0,
       };
@@ -206,7 +206,7 @@ abstract final class ProductionPdfBuilder {
         AmountFilterOption.top5 ||
         AmountFilterOption.top8 ||
         AmountFilterOption.top10 =>
-          amtR <= maxAmtRank,
+          (activeRows.isEmpty || !e.isBreakdown) && amtR <= maxAmtRank,
         AmountFilterOption.bottom5 => (activeRows.isEmpty || !e.isBreakdown) && amtR > (activeN - 5).clamp(0, activeN),
         AmountFilterOption.nonZero => e.finalAmount > 0,
       };
@@ -413,14 +413,70 @@ abstract final class ProductionPdfBuilder {
 
     final sourceList = config.machineWiseOperators ? report.machineOperatorRanks : report.operatorRanks;
     final allRows = prepareRows(sourceList);
-    final totalShifts = allRows.fold<int>(0, (s, r) => s + r.totalShifts);
-    final totalStitch = allRows.fold<int>(0, (s, r) => s + r.totalStitch);
-    final totalAmount = allRows.fold<double>(0.0, (s, r) => s + r.totalAmount);
     final hasRaw = rawEntries != null && rawEntries.isNotEmpty;
     final requestedGroup = config.rankingGroupBy.isNotEmpty
         ? config.rankingGroupBy
         : (config.khataWiseSeparate ? 'khata' : 'none');
     final effectiveGroup = hasRaw ? requestedGroup : 'none';
+
+    final khataOrderMap = config.khataOrder.isEmpty
+        ? null
+        : <String, int>{
+            for (var i = 0; i < config.khataOrder.length; i++) config.khataOrder[i].trim().toLowerCase(): i,
+          };
+    final sections = <({String? title, List<OperatorAttendanceRank> rows})>[];
+    if (effectiveGroup == 'machine' && hasRaw) {
+      final byMachine = <String, ({String khata, String machine, List<ProductionEntry> entries})>{};
+      for (final e in rawEntries) {
+        final k = e.khataName.trim();
+        final m = e.machineNo.trim().toUpperCase();
+        byMachine.putIfAbsent('$k::$m', () => (khata: k, machine: m, entries: [])).entries.add(e);
+      }
+      final keys = byMachine.keys.toList()
+        ..sort((a, b) {
+          final ma = byMachine[a]!;
+          final mb = byMachine[b]!;
+          if (khataOrderMap != null) {
+            final ka = khataOrderMap[ma.khata.toLowerCase()] ?? 9999;
+            final kb = khataOrderMap[mb.khata.toLowerCase()] ?? 9999;
+            if (ka != kb) return ka.compareTo(kb);
+          }
+          final kCmp = ma.khata.toLowerCase().compareTo(mb.khata.toLowerCase());
+          return kCmp != 0 ? kCmp : ProductionAnalytics.compareMachineNo(ma.machine, mb.machine);
+        });
+      for (final k in keys) {
+        final grp = byMachine[k]!;
+        final mReport = ProductionAnalytics.analyze(grp.entries, sampleMode: config.sampleMode);
+        final mRows = prepareRows(config.machineWiseOperators ? mReport.machineOperatorRanks : mReport.operatorRanks);
+        if (mRows.isNotEmpty) sections.add((title: 'MACHINE: ${grp.khata} - ${grp.machine}', rows: mRows));
+      }
+    } else if (effectiveGroup == 'khata' && hasRaw) {
+      final byKhata = <String, List<ProductionEntry>>{};
+      for (final e in rawEntries) {
+        byKhata.putIfAbsent(e.khataName.trim(), () => []).add(e);
+      }
+      final keys = byKhata.keys.toList()
+        ..sort((a, b) {
+          if (khataOrderMap != null) {
+            final ka = khataOrderMap[a.trim().toLowerCase()] ?? 9999;
+            final kb = khataOrderMap[b.trim().toLowerCase()] ?? 9999;
+            if (ka != kb) return ka.compareTo(kb);
+          }
+          return a.toLowerCase().compareTo(b.toLowerCase());
+        });
+      for (final k in keys) {
+        final kReport = ProductionAnalytics.analyze(byKhata[k]!, sampleMode: config.sampleMode);
+        final kRows = prepareRows(config.machineWiseOperators ? kReport.machineOperatorRanks : kReport.operatorRanks);
+        if (kRows.isNotEmpty) sections.add((title: 'KHATA: $k', rows: kRows));
+      }
+    } else if (allRows.isNotEmpty) {
+      sections.add((title: null, rows: allRows));
+    }
+
+    final summaryRows = [for (final s in sections) ...s.rows];
+    final totalShifts = summaryRows.fold<int>(0, (s, r) => s + r.totalShifts);
+    final totalStitch = summaryRows.fold<int>(0, (s, r) => s + r.totalStitch);
+    final totalAmount = summaryRows.fold<double>(0.0, (s, r) => s + r.totalAmount);
 
     final summaryBar = config.showSummaryBar
         ? pw.Column(
@@ -441,7 +497,7 @@ abstract final class ProductionPdfBuilder {
                     ),
                     pw.Text(pdfSafeText('Sort: ${config.rankingMode.label}${config.machineWiseOperators ? ' (Op + M.No)' : ''}'), style: pw.TextStyle(fontSize: 7.6, fontWeight: pw.FontWeight.bold, color: accentPdf)),
                     pw.SizedBox(width: 8),
-                    pw.Text('${config.machineWiseOperators ? 'Op-Machine' : 'Ops'}: ${allRows.length} | Shifts: $totalShifts', style: pw.TextStyle(fontSize: 7.6, fontWeight: pw.FontWeight.bold)),
+                    pw.Text('${config.machineWiseOperators ? 'Op-Machine' : 'Ops'}: ${summaryRows.length} | Shifts: $totalShifts', style: pw.TextStyle(fontSize: 7.6, fontWeight: pw.FontWeight.bold)),
                     pw.SizedBox(width: 8),
                     pw.Text('Stitch: ${numFmt.format(totalStitch)}', style: pw.TextStyle(fontSize: 7.6, fontWeight: pw.FontWeight.bold)),
                     if (config.includeAmount) ...[
@@ -499,7 +555,7 @@ abstract final class ProductionPdfBuilder {
               padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
               color: PdfColors.blueGrey50,
               child: pw.Text(
-                '$sectionTitle (${rows.length} entries)',
+                pdfSafeText('$sectionTitle (${rows.length} entries)'),
                 style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: accentPdf),
               ),
             ),
@@ -596,65 +652,12 @@ abstract final class ProductionPdfBuilder {
       );
     }
 
-    final khataOrderMap = config.khataOrder.isEmpty
-        ? null
-        : <String, int>{
-            for (var i = 0; i < config.khataOrder.length; i++) config.khataOrder[i].trim().toLowerCase(): i,
-          };
-    final bodyWidgets = <pw.Widget>[];
-    if (effectiveGroup == 'machine' && rawEntries != null && rawEntries.isNotEmpty) {
-      final byMachine = <String, ({String khata, String machine, List<ProductionEntry> entries})>{};
-      for (final e in rawEntries) {
-        final k = e.khataName.trim();
-        final m = e.machineNo.trim().toUpperCase();
-        final key = '$k::$m';
-        byMachine.putIfAbsent(key, () => (khata: k, machine: m, entries: [])).entries.add(e);
-      }
-      final keys = byMachine.keys.toList()
-        ..sort((a, b) {
-          final ma = byMachine[a]!;
-          final mb = byMachine[b]!;
-          if (khataOrderMap != null) {
-            final ka = khataOrderMap[ma.khata.toLowerCase()] ?? 9999;
-            final kb = khataOrderMap[mb.khata.toLowerCase()] ?? 9999;
-            if (ka != kb) return ka.compareTo(kb);
-          }
-          final kCmp = ma.khata.toLowerCase().compareTo(mb.khata.toLowerCase());
-          if (kCmp != 0) return kCmp;
-          return ProductionAnalytics.compareMachineNo(ma.machine, mb.machine);
-        });
-      for (final k in keys) {
-        final grp = byMachine[k]!;
-        final mReport = ProductionAnalytics.analyze(grp.entries, sampleMode: config.sampleMode);
-        final mRows = prepareRows(config.machineWiseOperators ? mReport.machineOperatorRanks : mReport.operatorRanks);
-        if (mRows.isEmpty) continue;
-        bodyWidgets.add(buildRankingTable(mRows, sectionTitle: 'MACHINE: ${grp.khata} - ${grp.machine}'));
-        bodyWidgets.add(pw.SizedBox(height: 10));
-      }
-    } else if (effectiveGroup == 'khata' && rawEntries != null && rawEntries.isNotEmpty) {
-      final byKhata = <String, List<ProductionEntry>>{};
-      for (final e in rawEntries) {
-        byKhata.putIfAbsent(e.khataName.trim(), () => []).add(e);
-      }
-      final keys = byKhata.keys.toList()
-        ..sort((a, b) {
-          if (khataOrderMap != null) {
-            final ka = khataOrderMap[a.trim().toLowerCase()] ?? 9999;
-            final kb = khataOrderMap[b.trim().toLowerCase()] ?? 9999;
-            if (ka != kb) return ka.compareTo(kb);
-          }
-          return a.toLowerCase().compareTo(b.toLowerCase());
-        });
-      for (final k in keys) {
-        final kReport = ProductionAnalytics.analyze(byKhata[k]!, sampleMode: config.sampleMode);
-        final kRows = prepareRows(config.machineWiseOperators ? kReport.machineOperatorRanks : kReport.operatorRanks);
-        if (kRows.isEmpty) continue;
-        bodyWidgets.add(buildRankingTable(kRows, sectionTitle: 'KHATA: $k'));
-        bodyWidgets.add(pw.SizedBox(height: 10));
-      }
-    } else if (allRows.isNotEmpty) {
-      bodyWidgets.add(buildRankingTable(allRows));
-    }
+    final bodyWidgets = <pw.Widget>[
+      for (final s in sections) ...[
+        buildRankingTable(s.rows, sectionTitle: s.title),
+        pw.SizedBox(height: 10),
+      ],
+    ];
 
     doc.addPage(
       pw.MultiPage(
@@ -738,7 +741,7 @@ abstract final class ProductionPdfBuilder {
         alignment: align,
         padding: const pw.EdgeInsets.symmetric(horizontal: 2.2, vertical: 2.2),
         child: pw.Text(
-          t,
+          pdfSafeText(t),
           style: pw.TextStyle(
             fontSize: 6.1,
             color: color ?? PdfColors.black,
