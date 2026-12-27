@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -15,6 +16,7 @@ import '../../core/widgets/shortcut_badge.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 import 'production_entry_dialog.dart';
+import 'widgets/matrix_alert_banner.dart';
 import 'widgets/matrix_slot.dart';
 import 'widgets/matrix_slot_row.dart';
 
@@ -44,6 +46,8 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   String _entriesSignature = '';
   String? _conflictMessage;
   ProductionEntry? _conflictEntry;
+  EntryMatchResult? _matchAlert;
+  Timer? _matchDebounce;
   String? _highlightedSlotKey;
 
   @override
@@ -81,6 +85,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
 
   @override
   void dispose() {
+    _matchDebounce?.cancel();
     for (final s in _slots) {
       s.dispose();
     }
@@ -124,6 +129,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     void onFocus() {
       if (slot.focusNodes.any((f) => f.hasFocus) || slot.saveFocusNode.hasFocus) {
         _focusedSlot.value = slot;
+        if (!slot.isLocked) _scheduleLiveMatch(slot, state);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           ScrollHelper.ensureContextVisible(slot.rowKey.currentContext);
         });
@@ -142,9 +148,12 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       if (slot.suppressListeners) return;
       slot.recalc(state);
       _totalsTick.value++;
+      _scheduleLiveMatch(slot, state);
     }
 
     slot.stitchCtrl.addListener(touch);
+    slot.frameCtrl.addListener(touch);
+    slot.tBreakCtrl.addListener(touch);
     slot.meterCtrl.addListener(touch);
     slot.headsCtrl.addListener(touch);
     slot.rateCtrl.addListener(touch);
@@ -280,17 +289,22 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
           return false;
         }
       }
-      if (stitch > 0) {
+      if (stitch > 0 || slot.frameCtrl.text.trim().isNotEmpty) {
         final dupWork = state.findDuplicateWork(
           excludeId: slot.saved?.id,
           threadBreak: tBreak,
           totalStitch: stitch,
           frame: slot.frameCtrl.text.trim(),
+          designNo: designNo,
           isSample: slot.isSample,
         );
         if (dupWork != null) {
-          final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, dupWork);
-          _reportConflict(msg, dupWork, showFeedback: showFeedback);
+          final msg = AppStrings.formatDuplicateMatch(
+            AppStrings.errDuplicateWork,
+            dupWork.entry,
+            matchedFields: dupWork.matchedFields,
+          );
+          _reportConflict(msg, dupWork.entry, showFeedback: showFeedback);
           batchErrors?.add(msg);
           return false;
         }
@@ -329,10 +343,11 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       if (_swapSource == slot) {
         setState(() => _swapSource = null);
       }
-      if (_conflictMessage != null || _highlightedSlotKey != null) {
+      if (_conflictMessage != null || _matchAlert != null || _highlightedSlotKey != null) {
         setState(() {
           _conflictMessage = null;
           _conflictEntry = null;
+          _matchAlert = null;
           _highlightedSlotKey = null;
         });
       }
@@ -376,6 +391,24 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       target ??= currentVisible.where((s) => !s.isLocked).firstOrNull;
       if (target != null) {
         target.focusNodes[target.firstEnabledCol()].requestFocus();
+      }
+    });
+  }
+
+  void _scheduleLiveMatch(MatrixSlot slot, ProductionState state) {
+    _matchDebounce?.cancel();
+    _matchDebounce = Timer(const Duration(milliseconds: 120), () {
+      if (!mounted) return;
+      final hit = evaluateBatchSlotMatch(
+        slot: slot,
+        allSlots: _slots,
+        selectedDate: _selectedDate,
+        state: state,
+      );
+      if (hit?.entry.slotKey != _matchAlert?.entry.slotKey ||
+          hit?.matchedFields.join(',') != _matchAlert?.matchedFields.join(',') ||
+          hit?.isUnsaved != _matchAlert?.isUnsaved) {
+        setState(() => _matchAlert = hit);
       }
     });
   }
@@ -842,48 +875,33 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
               ),
             ),
             if (_conflictMessage != null)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: AppTheme.dangerRed.withValues(alpha: 0.14),
-                  border: Border(bottom: BorderSide(color: AppTheme.dangerRed.withValues(alpha: 0.55))),
+              MatrixAlertBanner(
+                prefs: prefs,
+                message: _conflictMessage!,
+                isError: true,
+                actionLabel: _conflictEntry != null
+                    ? (_conflictEntry!.isSample ? 'Inspect Match' : 'Locate Row')
+                    : null,
+                onAction: _conflictEntry != null ? () => _jumpToEntry(_conflictEntry!) : null,
+                onDismiss: () => setState(() {
+                  _conflictMessage = null;
+                  _conflictEntry = null;
+                  _highlightedSlotKey = null;
+                }),
+              )
+            else if (_matchAlert != null)
+              MatrixAlertBanner(
+                prefs: prefs,
+                message: AppStrings.formatDuplicateMatch(
+                  _matchAlert!.isHardDuplicate ? 'Duplicate Work Alert' : 'Match Alert',
+                  _matchAlert!.entry,
+                  matchedFields: _matchAlert!.matchedFields,
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.error_outline_rounded, color: AppTheme.dangerRed, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: SelectionArea(
-                        child: Text(
-                          _conflictMessage!,
-                          style: TextStyle(
-                            fontSize: AppTheme.scaled(12, prefs),
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.textPrimary(context, prefs),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (_conflictEntry != null)
-                      TextButton.icon(
-                        onPressed: () => _jumpToEntry(_conflictEntry!),
-                        icon: const Icon(Icons.my_location_rounded, size: 15),
-                        label: Text(_conflictEntry!.isSample ? 'Inspect Match' : 'Locate Row'),
-                      ),
-                    IconButton(
-                      tooltip: 'Dismiss',
-                      icon: const Icon(Icons.close_rounded, size: 16),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                      onPressed: () => setState(() {
-                        _conflictMessage = null;
-                        _conflictEntry = null;
-                        _highlightedSlotKey = null;
-                      }),
-                    ),
-                  ],
-                ),
+                isError: _matchAlert!.isHardDuplicate,
+                badgeLabel: _matchAlert!.scopeLabel,
+                actionLabel: _matchAlert!.entry.isSample ? 'Inspect Match' : 'Locate Row',
+                onAction: () => _jumpToEntry(_matchAlert!.entry),
+                onDismiss: () => setState(() => _matchAlert = null),
               ),
             Expanded(
               child: ListView(

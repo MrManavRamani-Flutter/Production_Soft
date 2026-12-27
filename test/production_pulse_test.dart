@@ -1936,5 +1936,147 @@ void main() {
     await tester.pumpAndSettle();
     expect(buildCalls, 2);
   });
+
+  test('ProductionState findBestFieldMatch prioritizes Same Machine -> Same Khata -> Cross-Khata and findDuplicateWork catches Stitch/Frame/TBreak/Design combos', () async {
+    final state = ProductionState();
+    await state.initialize();
+    final d = DateTime(2031, 1, 5);
+
+    await state.saveKhata(const KhataAccount(name: 'Beads', displayOrder: 1));
+    await state.saveKhata(const KhataAccount(name: '400', displayOrder: 2));
+    await state.saveMachine(const MachineUnit(machineNo: 'M-01', name: 'M-01', khataName: 'Beads'));
+    await state.saveMachine(const MachineUnit(machineNo: 'M-02', name: 'M-02', khataName: 'Beads'));
+    await state.saveMachine(const MachineUnit(machineNo: 'M-01', name: 'M-01', khataName: '400'));
+
+    await state.saveEntry(ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: '400',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'OP_CROSS',
+      frame: 'F99',
+      threadBreakCount: 7,
+      totalStitch: 412345,
+      designNo: 'D-777',
+      heads: 28,
+      rate: 1.5,
+    ));
+    await state.saveEntry(ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: 'Beads',
+      machineNo: 'M-02',
+      shift: AppStrings.shiftDay,
+      operatorName: 'OP_KHATA',
+      frame: 'F55',
+      threadBreakCount: 5,
+      totalStitch: 512345,
+      designNo: 'D-777',
+      heads: 23,
+      rate: 1.25,
+    ));
+    await state.saveEntry(ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'OP_MACH',
+      frame: 'F11',
+      threadBreakCount: 3,
+      totalStitch: 612345,
+      designNo: 'D-777',
+      heads: 23,
+      rate: 1.25,
+    ));
+
+    // When Design matches across all 3 entries, Same Machine (Beads M-01) wins
+    final dMatch = state.findBestFieldMatch(
+      khata: 'Beads',
+      machineNo: 'M-01',
+      frame: '',
+      threadBreak: 0,
+      totalStitch: 0,
+      designNo: 'D-777',
+    );
+    expect(dMatch, isNotNull);
+    expect(dMatch!.sameMachine, isTrue);
+    expect(dMatch.entry.machineNo, 'M-01');
+    expect(dMatch.matchedFields, contains('Design'));
+
+    // Stitch + Design triggers hard duplicate block with matchedFields
+    final dupStitchDesign = state.findDuplicateWork(
+      threadBreak: 0,
+      totalStitch: 612345,
+      frame: '',
+      designNo: 'D-777',
+    );
+    expect(dupStitchDesign, isNotNull);
+    expect(dupStitchDesign!.matchedFields, containsAll(['Stitch', 'Design']));
+
+    // Frame + T.Break (>0) + Design triggers hard duplicate block even without Stitch
+    final dupNonStitch = state.findDuplicateWork(
+      threadBreak: 7,
+      totalStitch: 0,
+      frame: 'F99',
+      designNo: 'D-777',
+    );
+    expect(dupNonStitch, isNotNull);
+    expect(dupNonStitch!.matchedFields, containsAll(['Frame', 'T.Break', 'Design']));
+  });
+
+  testWidgets('BatchMatrixScreen shows live Match Alert for Stitch/Frame/T.Break/Design & unsaved siblings', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    await tester.runAsync(() => state.initialize());
+    final day1 = DateTime(2031, 2, 10);
+    final day2 = DateTime(2031, 2, 11);
+
+    final sortedKhatas = state.activeKhatas.toList()..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    final firstKhata = sortedKhatas.first.name;
+    final firstMachine = state.machinesForKhata(firstKhata).first.machineNo;
+
+    await tester.runAsync(() => state.saveEntry(ProductionEntry(
+          date: day1,
+          createdAt: day1,
+          khataName: firstKhata,
+          machineNo: firstMachine,
+          shift: AppStrings.shiftDay,
+          operatorName: 'RAJU',
+          frame: 'F42',
+          threadBreakCount: 4,
+          totalStitch: 389999,
+          designNo: 'D-999',
+          heads: 23,
+          rate: 1.25,
+        )));
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ProductionState>.value(
+        value: state,
+        child: MaterialApp(home: BatchMatrixScreen(initialDate: day2)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fields = find.descendant(of: find.byType(ListView).first, matching: find.byType(TextField));
+    // Row 0: enter Stitch matching day1 Same Machine -> live alert must appear
+    await tester.enterText(fields.at(3), '389999');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Same Machine ($firstKhata • $firstMachine)'), findsOneWidget);
+    expect(find.textContaining('[Matched: Stitch]'), findsOneWidget);
+
+    // Also match Design -> upgrades live alert to Duplicate Work Alert [Matched: Stitch, Design]
+    await tester.enterText(fields.at(4), 'D-999');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Duplicate Work Alert'), findsOneWidget);
+    expect(find.textContaining('Stitch, Design'), findsAtLeastNWidgets(1));
+  });
 }
 

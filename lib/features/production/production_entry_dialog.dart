@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -15,6 +16,7 @@ import '../../core/widgets/shortcut_badge.dart';
 import '../../core/widgets/time_colon_formatter.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
+import 'widgets/matrix_alert_banner.dart';
 
 /// Full-featured Add/Edit Production Entry dialog with live calculation preview and duplicate guards.
 class ProductionEntryDialog extends StatefulWidget {
@@ -50,6 +52,8 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
 
   String? _inlineError;
   ProductionEntry? _conflictMatch;
+  EntryMatchResult? _matchAlert;
+  Timer? _matchDebounce;
   bool _isSaving = false;
   late final TextEditingController _operatorCtrl;
   late final TextEditingController _frameCtrl;
@@ -112,10 +116,41 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     _headsCtrl = TextEditingController(text: e != null ? '${e.heads}' : '');
     _rateCtrl = TextEditingController(text: e != null ? CalculationEngine.formatRate(e.rate) : '');
     _notesCtrl = TextEditingController(text: e?.notes ?? '');
+
+    void schedule() => _scheduleLiveMatch(state);
+    _frameCtrl.addListener(schedule);
+    _tBreakCtrl.addListener(schedule);
+    _stitchCtrl.addListener(schedule);
+    _designCtrl.addListener(schedule);
+  }
+
+  void _scheduleLiveMatch(ProductionState state) {
+    _matchDebounce?.cancel();
+    _matchDebounce = Timer(const Duration(milliseconds: 120), () {
+      if (!mounted) return;
+      final stitch = _isBreakdown || _isMeter ? 0 : (int.tryParse(_stitchCtrl.text.trim()) ?? 0);
+      final tBreak = _isBreakdown ? 0 : (int.tryParse(_tBreakCtrl.text.trim()) ?? 0);
+      final hit = state.findBestFieldMatch(
+        excludeId: widget.existing?.id,
+        khata: _khata,
+        machineNo: _machineNo,
+        frame: _frameCtrl.text.trim(),
+        threadBreak: tBreak,
+        totalStitch: stitch,
+        designNo: _designCtrl.text.trim(),
+        isSample: _isSample,
+        isBreakdown: _isBreakdown,
+      );
+      if (hit?.entry.id != _matchAlert?.entry.id ||
+          hit?.matchedFields.join(',') != _matchAlert?.matchedFields.join(',')) {
+        setState(() => _matchAlert = hit);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _matchDebounce?.cancel();
     _operatorCtrl.dispose();
     _operatorFocus.dispose();
     _frameCtrl.dispose();
@@ -235,13 +270,18 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         threadBreak: tBreak,
         totalStitch: stitch,
         frame: _frameCtrl.text.trim(),
+        designNo: _designCtrl.text.trim(),
         isSample: _isSample,
       );
       if (dupWork != null) {
-        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, dupWork);
+        final msg = AppStrings.formatDuplicateMatch(
+          AppStrings.errDuplicateWork,
+          dupWork.entry,
+          matchedFields: dupWork.matchedFields,
+        );
         setState(() {
           _inlineError = msg;
-          _conflictMatch = dupWork;
+          _conflictMatch = dupWork.entry;
         });
         AppSnackBar.showError(context, message: msg);
         return;
@@ -657,46 +697,45 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
               ),
               const SizedBox(height: 10),
               if (_inlineError != null) ...[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.dangerRed.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(prefs.borderRadius),
-                    border: Border.all(color: AppTheme.dangerRed.withValues(alpha: 0.6)),
+                MatrixAlertBanner(
+                  prefs: prefs,
+                  message: _inlineError!,
+                  isError: true,
+                  actionLabel: (_conflictMatch != null && widget.existing?.id != _conflictMatch!.id) ? 'Open Match' : null,
+                  onAction: (_conflictMatch != null && widget.existing?.id != _conflictMatch!.id)
+                      ? () {
+                          final match = _conflictMatch!;
+                          final navigator = Navigator.of(context);
+                          navigator.pop(false);
+                          showDialog<void>(
+                            context: navigator.context,
+                            builder: (_) => ProductionEntryDialog(existing: match),
+                          );
+                        }
+                      : null,
+                ),
+                const SizedBox(height: 10),
+              ] else if (_matchAlert != null && widget.existing?.id != _matchAlert!.entry.id) ...[
+                MatrixAlertBanner(
+                  prefs: prefs,
+                  message: AppStrings.formatDuplicateMatch(
+                    _matchAlert!.isHardDuplicate ? 'Duplicate Work Alert' : 'Match Alert',
+                    _matchAlert!.entry,
+                    matchedFields: _matchAlert!.matchedFields,
                   ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.error_outline_rounded, color: AppTheme.dangerRed, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: SelectionArea(
-                          child: Text(
-                            _inlineError!,
-                            style: TextStyle(
-                              fontSize: AppTheme.scaled(12, prefs),
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textPrimary(context, prefs),
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_conflictMatch != null && widget.existing?.id != _conflictMatch!.id)
-                        TextButton.icon(
-                          onPressed: () {
-                            final match = _conflictMatch!;
-                            final navigator = Navigator.of(context);
-                            navigator.pop(false);
-                            showDialog<void>(
-                              context: navigator.context,
-                              builder: (_) => ProductionEntryDialog(existing: match),
-                            );
-                          },
-                          icon: const Icon(Icons.open_in_new_rounded, size: 14),
-                          label: const Text('Open Match'),
-                        ),
-                    ],
-                  ),
+                  isError: _matchAlert!.isHardDuplicate,
+                  badgeLabel: _matchAlert!.scopeLabel,
+                  actionLabel: 'Open Match',
+                  onAction: () {
+                    final match = _matchAlert!.entry;
+                    final navigator = Navigator.of(context);
+                    navigator.pop(false);
+                    showDialog<void>(
+                      context: navigator.context,
+                      builder: (_) => ProductionEntryDialog(existing: match),
+                    );
+                  },
+                  onDismiss: () => setState(() => _matchAlert = null),
                 ),
                 const SizedBox(height: 10),
               ],

@@ -83,10 +83,14 @@ abstract final class AppStrings {
   static const String errDuplicateOpDesign =
       'Duplicate entry: Same Date + Shift + Operator + Design No.';
   static const String errDuplicateWork =
-      'Same Thread Break, Total Stitch & Frame already exists!';
+      'Duplicate work: Matching Stitch / Frame / T.Break / Design already exists!';
 
   /// Formats a human-readable conflict description naming the exact matching entry.
-  static String formatDuplicateMatch(String headline, ProductionEntry match) {
+  static String formatDuplicateMatch(
+    String headline,
+    ProductionEntry match, {
+    List<String> matchedFields = const [],
+  }) {
     final dateStr = DateParseUtils.formatDmy(match.date);
     final qty = match.isBreakdown
         ? 'OFF'
@@ -102,7 +106,8 @@ abstract final class AppStrings {
       qty,
       if (match.isSample) '[SAMPLE]',
     ];
-    return '$headline — Matched in: ${parts.join(' | ')}';
+    final fieldsPart = matchedFields.isEmpty ? '' : ' [Matched: ${matchedFields.join(', ')}]';
+    return '$headline$fieldsPart — Matched in: ${parts.join(' | ')}';
   }
 
   // Success & Info Messages

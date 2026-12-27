@@ -43,7 +43,7 @@ class _MastersScreenState extends State<MastersScreen> {
   ProductionAnalyticsReport? _cachedOpReport;
 
   ProductionAnalyticsReport _getOperatorReport(ProductionState state) {
-    final sig = '${identityHashCode(state.entries)}|${identityHashCode(state.operators)}|${state.entries.length}|${state.operators.length}';
+    final sig = '${state.revision}|${state.operators.length}';
     if (_cachedOpReport != null && _cachedOpReportSig == sig) return _cachedOpReport!;
     _cachedOpReportSig = sig;
     _cachedOpReport = ProductionAnalytics.analyze(

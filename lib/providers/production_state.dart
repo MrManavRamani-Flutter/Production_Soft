@@ -9,6 +9,40 @@ import '../models/machine_unit.dart';
 import '../models/operator_profile.dart';
 import '../models/production_entry.dart';
 
+/// Result of a live field-match or duplicate check during production entry.
+class EntryMatchResult {
+  final ProductionEntry entry;
+  final List<String> matchedFields;
+  final bool sameKhata;
+  final bool sameMachine;
+  final bool isHardDuplicate;
+  final bool isUnsaved;
+
+  const EntryMatchResult({
+    required this.entry,
+    required this.matchedFields,
+    required this.sameKhata,
+    required this.sameMachine,
+    required this.isHardDuplicate,
+    this.isUnsaved = false,
+  });
+
+  String get scopeLabel {
+    if (isUnsaved) {
+      return sameMachine
+          ? 'Unsaved • Same Machine (${entry.khataName} • ${entry.machineNo})'
+          : sameKhata
+              ? 'Unsaved • Same Khata (${entry.khataName} • ${entry.machineNo})'
+              : 'Unsaved Row (${entry.khataName} • ${entry.machineNo})';
+    }
+    return sameMachine
+        ? 'Same Machine (${entry.khataName} • ${entry.machineNo})'
+        : sameKhata
+            ? 'Same Khata (${entry.khataName})'
+            : 'Cross-Khata (${entry.khataName} • ${entry.machineNo})';
+  }
+}
+
 /// Central reactive state provider for Production Pulse.
 class ProductionState extends ChangeNotifier {
   final AppDatabase _db;
@@ -24,6 +58,15 @@ class ProductionState extends ChangeNotifier {
   List<Map<String, dynamic>> _trash = [];
   AppPreferences _prefs = const AppPreferences();
   int _revision = 0;
+
+  final Map<String, ProductionEntry> _slotIndex = {};
+  final Map<String, List<ProductionEntry>> _opDesignIndex = {};
+  final Map<String, List<ProductionEntry>> _entriesByKhataMachine = {};
+  final Map<String, List<ProductionEntry>> _entriesByKhata = {};
+  final Map<int, List<ProductionEntry>> _entriesByStitch = {};
+  final Map<String, List<ProductionEntry>> _entriesByDesign = {};
+  final Map<String, List<ProductionEntry>> _entriesByFrame = {};
+  final Map<int, List<ProductionEntry>> _entriesByTBreak = {};
 
   bool get isReady => _isReady;
   int get revision => _revision;
@@ -52,8 +95,54 @@ class ProductionState extends ChangeNotifier {
     _entries = await _db.getProductionEntries();
     _trash = await _db.getTrashItems();
     _prefs = await _db.getPreferences();
+    _rebuildIndexes();
     _revision++;
     notifyListeners();
+  }
+
+  void _rebuildIndexes() {
+    _slotIndex.clear();
+    _opDesignIndex.clear();
+    _entriesByKhataMachine.clear();
+    _entriesByKhata.clear();
+    _entriesByStitch.clear();
+    _entriesByDesign.clear();
+    _entriesByFrame.clear();
+    _entriesByTBreak.clear();
+
+    for (final e in _entries) {
+      final kLow = e.khataName.trim().toLowerCase();
+      final mUp = e.machineNo.trim().toUpperCase();
+      _entriesByKhata.putIfAbsent(kLow, () => []).add(e);
+      _entriesByKhataMachine.putIfAbsent('$kLow|$mUp', () => []).add(e);
+
+      if (!e.isSample) {
+        _slotIndex.putIfAbsent(e.slotKey, () => e);
+      }
+
+      final op = e.operatorName.trim().toLowerCase();
+      final dno = e.designNo.trim().toLowerCase();
+      if (op.isNotEmpty && op != 'none' && dno.isNotEmpty) {
+        final opKey = '${DateParseUtils.formatIso(e.date)}|${e.shift.trim().toLowerCase()}|$op|$dno|${e.isSample}';
+        _opDesignIndex.putIfAbsent(opKey, () => []).add(e);
+      }
+
+      if (!e.isBreakdown) {
+        if (e.totalStitch > 0) {
+          _entriesByStitch.putIfAbsent(e.totalStitch, () => []).add(e);
+        }
+        if (dno.isNotEmpty) {
+          _entriesByDesign.putIfAbsent(dno, () => []).add(e);
+        }
+        final frm = e.frame.trim().toLowerCase();
+        if (frm.isNotEmpty) {
+          _entriesByFrame.putIfAbsent(frm, () => []).add(e);
+        }
+        if (e.threadBreakCount > 0) {
+          _entriesByTBreak.putIfAbsent(e.threadBreakCount, () => []).add(e);
+        }
+      }
+    }
   }
 
   List<MachineUnit> machinesForKhata(String khata) {
@@ -113,13 +202,14 @@ class ProductionState extends ChangeNotifier {
             .firstOrNull;
 
     T? findMetric<T>(
+      List<ProductionEntry> pool,
       bool Function(ProductionEntry e) scope,
       T? Function(ProductionEntry e) selector, {
       required bool strictDate,
     }) {
       for (final nonBreakdownOnly in [true, false]) {
         for (final matchSampleOnly in [true, false]) {
-          for (final e in _entries) {
+          for (final e in pool) {
             if (nonBreakdownOnly && e.isBreakdown) continue;
             if (matchSampleOnly && e.isSample != isSample) continue;
             if (strictDate && cutoff != null && DateParseUtils.dateOnly(e.date).isAfter(cutoff)) continue;
@@ -135,36 +225,35 @@ class ProductionState extends ChangeNotifier {
     int? headsOf(ProductionEntry e) => e.heads > 0 ? e.heads : null;
     double? rateOf(ProductionEntry e) => e.rate > 0 ? e.rate : null;
 
-    bool sameKhataMachineShift(ProductionEntry e) =>
-        e.khataName.trim().toLowerCase() == kTarget &&
-        e.machineNo.trim().toUpperCase() == mTarget &&
-        e.shift.trim().toLowerCase() == sTarget;
+    final kmPool = _entriesByKhataMachine['$kTarget|$mTarget'] ?? const [];
+    final kPool = _entriesByKhata[kTarget] ?? const [];
 
-    bool sameKhataMachine(ProductionEntry e) =>
-        e.khataName.trim().toLowerCase() == kTarget &&
-        e.machineNo.trim().toUpperCase() == mTarget;
+    bool sameKhataMachineShift(ProductionEntry e) => e.shift.trim().toLowerCase() == sTarget;
+    bool sameKhataMachine(ProductionEntry e) => true;
+    bool sameKhataShift(ProductionEntry e) => e.shift.trim().toLowerCase() == sTarget;
+    bool sameKhata(ProductionEntry e) => true;
 
-    bool sameKhataShift(ProductionEntry e) =>
-        e.khataName.trim().toLowerCase() == kTarget &&
-        e.shift.trim().toLowerCase() == sTarget;
-
-    bool sameKhata(ProductionEntry e) => e.khataName.trim().toLowerCase() == kTarget;
-
-    T? searchWithCutoff<T>(List<bool Function(ProductionEntry e)> scopes, T? Function(ProductionEntry e) selector) {
+    T? searchWithCutoff<T>(
+      List<(List<ProductionEntry>, bool Function(ProductionEntry e))> scopes,
+      T? Function(ProductionEntry e) selector,
+    ) {
       for (final strict in [if (cutoff != null) true, false]) {
         for (final s in scopes) {
-          final found = findMetric(s, selector, strictDate: strict);
+          final found = findMetric(s.$1, s.$2, selector, strictDate: strict);
           if (found != null) return found;
         }
       }
       return null;
     }
 
-    final resolvedHeads = searchWithCutoff([sameKhataMachineShift, sameKhataMachine], headsOf) ??
+    final resolvedHeads = searchWithCutoff([(kmPool, sameKhataMachineShift), (kmPool, sameKhataMachine)], headsOf) ??
         machineObj?.headCapacity ??
         _prefs.defaultHeads;
 
-    final resolvedRate = searchWithCutoff([sameKhataMachineShift, sameKhataMachine, sameKhataShift, sameKhata], rateOf) ??
+    final resolvedRate = searchWithCutoff(
+          [(kmPool, sameKhataMachineShift), (kmPool, sameKhataMachine), (kPool, sameKhataShift), (kPool, sameKhata)],
+          rateOf,
+        ) ??
         _prefs.defaultRate;
 
     return (heads: resolvedHeads, rate: resolvedRate);
@@ -183,31 +272,24 @@ class ProductionState extends ChangeNotifier {
     final mTarget = machineNo.trim().toUpperCase();
     final sTarget = shift?.trim().toLowerCase();
 
+    final kPool = _entriesByKhata[kTarget] ?? const [];
+    final kmPool = _entriesByKhataMachine['$kTarget|$mTarget'] ?? const [];
+
     if (sTarget != null && sTarget.isNotEmpty) {
-      for (final e in _entries) {
-        if (e.designNo.trim().toLowerCase() == d &&
-            e.khataName.trim().toLowerCase() == kTarget &&
-            e.machineNo.trim().toUpperCase() == mTarget &&
-            e.shift.trim().toLowerCase() == sTarget) {
+      for (final e in kmPool) {
+        if (e.designNo.trim().toLowerCase() == d && e.shift.trim().toLowerCase() == sTarget) {
           return e;
         }
       }
     }
-    for (final e in _entries) {
-      if (e.designNo.trim().toLowerCase() == d &&
-          e.khataName.trim().toLowerCase() == kTarget &&
-          e.machineNo.trim().toUpperCase() == mTarget) {
-        return e;
-      }
-    }
-    for (final e in _entries) {
-      if (e.designNo.trim().toLowerCase() == d &&
-          e.khataName.trim().toLowerCase() == kTarget) {
-        return e;
-      }
-    }
-    for (final e in _entries) {
+    for (final e in kmPool) {
       if (e.designNo.trim().toLowerCase() == d) return e;
+    }
+    for (final e in kPool) {
+      if (e.designNo.trim().toLowerCase() == d) return e;
+    }
+    for (final e in (_entriesByDesign[d] ?? const [])) {
+      return e;
     }
     return null;
   }
@@ -223,10 +305,8 @@ class ProductionState extends ChangeNotifier {
     if (isSample) return null;
     final key =
         '${DateParseUtils.formatIso(date)}|${khata.trim().toLowerCase()}|${machineNo.trim().toUpperCase()}|${shift.trim().toLowerCase()}';
-    for (final e in _entries) {
-      if (e.id == excludeId || e.isSample) continue;
-      if (e.slotKey == key) return e;
-    }
+    final hit = _slotIndex[key];
+    if (hit != null && hit.id != excludeId) return hit;
     return null;
   }
 
@@ -241,36 +321,117 @@ class ProductionState extends ChangeNotifier {
     final op = operatorName.trim().toLowerCase();
     final dno = designNo.trim().toLowerCase();
     if (op.isEmpty || op == 'none' || dno.isEmpty) return null;
-    for (final e in _entries) {
-      if (e.id == excludeId || e.isSample != isSample) continue;
-      if (DateParseUtils.isSameDay(e.date, date) &&
-          e.shift.trim().toLowerCase() == shift.trim().toLowerCase() &&
-          e.operatorName.trim().toLowerCase() == op &&
-          e.designNo.trim().toLowerCase() == dno) {
-        return e;
+    final key = '${DateParseUtils.formatIso(date)}|${shift.trim().toLowerCase()}|$op|$dno|$isSample';
+    for (final e in (_opDesignIndex[key] ?? const [])) {
+      if (e.id != excludeId) return e;
+    }
+    return null;
+  }
+
+  /// Checks whether the candidate matches existing work strongly enough to block save
+  /// (Stitch + Frame/T.Break(>0)/Design, or Frame + T.Break(>0) + Design) and returns matched fields.
+  ({ProductionEntry entry, List<String> matchedFields})? findDuplicateWork({
+    int? excludeId,
+    required int threadBreak,
+    required int totalStitch,
+    required String frame,
+    String designNo = '',
+    bool isSample = false,
+  }) {
+    final f = frame.trim().toLowerCase();
+    final dno = designNo.trim().toLowerCase();
+    final candidates = <ProductionEntry>{};
+    if (totalStitch > 0) {
+      candidates.addAll(_entriesByStitch[totalStitch] ?? const []);
+    }
+    if (f.isNotEmpty && threadBreak > 0 && dno.isNotEmpty) {
+      candidates.addAll(_entriesByDesign[dno] ?? const []);
+    }
+    for (final e in candidates) {
+      if (e.id == excludeId || e.isBreakdown || e.isSample != isSample) continue;
+      final stitchHit = totalStitch > 0 && e.totalStitch == totalStitch;
+      final frameHit = f.isNotEmpty && e.frame.trim().toLowerCase() == f;
+      final tbPosHit = threadBreak > 0 && e.threadBreakCount == threadBreak;
+      final designHit = dno.isNotEmpty && e.designNo.trim().toLowerCase() == dno;
+      final hardStitchCombo = stitchHit && (frameHit || tbPosHit || designHit);
+      final hardNonStitchCombo = frameHit && tbPosHit && designHit;
+      if (hardStitchCombo || hardNonStitchCombo) {
+        final fields = <String>[
+          if (stitchHit) 'Stitch',
+          if (frameHit) 'Frame',
+          if (tbPosHit || (e.threadBreakCount == threadBreak && frameHit && stitchHit)) 'T.Break',
+          if (designHit) 'Design',
+        ];
+        return (entry: e, matchedFields: fields);
       }
     }
     return null;
   }
 
-  ProductionEntry? findDuplicateWork({
+  /// Finds the strongest live field match across `{Stitch, Frame, T.Break, Design}`,
+  /// prioritizing Same Machine -> Same Khata -> Cross-Khata via O(1) hash indexes.
+  EntryMatchResult? findBestFieldMatch({
     int? excludeId,
+    required String khata,
+    required String machineNo,
+    required String frame,
     required int threadBreak,
     required int totalStitch,
-    required String frame,
+    required String designNo,
     bool isSample = false,
+    bool isBreakdown = false,
   }) {
-    final f = frame.trim().toLowerCase();
-    if (totalStitch <= 0 || f.isEmpty) return null;
-    for (final e in _entries) {
+    if (isBreakdown) return null;
+    final kLow = khata.trim().toLowerCase();
+    final mUp = machineNo.trim().toUpperCase();
+    final fLow = frame.trim().toLowerCase();
+    final dLow = designNo.trim().toLowerCase();
+
+    final pool = <ProductionEntry>{};
+    if (totalStitch > 0) pool.addAll(_entriesByStitch[totalStitch] ?? const []);
+    if (fLow.isNotEmpty) pool.addAll(_entriesByFrame[fLow] ?? const []);
+    if (dLow.isNotEmpty) pool.addAll(_entriesByDesign[dLow] ?? const []);
+    if (threadBreak > 0) pool.addAll(_entriesByTBreak[threadBreak] ?? const []);
+    if (pool.isEmpty) return null;
+
+    EntryMatchResult? best;
+    int bestScore = -1;
+
+    for (final e in pool) {
       if (e.id == excludeId || e.isBreakdown || e.isSample != isSample) continue;
-      if (e.threadBreakCount == threadBreak &&
-          e.totalStitch == totalStitch &&
-          e.frame.trim().toLowerCase() == f) {
-        return e;
+      final stitchHit = totalStitch > 0 && e.totalStitch == totalStitch;
+      final frameHit = fLow.isNotEmpty && e.frame.trim().toLowerCase() == fLow;
+      final tbPosHit = threadBreak > 0 && e.threadBreakCount == threadBreak;
+      final designHit = dLow.isNotEmpty && e.designNo.trim().toLowerCase() == dLow;
+      if (!stitchHit && !frameHit && !tbPosHit && !designHit) continue;
+
+      final sameKhata = e.khataName.trim().toLowerCase() == kLow;
+      final sameMachine = sameKhata && e.machineNo.trim().toUpperCase() == mUp;
+      final fields = <String>[
+        if (stitchHit) 'Stitch',
+        if (frameHit) 'Frame',
+        if (tbPosHit || (e.threadBreakCount == threadBreak && (stitchHit || frameHit || designHit))) 'T.Break',
+        if (designHit) 'Design',
+      ];
+      final isHard = (stitchHit && (frameHit || tbPosHit || designHit)) || (frameHit && tbPosHit && designHit);
+      final score = (sameMachine ? 40 : (sameKhata ? 20 : 0)) +
+          (stitchHit ? 35 : 0) +
+          (frameHit ? 15 : 0) +
+          (designHit ? 15 : 0) +
+          (tbPosHit ? 12 : 0) +
+          fields.length * 5;
+      if (score > bestScore) {
+        bestScore = score;
+        best = EntryMatchResult(
+          entry: e,
+          matchedFields: fields,
+          sameKhata: sameKhata,
+          sameMachine: sameMachine,
+          isHardDuplicate: isHard,
+        );
       }
     }
-    return null;
+    return best;
   }
 
   Future<void> saveEntry(ProductionEntry draft) async {

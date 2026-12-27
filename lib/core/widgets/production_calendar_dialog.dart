@@ -30,6 +30,8 @@ class ProductionCalendarDialog extends StatefulWidget {
 class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
   late DateTime _month;
   late DateTime _selected;
+  String _cachedCountsSig = '';
+  Map<String, Set<String>> _cachedCountsByDay = const {};
 
   @override
   void initState() {
@@ -49,16 +51,25 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
     final multiplier = widget.shiftFilter == 'All' ? 2 : 1;
     final expectedPerDay = activeMachines.length * multiplier;
 
-    // Count unique machine+shift real entries per ISO date
-    final countsByDay = <String, Set<String>>{};
-    for (final e in state.entries) {
-      if (e.isSample) continue;
-      if (widget.shiftFilter != 'All' && e.shift.toLowerCase() != widget.shiftFilter.toLowerCase()) {
-        continue;
+    // Count unique machine+shift real entries per ISO date (cached per revision & shift)
+    final countsSig = '${state.revision}|${widget.shiftFilter}';
+    final Map<String, Set<String>> countsByDay;
+    if (_cachedCountsSig == countsSig) {
+      countsByDay = _cachedCountsByDay;
+    } else {
+      final map = <String, Set<String>>{};
+      for (final e in state.entries) {
+        if (e.isSample) continue;
+        if (widget.shiftFilter != 'All' && e.shift.toLowerCase() != widget.shiftFilter.toLowerCase()) {
+          continue;
+        }
+        final key = DateParseUtils.formatIso(e.date);
+        final slotKey = '${e.khataName.toLowerCase()}|${e.machineNo.toUpperCase()}|${e.shift.toLowerCase()}';
+        map.putIfAbsent(key, () => {}).add(slotKey);
       }
-      final key = DateParseUtils.formatIso(e.date);
-      final slotKey = '${e.khataName.toLowerCase()}|${e.machineNo.toUpperCase()}|${e.shift.toLowerCase()}';
-      countsByDay.putIfAbsent(key, () => {}).add(slotKey);
+      _cachedCountsSig = countsSig;
+      _cachedCountsByDay = map;
+      countsByDay = map;
     }
 
     final daysInMonth = DateUtils.getDaysInMonth(_month.year, _month.month);
