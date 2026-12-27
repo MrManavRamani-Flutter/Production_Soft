@@ -50,6 +50,8 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   int _page = 1;
   int _rowsPerPage = 25;
   int? _selectedRowIndex;
+  String _cachedFilterSig = '';
+  List<ProductionEntry> _cachedFilteredRows = const [];
   String _cachedReportSig = '';
   ProductionAnalyticsReport? _cachedReport;
 
@@ -87,7 +89,9 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
 
   List<ProductionEntry> _filtered(ProductionState state) {
     final q = _searchCtrl.text.trim().toLowerCase();
-    return state.entries.where((e) {
+    final sig = '${state.revision}|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_perfFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|$q';
+    if (_cachedFilterSig == sig) return _cachedFilteredRows;
+    final list = state.entries.where((e) {
       if (_khataFilter != AppStrings.allKhatas && e.khataName != _khataFilter) return false;
       if (_machineFilter != AppStrings.allMachines && '${e.khataName}::${e.machineNo}' != _machineFilter) return false;
       if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
@@ -116,6 +120,9 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
       }
       return true;
     }).toList();
+    _cachedFilterSig = sig;
+    _cachedFilteredRows = list;
+    return list;
   }
 
   @override
@@ -374,19 +381,23 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                                 children: [
                                   _buildExcelHeader(context, prefs, border),
                                   Expanded(
-                                    child: ListView.builder(
-                                      controller: _tableScroll,
-                                      itemExtent: AppTheme.rowHeight(prefs),
-                                      itemCount: paged.length,
-                                      itemBuilder: (ctx, i) => _buildExcelRow(
-                                        ctx,
-                                        state,
-                                        prefs,
-                                        accent,
-                                        border,
-                                        paged[i],
-                                        startIndex + i + 1,
-                                        i,
+                                    child: RepaintBoundary(
+                                      child: ListView.builder(
+                                        controller: _tableScroll,
+                                        itemExtent: AppTheme.rowHeight(prefs),
+                                        itemCount: paged.length,
+                                        itemBuilder: (ctx, i) => RepaintBoundary(
+                                          child: _buildExcelRow(
+                                            ctx,
+                                            state,
+                                            prefs,
+                                            accent,
+                                            border,
+                                            paged[i],
+                                            startIndex + i + 1,
+                                            i,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),

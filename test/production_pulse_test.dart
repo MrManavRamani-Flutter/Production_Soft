@@ -25,6 +25,7 @@ import 'package:production_pulse/features/production/production_entry_dialog.dar
 import 'package:production_pulse/features/production/production_sheet_screen.dart';
 import 'package:production_pulse/features/rankings/rankings_screen.dart';
 import 'package:production_pulse/features/settings/settings_screen.dart';
+import 'package:production_pulse/main.dart';
 import 'package:production_pulse/models/app_preferences.dart';
 import 'package:production_pulse/models/khata_account.dart';
 import 'package:production_pulse/models/machine_unit.dart';
@@ -1840,6 +1841,62 @@ void main() {
     await tester.runAsync(() => state.saveEntry(saved.copyWith(totalStitch: 450000, finalAmount: 550.0)));
     expect(state.revision, greaterThan(revBefore));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MainShell lazy-mounts tabs, preserves BatchMatrix drafts across tab switches, and resizes cleanly', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = ProductionState();
+    final auth = AuthProvider();
+    await tester.runAsync(() async {
+      await state.initialize();
+      await auth.initialize();
+      await auth.login('admin', 'admin123');
+    });
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ProductionState>.value(value: state),
+          ChangeNotifierProvider<AuthProvider>.value(value: auth),
+        ],
+        child: const MaterialApp(home: MainShell()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Only Tab 0 (ProductionSheetScreen) is mounted initially; heavy tabs stay unmounted
+    expect(find.byType(ProductionSheetScreen), findsOneWidget);
+    expect(find.byType(BatchMatrixScreen), findsNothing);
+    expect(find.byType(PdfExportScreen), findsNothing);
+
+    // Switch to Tab 1 (BatchMatrixScreen) and enter a draft design number
+    await tester.tap(find.byIcon(Icons.grid_on_outlined));
+    await tester.pumpAndSettle();
+    expect(find.byType(BatchMatrixScreen), findsOneWidget);
+    final matrixFields = find.descendant(
+      of: find.byType(BatchMatrixScreen),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(matrixFields.at(5), 'D-FULL');
+    await tester.pump();
+
+    // Switch back to Tab 0 and simulate full-screen resize steps
+    await tester.tap(find.byIcon(Icons.table_chart_outlined));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(1600, 1000);
+    await tester.pump();
+    tester.view.physicalSize = const Size(1920, 1200);
+    await tester.pumpAndSettle();
+
+    // Switch back to BatchMatrixScreen -> draft preserved and no layout/render exception
+    await tester.tap(find.byIcon(Icons.grid_on_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('D-FULL'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -202,7 +202,12 @@ abstract final class AppTheme {
     }
   }
 
+  static String _cachedThemeSig = '';
+  static ThemeData? _cachedTheme;
+
   static ThemeData buildTheme(AppPreferences prefs) {
+    final sig = '${prefs.themeMode}|${prefs.accentColorHex}|${prefs.borderRadius}|${prefs.uiDensity}';
+    if (_cachedTheme != null && _cachedThemeSig == sig) return _cachedTheme!;
     final preset = presetFor(prefs);
     final accent = parseColor(prefs.accentColorHex, preset.defaultAccent);
     final isDark = preset.isDark;
@@ -220,7 +225,7 @@ abstract final class AppTheme {
       onSurface: preset.textPrimary,
     );
 
-    return ThemeData(
+    final theme = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: preset.scaffold,
@@ -253,5 +258,8 @@ abstract final class AppTheme {
         ),
       ),
     );
+    _cachedThemeSig = sig;
+    _cachedTheme = theme;
+    return theme;
   }
 }

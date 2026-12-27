@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
@@ -70,6 +72,37 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   Timer? _debounce;
   int _previewVersion = 0;
   String _lastExternalSig = '';
+
+  String _cachedCountSig = '';
+  List<ProductionEntry> _cachedFilteredRows = const [];
+  int _cachedEffectiveCount = 0;
+
+  ProductionState? _latestPreviewState;
+  List<ProductionEntry> _latestPreviewRows = const [];
+  PdfReportConfig? _latestPreviewCfg;
+
+  Future<Uint8List> _buildPreviewPdfBytes(PdfPageFormat _) {
+    final state = _latestPreviewState ?? context.read<ProductionState>();
+    final rows = _latestPreviewRows;
+    final cfg = _latestPreviewCfg ?? _config(_orderedKhatas(state));
+    return _reportType == 'operator_ranking'
+        ? ProductionPdfBuilder.buildOperatorRanking(
+            report: ProductionAnalytics.analyze(
+              rows,
+              knownOperators: _scopedKnownOperators(state),
+              knownOperatorMachines: _scopedOperatorMachines(state),
+              sampleMode: _sampleFilter,
+            ),
+            prefs: state.prefs,
+            config: cfg,
+            rawEntries: rows,
+          )
+        : ProductionPdfBuilder.build(
+            rows: rows,
+            prefs: state.prefs,
+            config: cfg,
+          );
+  }
 
   @override
   void initState() {
@@ -469,14 +502,29 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
 
     final orderedKhatas = _orderedKhatas(state);
     final orderedMachines = _orderedMachines(state, orderedKhatas);
-    final rows = _filtered(state);
     final cfg = _config(orderedKhatas);
 
-    final effectiveCount = _reportType == 'operator_ranking'
-        ? _countOperatorRows(state, rows, prefs)
-        : ProductionPdfBuilder.prepareProductionGroups(rows, prefs, cfg)
-            .values
-            .fold<int>(0, (s, grp) => s + grp.length);
+    final countSig =
+        '${state.revision}|$_previewVersion|$_reportType|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|${_searchCtrl.text.trim()}|$_entrySortMode|$_stitchFilter|$_amountFilter|$_rankingMode|$_machineWiseOperators|$_rankingGroupBy|$_khataWiseSeparate|$_includeAmount|${_rankingFields.join(",")}';
+    final List<ProductionEntry> rows;
+    final int effectiveCount;
+    if (_cachedCountSig == countSig) {
+      rows = _cachedFilteredRows;
+      effectiveCount = _cachedEffectiveCount;
+    } else {
+      rows = _filtered(state);
+      effectiveCount = _reportType == 'operator_ranking'
+          ? _countOperatorRows(state, rows, prefs)
+          : ProductionPdfBuilder.prepareProductionGroups(rows, prefs, cfg)
+              .values
+              .fold<int>(0, (s, grp) => s + grp.length);
+      _cachedCountSig = countSig;
+      _cachedFilteredRows = rows;
+      _cachedEffectiveCount = effectiveCount;
+    }
+    _latestPreviewState = state;
+    _latestPreviewRows = rows;
+    _latestPreviewCfg = cfg;
     final isExportEmpty = effectiveCount == 0;
     final colCfg = _activeEditingCols;
 
@@ -859,28 +907,13 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
           Expanded(
             child: PdfPreview(
               key: ValueKey('pdf_preview_$_previewVersion'),
+              maxPageWidth: 820,
               canChangeOrientation: false,
               canChangePageFormat: false,
               allowSharing: false,
               allowPrinting: true,
               useActions: true,
-              build: (_) => _reportType == 'operator_ranking'
-                  ? ProductionPdfBuilder.buildOperatorRanking(
-                      report: ProductionAnalytics.analyze(
-                        rows,
-                        knownOperators: _scopedKnownOperators(state),
-                        knownOperatorMachines: _scopedOperatorMachines(state),
-                        sampleMode: _sampleFilter,
-                      ),
-                      prefs: prefs,
-                      config: cfg,
-                      rawEntries: rows,
-                    )
-                  : ProductionPdfBuilder.build(
-                      rows: rows,
-                      prefs: prefs,
-                      config: cfg,
-                    ),
+              build: _buildPreviewPdfBytes,
             ),
           ),
         ],

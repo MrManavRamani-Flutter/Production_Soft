@@ -49,6 +49,12 @@ class _RankingsScreenState extends State<RankingsScreen> {
   bool _machineWiseOperators = false;
   String _groupBy = 'none'; // 'none' | 'khata' | 'machine'
 
+  String _cachedAnalysisSig = '';
+  List<ProductionEntry> _cachedRows = const [];
+  ProductionAnalyticsReport? _cachedReport;
+  String _cachedSortedSig = '';
+  List<OperatorAttendanceRank> _cachedSortedOps = const [];
+
   static const List<RankingColumnSpec> _operatorCols = [
     RankingColumnSpec(id: 'rank', label: 'St.#', flex: 2, centerAlign: true, locked: true),
     RankingColumnSpec(id: 'amt_rank', label: 'Amt.#', flex: 2, centerAlign: true),
@@ -396,6 +402,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
               const Divider(height: 1),
               Expanded(
                 child: PdfPreview(
+                  maxPageWidth: 820,
                   canChangeOrientation: false,
                   canChangePageFormat: false,
                   pdfFileName: 'ProductionPulse_${title.replaceAll(' ', '_')}.pdf',
@@ -483,15 +490,36 @@ class _RankingsScreenState extends State<RankingsScreen> {
       _operatorFilter = AppStrings.allOperators;
     }
 
-    final rows = _filtered(state);
-    final report = ProductionAnalytics.analyze(
-      rows,
-      knownOperators: _scopedKnownOperators(state),
-      knownOperatorMachines: _scopedOperatorMachines(state),
-      sampleMode: _sampleFilter,
-    );
-    final baseOpList = _machineWiseOperators ? report.machineOperatorRanks : report.operatorRanks;
-    final sortedOps = _applyOpFilters(baseOpList, prefs.lowStitchThreshold);
+    final q = _searchCtrl.text.trim();
+    final filterSig = '${state.revision}|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|$q';
+    final List<ProductionEntry> rows;
+    final ProductionAnalyticsReport report;
+    if (_cachedAnalysisSig == filterSig && _cachedReport != null) {
+      rows = _cachedRows;
+      report = _cachedReport!;
+    } else {
+      rows = _filtered(state);
+      report = ProductionAnalytics.analyze(
+        rows,
+        knownOperators: _scopedKnownOperators(state),
+        knownOperatorMachines: _scopedOperatorMachines(state),
+        sampleMode: _sampleFilter,
+      );
+      _cachedAnalysisSig = filterSig;
+      _cachedRows = rows;
+      _cachedReport = report;
+    }
+
+    final sortSig = '$filterSig|$_machineWiseOperators|$_calcMode|$_perfFilter|${prefs.lowStitchThreshold}';
+    final List<OperatorAttendanceRank> sortedOps;
+    if (_cachedSortedSig == sortSig) {
+      sortedOps = _cachedSortedOps;
+    } else {
+      final baseOpList = _machineWiseOperators ? report.machineOperatorRanks : report.operatorRanks;
+      sortedOps = _applyOpFilters(baseOpList, prefs.lowStitchThreshold);
+      _cachedSortedSig = sortSig;
+      _cachedSortedOps = sortedOps;
+    }
     final fmt = NumberFormat.decimalPattern('en_IN');
 
     final activeCount = switch (_tab) {

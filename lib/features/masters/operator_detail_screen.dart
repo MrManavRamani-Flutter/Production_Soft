@@ -141,6 +141,7 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                 const Divider(height: 1),
                 Expanded(
                   child: PdfPreview(
+                    maxPageWidth: 820,
                     canChangeOrientation: false,
                     canChangePageFormat: false,
                     pdfFileName: '${widget.operatorName}_Attendance.pdf',

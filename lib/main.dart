@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -51,13 +52,11 @@ class _ProductionPulseAppState extends State<ProductionPulseApp> {
       title: AppStrings.appTitle,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.buildTheme(prefs),
-      builder: (context, child) {
-        final mq = MediaQuery.of(context);
-        return MediaQuery(
-          data: mq.copyWith(textScaler: TextScaler.linear(prefs.fontScale)),
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
+      builder: (context, child) => MediaQuery.withClampedTextScaling(
+        minScaleFactor: prefs.fontScale,
+        maxScaleFactor: prefs.fontScale,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: !_booted
           ? SplashScreen(onReady: () => setState(() => _booted = true))
           : auth.isLoading
@@ -66,20 +65,31 @@ class _ProductionPulseAppState extends State<ProductionPulseApp> {
                 )
               : !auth.isAuthenticated
                   ? const LoginScreen()
-                  : const _MainShell(),
+                  : const MainShell(),
     );
   }
 }
 
-class _MainShell extends StatefulWidget {
-  const _MainShell();
+class MainShell extends StatefulWidget {
+  const MainShell({super.key});
 
   @override
-  State<_MainShell> createState() => _MainShellState();
+  State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<_MainShell> with WidgetsBindingObserver {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   int _index = 0;
+  final Set<int> _visitedTabs = {0};
+
+  static const List<Widget> _pages = [
+    ProductionSheetScreen(),
+    BatchMatrixScreen(),
+    RankingsScreen(),
+    PdfExportScreen(),
+    MastersScreen(),
+    BackupRestoreScreen(),
+    SettingsScreen(),
+  ];
 
   @override
   void initState() {
@@ -106,7 +116,12 @@ class _MainShellState extends State<_MainShell> with WidgetsBindingObserver {
   }
 
   void _selectTab(int i) {
-    if (i >= 0 && i < 7) setState(() => _index = i);
+    if (i >= 0 && i < _pages.length) {
+      setState(() {
+        _visitedTabs.add(i);
+        _index = i;
+      });
+    }
   }
 
   void _openHotkeysScreen(BuildContext context) {
@@ -246,16 +261,6 @@ class _MainShellState extends State<_MainShell> with WidgetsBindingObserver {
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
 
-    const pages = [
-      ProductionSheetScreen(),
-      BatchMatrixScreen(),
-      RankingsScreen(),
-      PdfExportScreen(),
-      MastersScreen(),
-      BackupRestoreScreen(),
-      SettingsScreen(),
-    ];
-
     final tabActions = [
       HotkeyCatalog.globalTab1,
       HotkeyCatalog.globalTab2,
@@ -288,7 +293,7 @@ class _MainShellState extends State<_MainShell> with WidgetsBindingObserver {
             labelType: NavigationRailLabelType.none,
             backgroundColor: AppTheme.cardBg(context, prefs),
             selectedIndex: _index,
-            onDestinationSelected: (i) => setState(() => _index = i),
+            onDestinationSelected: _selectTab,
             leading: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Column(
@@ -394,14 +399,91 @@ class _MainShellState extends State<_MainShell> with WidgetsBindingObserver {
           ),
           VerticalDivider(width: 1, color: AppTheme.border(context, prefs)),
           Expanded(
-            child: IndexedStack(
-              index: _index,
-              children: pages,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                for (int i = 0; i < _pages.length; i++)
+                  if (!_visitedTabs.contains(i))
+                    const SizedBox.shrink()
+                  else
+                    TickerMode(
+                      enabled: _index == i,
+                      child: _FrozenOffstageTab(
+                        active: _index == i,
+                        child: RepaintBoundary(child: _pages[i]),
+                      ),
+                    ),
+              ],
             ),
           ),
         ],
       ),
     ),
     );
+  }
+}
+
+/// Keeps a visited tab's [State] alive in the widget tree when offstage while
+/// freezing its [BoxConstraints] so macOS full-screen / window-resize animations
+/// skip layout work on all hidden tabs in O(1).
+class _FrozenOffstageTab extends SingleChildRenderObjectWidget {
+  final bool active;
+
+  const _FrozenOffstageTab({required this.active, required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderFrozenOffstageTab(active: active);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFrozenOffstageTab renderObject) {
+    renderObject.active = active;
+  }
+}
+
+class _RenderFrozenOffstageTab extends RenderProxyBox {
+  _RenderFrozenOffstageTab({required bool active}) : _active = active;
+
+  bool _active;
+  BoxConstraints? _frozenConstraints;
+
+  bool get active => _active;
+  set active(bool value) {
+    if (_active == value) return;
+    _active = value;
+    markNeedsLayout();
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    final c = child;
+    if (c == null) return;
+    if (_active) {
+      _frozenConstraints = constraints;
+      c.layout(constraints, parentUsesSize: false);
+    } else {
+      c.layout(_frozenConstraints ?? constraints, parentUsesSize: false);
+    }
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      _active && super.hitTest(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_active) return;
+    super.paint(context, offset);
+  }
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (_active) super.visitChildrenForSemantics(visitor);
   }
 }
