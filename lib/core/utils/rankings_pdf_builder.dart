@@ -88,27 +88,24 @@ class RankingColumnSpec {
 /// Generates clean, filter-aware Rankings & Attendance PDFs matching the user's
 /// selected ranking calculation mode and chosen columns.
 abstract final class RankingsPdfBuilder {
-  static pw.Widget _buildSectionTable({
+  static List<pw.Widget> _buildSectionTable({
     String? sectionTitle,
     required List<String> headers,
     required List<List<String>> rows,
     required List<bool> rightAligns,
   }) {
-    return pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        if (sectionTitle != null) ...[
-          pw.Container(
-            width: double.infinity,
-            padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            color: PdfColors.blueGrey100,
-            child: pw.Text(
-              pdfSafeText(sectionTitle),
-              style: pw.TextStyle(fontSize: 9.2, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
-            ),
+    return [
+      if (sectionTitle != null)
+        pw.Container(
+          width: double.infinity,
+          padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          color: PdfColors.blueGrey100,
+          child: pw.Text(
+            pdfSafeText(sectionTitle),
+            style: pw.TextStyle(fontSize: 9.2, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
           ),
-        ],
-        pw.Table(
+        ),
+      pw.Table(
           border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
           columnWidths: {
             for (int i = 0; i < headers.length; i++)
@@ -156,8 +153,7 @@ abstract final class RankingsPdfBuilder {
               ),
           ],
         ),
-      ],
-    );
+    ];
   }
 
   static Future<Uint8List> build({
@@ -177,6 +173,7 @@ abstract final class RankingsPdfBuilder {
     doc.addPage(
       pw.MultiPage(
         pageFormat: headers.length > 7 ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
+        maxPages: 200,
         margin: const pw.EdgeInsets.all(22),
         header: (ctx) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -227,7 +224,7 @@ abstract final class RankingsPdfBuilder {
             }
             return [
               for (final s in nonEmpty) ...[
-                _buildSectionTable(
+                ..._buildSectionTable(
                   sectionTitle: s.title,
                   headers: headers,
                   rows: s.rows,
@@ -247,13 +244,11 @@ abstract final class RankingsPdfBuilder {
               ),
             ];
           }
-          return [
-            _buildSectionTable(
-              headers: headers,
-              rows: rows,
-              rightAligns: rightAligns,
-            ),
-          ];
+          return _buildSectionTable(
+            headers: headers,
+            rows: rows,
+            rightAligns: rightAligns,
+          );
         },
       ),
     );

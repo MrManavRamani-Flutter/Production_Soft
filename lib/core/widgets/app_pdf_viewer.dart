@@ -92,7 +92,7 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
     }
 
     if (!mounted || myGen != _generation) return;
-    _docBytes = bytes;
+    setState(() => _docBytes = bytes);
 
     try {
       final info = await Printing.info().timeout(const Duration(seconds: 2));

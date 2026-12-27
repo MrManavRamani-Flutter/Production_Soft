@@ -2078,5 +2078,54 @@ void main() {
     expect(find.textContaining('Duplicate Work Alert'), findsOneWidget);
     expect(find.textContaining('Stitch, Design'), findsAtLeastNWidgets(1));
   });
+
+  test('Multi-page PDF generation on all 113 real factory entries & 50+ ranking rows completes rapidly without Column spanning deadlock', () async {
+    final state = ProductionState();
+    await state.initialize();
+    expect(state.entries.length, greaterThanOrEqualTo(100));
+
+    final khataOrder = state.activeKhatas.map((k) => k.name).toList();
+    final cfg = PdfReportConfig(
+      headerTitle: state.prefs.companyName,
+      khataWiseSeparate: true,
+      khataOrder: khataOrder,
+    );
+
+    final sw = Stopwatch()..start();
+    final prodBytes = await ProductionPdfBuilder.build(
+      rows: state.entries,
+      prefs: state.prefs,
+      config: cfg,
+    );
+    final report = ProductionAnalytics.analyze(
+      state.entries,
+      knownOperators: state.activeOperators.map((o) => o.name).toList(),
+    );
+    final opBytes = await ProductionPdfBuilder.buildOperatorRanking(
+      report: report,
+      prefs: state.prefs,
+      config: cfg,
+      rawEntries: state.entries,
+    );
+    final rankBytes = await RankingsPdfBuilder.build(
+      title: 'Full Multi-Page Ranking',
+      periodLabel: report.periodLabel,
+      filterSummary: 'All',
+      calcMode: RankingCalcMode.totalStitch,
+      prefs: state.prefs,
+      headers: const ['#', 'Operator', 'Shifts', 'Total Stitch', 'Total Amount'],
+      rows: [
+        for (int i = 0; i < 60; i++)
+          ['#${i + 1}', 'OP_${i + 1}', '4', '350000', 'Rs.5000.00'],
+      ],
+      rightAligns: const [false, false, false, true, true],
+    );
+    sw.stop();
+
+    expect(prodBytes.length, greaterThan(1000));
+    expect(opBytes.length, greaterThan(1000));
+    expect(rankBytes.length, greaterThan(1000));
+    expect(sw.elapsedMilliseconds, lessThan(5000));
+  });
 }
 
