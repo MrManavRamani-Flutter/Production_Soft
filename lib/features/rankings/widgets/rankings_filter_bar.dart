@@ -271,21 +271,21 @@ class RankingsFilterBar extends StatelessWidget {
                 ),
               ),
               SizedBox(
-                width: 125,
+                width: 120,
                 child: AppDropdown<String>(
                   label: '',
                   value: sampleFilter,
                   prefs: prefs,
                   items: const [
-                    DropdownMenuItem(value: 'Real', child: Text('Real Only')),
-                    DropdownMenuItem(value: 'Sample', child: Text('Sample Only')),
+                    DropdownMenuItem(value: 'Real', child: Text('Real')),
+                    DropdownMenuItem(value: 'Sample', child: Text('Sample')),
                     DropdownMenuItem(value: 'All', child: Text('All')),
                   ],
                   onChanged: (v) => onSampleChanged(v ?? 'Real'),
                 ),
               ),
               SizedBox(
-                width: 185,
+                width: 175,
                 child: AppDropdown<RankingCalcMode>(
                   label: '',
                   value: calcMode,
@@ -297,13 +297,13 @@ class RankingsFilterBar extends StatelessWidget {
                 ),
               ),
               SizedBox(
-                width: 155,
+                width: 145,
                 child: AppDropdown<PerformanceTier?>(
                   label: '',
                   value: perfFilter,
                   prefs: prefs,
                   items: [
-                    const DropdownMenuItem(value: null, child: Text('All Perf Tiers')),
+                    const DropdownMenuItem(value: null, child: Text('All Perf')),
                     ...PerformanceTier.values.map((t) => DropdownMenuItem(value: t, child: Text(t.filterLabel))),
                   ],
                   onChanged: onPerfChanged,
@@ -311,28 +311,28 @@ class RankingsFilterBar extends StatelessWidget {
               ),
               if (tab == 0) ...[
                 SizedBox(
-                  width: 175,
+                  width: 145,
                   child: AppDropdown<bool>(
                     label: '',
                     value: machineWiseOperators,
                     prefs: prefs,
                     items: const [
-                      DropdownMenuItem(value: false, child: Text('Op: Combined (+M.No)')),
-                      DropdownMenuItem(value: true, child: Text('Op + M.No (Per Machine)')),
+                      DropdownMenuItem(value: false, child: Text('Combined')),
+                      DropdownMenuItem(value: true, child: Text('Op + M.No')),
                     ],
                     onChanged: (v) => onMachineWiseChanged(v ?? false),
                   ),
                 ),
                 SizedBox(
-                  width: 155,
+                  width: 140,
                   child: AppDropdown<String>(
                     label: '',
                     value: groupBy,
                     prefs: prefs,
                     items: const [
-                      DropdownMenuItem(value: 'none', child: Text('Table: Single List')),
-                      DropdownMenuItem(value: 'khata', child: Text('Group: Khata-wise')),
-                      DropdownMenuItem(value: 'machine', child: Text('Group: Machine-wise')),
+                      DropdownMenuItem(value: 'none', child: Text('Single List')),
+                      DropdownMenuItem(value: 'khata', child: Text('By Khata')),
+                      DropdownMenuItem(value: 'machine', child: Text('By Machine')),
                     ],
                     onChanged: (v) => onGroupByChanged(v ?? 'none'),
                   ),

@@ -4,10 +4,10 @@ import 'rankings_pdf_builder.dart';
 
 /// Which ranking columns appear right after Index (`#`) in PDF exports.
 enum PdfRankingDisplay {
-  both('Both Ranks (St.# & Amt.#)'),
-  stitchOnly('Stitch Rank Only (St.#)'),
-  amountOnly('Amount Rank Only (Amt.#)'),
-  none('No Ranking (Hide)');
+  both('St.# + Amt.#'),
+  stitchOnly('St.# Only'),
+  amountOnly('Amt.# Only'),
+  none('No Rank');
 
   final String label;
   const PdfRankingDisplay(this.label);

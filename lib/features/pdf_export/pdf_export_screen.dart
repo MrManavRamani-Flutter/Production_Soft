@@ -563,22 +563,22 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Group 1: Report Mode & Ranking Order
+                          // Group 1: Report & Rank
                           PdfFilterGroupCard(
-                            title: 'Report & Ranking Mode',
+                            title: 'Report & Rank',
                             icon: Icons.leaderboard_rounded,
                             prefs: prefs,
                             border: border,
                             accent: accent,
-                            badgeText: _reportType == 'operator_ranking' ? 'Operators' : 'Sheet',
+                            badgeText: _reportType == 'operator_ranking' ? 'Ops' : 'Sheet',
                             children: [
                               AppDropdown<String>(
-                                label: 'PDF Report Type',
+                                label: 'Report Type',
                                 value: _reportType,
                                 prefs: prefs,
                                 items: const [
-                                  DropdownMenuItem(value: 'production', child: Text('Production Sheet (Khata-wise)')),
-                                  DropdownMenuItem(value: 'operator_ranking', child: Text('Operator Ranking & Attendance')),
+                                  DropdownMenuItem(value: 'production', child: Text('Production Sheet')),
+                                  DropdownMenuItem(value: 'operator_ranking', child: Text('Operator Ranking')),
                                 ],
                                 onChanged: (v) {
                                   setState(() => _reportType = v ?? 'production');
@@ -587,7 +587,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                               ),
                               const SizedBox(height: 8),
                               AppDropdown<PdfRankingDisplay>(
-                                label: 'Ranking Columns (After #)',
+                                label: 'Rank Columns',
                                 value: rankingDisplay,
                                 prefs: prefs,
                                 items: PdfRankingDisplay.values
@@ -597,17 +597,10 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                                   if (v != null) _applyRankingDisplay(v, state);
                                 },
                               ),
-                              if (rankingDisplay.showAmount && !_includeAmount) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Note: Amt.# is hidden while "With Amount" is OFF.',
-                                  style: TextStyle(fontSize: 10.5, color: AppTheme.warningAmber),
-                                ),
-                              ],
                               const SizedBox(height: 8),
                               if (_reportType == 'production')
                                 AppDropdown<PdfEntrySortMode>(
-                                  label: 'Row Order (Per Khata Rank #1..N)',
+                                  label: 'Row Order',
                                   value: _entrySortMode,
                                   prefs: prefs,
                                   items: PdfEntrySortMode.values
@@ -620,12 +613,12 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                                 )
                               else ...[
                                 AppDropdown<bool>(
-                                  label: 'Operator Ranking Mode',
+                                  label: 'Operator Mode',
                                   value: _machineWiseOperators,
                                   prefs: prefs,
                                   items: const [
-                                    DropdownMenuItem(value: false, child: Text('Operator-wise (Combined + M.No)')),
-                                    DropdownMenuItem(value: true, child: Text('Machine-wise (Op + M.No Pairs)')),
+                                    DropdownMenuItem(value: false, child: Text('Combined')),
+                                    DropdownMenuItem(value: true, child: Text('Op + M.No')),
                                   ],
                                   onChanged: (v) {
                                     setState(() => _machineWiseOperators = v ?? false);
@@ -634,13 +627,13 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                                 ),
                                 const SizedBox(height: 8),
                                 AppDropdown<String>(
-                                  label: 'Ranking Tables Grouping',
+                                  label: 'Group By',
                                   value: _rankingGroupBy,
                                   prefs: prefs,
                                   items: const [
-                                    DropdownMenuItem(value: 'none', child: Text('Single Combined Table')),
-                                    DropdownMenuItem(value: 'khata', child: Text('Khata-wise Separate Tables')),
-                                    DropdownMenuItem(value: 'machine', child: Text('Machine-wise Separate Tables')),
+                                    DropdownMenuItem(value: 'none', child: Text('Single List')),
+                                    DropdownMenuItem(value: 'khata', child: Text('By Khata')),
+                                    DropdownMenuItem(value: 'machine', child: Text('By Machine')),
                                   ],
                                   onChanged: (v) {
                                     setState(() => _rankingGroupBy = v ?? 'khata');
@@ -649,7 +642,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                                 ),
                                 const SizedBox(height: 8),
                                 AppDropdown<RankingCalcMode>(
-                                  label: 'Ranking Calculation Mode',
+                                  label: 'Sort By',
                                   value: _rankingMode,
                                   prefs: prefs,
                                   items: RankingCalcMode.values
@@ -665,7 +658,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                               SwitchListTile(
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
-                                title: const Text('With Amount (Amount & Amt.#)', style: TextStyle(fontSize: 12.5)),
+                                title: const Text('Include Amount', style: TextStyle(fontSize: 12.5)),
                                 value: _includeAmount,
                                 onChanged: (v) {
                                   setState(() => _includeAmount = v);
@@ -700,14 +693,14 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                             },
                           ),
 
-                          // Group 3: Data Scope & Date Filters
+                          // Group 3: Filters & Date
                           PdfFilterGroupCard(
-                            title: 'Data Scope & Date Filters',
+                            title: 'Filters & Date',
                             icon: Icons.tune_rounded,
                             prefs: prefs,
                             border: border,
                             accent: accent,
-                            badgeText: scopeActiveCount > 0 ? '$scopeActiveCount active' : 'All',
+                            badgeText: scopeActiveCount > 0 ? '$scopeActiveCount' : null,
                             badgeColor: scopeActiveCount > 0 ? AppTheme.warningAmber : accent,
                             headerAction: scopeActiveCount > 0
                                 ? TextButton(
@@ -722,7 +715,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                                 : null,
                             children: [
                               AppTextField(
-                                label: 'Search M.No, Op, D.No (${HotkeyCatalog.label(prefs, HotkeyCatalog.pdfSearch)})',
+                                label: 'Search M.No, Op, D.No',
                                 controller: _searchCtrl,
                                 focusNode: _searchFocus,
                                 prefs: prefs,

@@ -9,13 +9,13 @@ import 'production_analytics.dart';
 
 /// Ranking calculation modes selectable by the user on [RankingsScreen].
 enum RankingCalcMode {
-  totalStitch('Stitch Wise (High -> Low)'),
-  totalAmount('Amount Wise (High -> Low)'),
-  workDayAvg('Stitch / Working Day'),
-  dayAvg('Day Shift Avg'),
-  nightAvg('Night Shift Avg'),
+  totalStitch('Total Stitch'),
+  totalAmount('Total Amount'),
+  workDayAvg('WorkDay Avg'),
+  dayAvg('Day Avg'),
+  nightAvg('Night Avg'),
   totalShifts('Total Shifts'),
-  machineAsc('Machine Ascending (M-01 -> M-16)');
+  machineAsc('Machine Asc');
 
   final String label;
   const RankingCalcMode(this.label);
@@ -23,11 +23,11 @@ enum RankingCalcMode {
 
 /// Sort order options for Production Sheet PDF rows inside each Khata.
 enum PdfEntrySortMode {
-  machineAsc('Machine Ascending (M-01 -> M-16)'),
-  stitchDesc('Stitch Rank (#1 High -> Low)'),
-  stitchAsc('Stitch (Low -> High)'),
-  amountDesc('Amount Rank (#1 High -> Low)'),
-  amountAsc('Amount (Low -> High)');
+  machineAsc('Machine Asc'),
+  stitchDesc('Stitch High-Low'),
+  stitchAsc('Stitch Low-High'),
+  amountDesc('Amount High-Low'),
+  amountAsc('Amount Low-High');
 
   final String label;
   const PdfEntrySortMode(this.label);
@@ -35,16 +35,16 @@ enum PdfEntrySortMode {
 
 /// Independent Stitch-wise filter for PDF reports.
 enum StitchFilterOption {
-  all('All Stitch'),
+  all('All'),
   topGreen('Top (Green)'),
   avgOrange('Avg (Orange)'),
   lowRed('Low (Red)'),
-  top3('Top 3 Stitch'),
-  top5('Top 5 Stitch'),
-  top8('Top 8 Stitch'),
-  top10('Top 10 Stitch'),
-  bottom5('Bottom 5 Stitch'),
-  nonZero('Stitch > 0 Only');
+  top3('Top 3'),
+  top5('Top 5'),
+  top8('Top 8'),
+  top10('Top 10'),
+  bottom5('Bottom 5'),
+  nonZero('Stitch > 0');
 
   final String label;
   const StitchFilterOption(this.label);
@@ -52,15 +52,15 @@ enum StitchFilterOption {
 
 /// Independent Amount-wise filter for PDF reports.
 enum AmountFilterOption {
-  all('All Amount'),
-  aboveAvg('Above Avg Amount'),
-  belowAvg('Below Avg Amount'),
-  top3('Top 3 Amount'),
-  top5('Top 5 Amount'),
-  top8('Top 8 Amount'),
-  top10('Top 10 Amount'),
-  bottom5('Bottom 5 Amount'),
-  nonZero('Amount > 0 Only');
+  all('All'),
+  aboveAvg('Above Avg'),
+  belowAvg('Below Avg'),
+  top3('Top 3'),
+  top5('Top 5'),
+  top8('Top 8'),
+  top10('Top 10'),
+  bottom5('Bottom 5'),
+  nonZero('Amount > 0');
 
   final String label;
   const AmountFilterOption(this.label);

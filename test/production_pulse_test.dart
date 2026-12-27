@@ -1254,24 +1254,24 @@ void main() {
     expect(find.text('M.No'), findsWidgets);
     expect(find.text('Khata'), findsWidgets);
 
-    // Switch Operator mode to Op + M.No (Per Machine)
-    await tester.tap(find.text('Op: Combined (+M.No)'));
+    // Switch Operator mode to Op + M.No
+    await tester.tap(find.text('Combined'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Op + M.No (Per Machine)').last);
+    await tester.tap(find.text('Op + M.No').last);
     await tester.pumpAndSettle();
     expect(find.text('M.No'), findsWidgets);
     expect(find.text('Khata'), findsWidgets);
 
-    // Switch Table grouping to Group: Machine-wise
-    await tester.tap(find.text('Table: Single List'));
+    // Switch Table grouping to By Machine
+    await tester.tap(find.text('Single List'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Group: Machine-wise').last);
+    await tester.tap(find.text('By Machine').last);
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
     expect(find.textContaining('• M-'), findsWidgets);
 
-    // Now test PdfExportScreen switching to Operator Ranking & Attendance
+    // Now test PdfExportScreen switching to Operator Ranking
     const printingChannel = MethodChannel('net.nfet.printing');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(printingChannel, (call) async {
@@ -1301,27 +1301,27 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Report & Ranking Mode'), findsOneWidget);
-    expect(find.text('Ranking Columns (After #)'), findsOneWidget);
-    expect(find.text('Stitch & Amount Filters'), findsOneWidget);
-    expect(find.text('Data Scope & Date Filters'), findsOneWidget);
+    expect(find.text('Report & Rank'), findsOneWidget);
+    expect(find.text('Rank Columns'), findsOneWidget);
+    expect(find.text('Stitch & Amount'), findsOneWidget);
+    expect(find.text('Filters & Date'), findsOneWidget);
 
-    // Change left-side Ranking Columns option to Stitch Rank Only
-    await tester.tap(find.text('Both Ranks (St.# & Amt.#)'));
+    // Change left-side Rank Columns option to St.# Only
+    await tester.tap(find.text('St.# + Amt.#'));
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.text('Stitch Rank Only (St.#)').last);
+    await tester.tap(find.text('St.# Only').last);
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Stitch Rank Only (St.#)'), findsOneWidget);
+    expect(find.text('St.# Only'), findsOneWidget);
 
-    await tester.tap(find.text('Production Sheet (Khata-wise)'));
+    await tester.tap(find.text('Production Sheet'));
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.text('Operator Ranking & Attendance').last);
+    await tester.tap(find.text('Operator Ranking').last);
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 350)));
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Operator Ranking Mode'), findsOneWidget);
+    expect(find.text('Operator Mode'), findsOneWidget);
   });
 
   test('ProductionPdfBuilder places St.# and Amt.# right after Index (#) and supports show/hide options', () {

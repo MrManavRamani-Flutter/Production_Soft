@@ -7,7 +7,7 @@ import 'date_parse_utils.dart';
 /// Performance classification for operators and production rows.
 enum PerformanceTier {
   top('TOP', 'Top (Green)'),
-  average('AVG', 'Average (Orange)'),
+  average('AVG', 'Avg (Orange)'),
   low('LOW', 'Low (Red)');
 
   final String shortLabel;
@@ -32,7 +32,7 @@ abstract final class PerformanceClassifier {
 
   static String legendText(int lowThreshold) {
     final fmt = NumberFormat.decimalPattern('en_IN');
-    return 'Performance: Green (Top) ≥ ${fmt.format(highThreshold(lowThreshold))}  •  Orange (Avg) ${fmt.format(lowThreshold)}–${fmt.format(highThreshold(lowThreshold) - 1)}  •  Red (Low) < ${fmt.format(lowThreshold)}';
+    return 'Green >= ${fmt.format(highThreshold(lowThreshold))}  |  Orange ${fmt.format(lowThreshold)}+  |  Red < ${fmt.format(lowThreshold)}';
   }
 }
 

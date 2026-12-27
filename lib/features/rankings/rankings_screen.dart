@@ -49,24 +49,24 @@ class _RankingsScreenState extends State<RankingsScreen> {
   String _groupBy = 'none'; // 'none' | 'khata' | 'machine'
 
   static const List<RankingColumnSpec> _operatorCols = [
-    RankingColumnSpec(id: 'rank', label: 'St Rank', flex: 2, centerAlign: true, locked: true),
-    RankingColumnSpec(id: 'amt_rank', label: 'Amt Rank', flex: 2, centerAlign: true),
+    RankingColumnSpec(id: 'rank', label: 'St.#', flex: 2, centerAlign: true, locked: true),
+    RankingColumnSpec(id: 'amt_rank', label: 'Amt.#', flex: 2, centerAlign: true),
     RankingColumnSpec(id: 'perf', label: 'Perf', flex: 2, centerAlign: true),
     RankingColumnSpec(id: 'operator', label: 'Operator', flex: 5, locked: true),
     RankingColumnSpec(id: 'khata', label: 'Khata', flex: 3, centerAlign: true),
     RankingColumnSpec(id: 'machine', label: 'M.No', flex: 4, centerAlign: true),
-    RankingColumnSpec(id: 'working_days', label: 'Working Days', flex: 3, centerAlign: true),
+    RankingColumnSpec(id: 'working_days', label: 'Days', flex: 2, centerAlign: true),
     RankingColumnSpec(id: 'day', label: 'Day', flex: 2, centerAlign: true),
     RankingColumnSpec(id: 'night', label: 'Night', flex: 2, centerAlign: true),
-    RankingColumnSpec(id: 'shifts', label: 'Shifts', flex: 2, centerAlign: true),
+    RankingColumnSpec(id: 'shifts', label: 'Shifts', flex: 3, centerAlign: true),
     RankingColumnSpec(id: 'off', label: 'Off', flex: 2, centerAlign: true),
     RankingColumnSpec(id: 'total_stitch', label: 'Total Stitch', flex: 4, rightAlign: true),
-    RankingColumnSpec(id: 'stitch_day', label: 'Stitch / Day', flex: 4, rightAlign: true),
+    RankingColumnSpec(id: 'stitch_day', label: 'Stitch/Day', flex: 4, rightAlign: true),
     RankingColumnSpec(id: 'day_avg', label: 'Day Avg', flex: 4, rightAlign: true),
     RankingColumnSpec(id: 'night_avg', label: 'Night Avg', flex: 4, rightAlign: true),
     RankingColumnSpec(id: 'total_amount', label: 'Total Amount', flex: 4, rightAlign: true),
-    RankingColumnSpec(id: 'day_rank', label: 'Day Rank', flex: 2, centerAlign: true),
-    RankingColumnSpec(id: 'workday_rank', label: 'WorkDay Rank', flex: 3, centerAlign: true),
+    RankingColumnSpec(id: 'day_rank', label: 'Day Rank', flex: 3, centerAlign: true),
+    RankingColumnSpec(id: 'workday_rank', label: 'Work Rank', flex: 3, centerAlign: true),
   ];
 
   late final Set<String> _enabledOpCols;
@@ -646,11 +646,11 @@ class _RankingsScreenState extends State<RankingsScreen> {
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                AppKpiChip('Period: ${report.periodLabel}', accent),
-                AppKpiChip('Overall Avg Stitch: ${fmt.format(report.overallAvgStitch.round())}', AppTheme.infoBlue),
+                AppKpiChip(report.periodLabel, accent),
+                AppKpiChip('Avg: ${fmt.format(report.overallAvgStitch.round())}', AppTheme.infoBlue),
                 if (sortedOps.isNotEmpty)
                   AppKpiChip(
-                    '#1 (${_calcMode.label}): ${sortedOps.first.operatorName}${_machineWiseOperators ? ' (${sortedOps.first.khataName} • ${sortedOps.first.machineNo})' : ''}',
+                    '#1: ${sortedOps.first.operatorName}${_machineWiseOperators ? ' (${sortedOps.first.machineNo})' : ''}',
                     AppTheme.warningAmber,
                   ),
                 if (report.khataRanks.isNotEmpty)
@@ -684,15 +684,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
               runSpacing: 4,
               children: [
                 Text(
-                  'Ranking by ${_calcMode.label}: ${switch (_calcMode) {
-                    RankingCalcMode.totalStitch => 'Highest total stitches across selected period',
-                    RankingCalcMode.workDayAvg => 'Total Stitch ÷ Working Days (daily consistency)',
-                    RankingCalcMode.dayAvg => 'Day Shift Stitch ÷ Day Shifts',
-                    RankingCalcMode.nightAvg => 'Night Shift Stitch ÷ Night Shifts',
-                    RankingCalcMode.totalAmount => 'Highest earned amount (Rs.)',
-                    RankingCalcMode.totalShifts => 'Most shifts worked (Day + Night)',
-                    RankingCalcMode.machineAsc => 'Sorted in Machine Ascending order (M-01 -> M-16)',
-                  }}',
+                  'Sort: ${_calcMode.label}',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: accent),
                 ),
                 Text(

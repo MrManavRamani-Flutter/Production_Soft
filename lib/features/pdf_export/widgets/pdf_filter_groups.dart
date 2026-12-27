@@ -172,12 +172,12 @@ class PdfStitchAmountFilterGroup extends StatelessWidget {
         (amountFilter != AmountFilterOption.all ? 1 : 0);
 
     return PdfFilterGroupCard(
-      title: 'Stitch & Amount Filters',
+      title: 'Stitch & Amount',
       icon: Icons.filter_alt_rounded,
       prefs: prefs,
       border: border,
       accent: accent,
-      badgeText: activeCount > 0 ? '$activeCount active' : 'Separate',
+      badgeText: activeCount > 0 ? '$activeCount' : null,
       badgeColor: activeCount > 0 ? AppTheme.warningAmber : accent,
       headerAction: activeCount > 0
           ? TextButton(
@@ -191,11 +191,6 @@ class PdfStitchAmountFilterGroup extends StatelessWidget {
             )
           : null,
       children: [
-        _FilterSubLabel(
-          label: 'Stitch-wise Filter (St.# / Perf)',
-          color: accent,
-        ),
-        const SizedBox(height: 5),
         AppDropdown<StitchFilterOption>(
           label: 'Stitch Filter',
           value: stitchFilter,
@@ -205,51 +200,15 @@ class PdfStitchAmountFilterGroup extends StatelessWidget {
               .toList(),
           onChanged: (v) => onStitchChanged(v ?? StitchFilterOption.all),
         ),
-        const SizedBox(height: 10),
-        _FilterSubLabel(
-          label: includeAmount
-              ? 'Amount-wise Filter (Amt.#)'
-              : 'Amount-wise Filter (Amt.# hidden in PDF)',
-          color: AppTheme.successGreen,
-        ),
-        const SizedBox(height: 5),
+        const SizedBox(height: 8),
         AppDropdown<AmountFilterOption>(
-          label: 'Amount Filter',
+          label: includeAmount ? 'Amount Filter' : 'Amount Filter (Hidden)',
           value: amountFilter,
           prefs: prefs,
           items: AmountFilterOption.values
               .map((o) => DropdownMenuItem(value: o, child: Text(o.label)))
               .toList(),
           onChanged: (v) => onAmountChanged(v ?? AmountFilterOption.all),
-        ),
-      ],
-    );
-  }
-}
-
-class _FilterSubLabel extends StatelessWidget {
-  final String label;
-  final Color color;
-
-  const _FilterSubLabel({required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 7,
-          height: 7,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
-          ),
         ),
       ],
     );
@@ -313,9 +272,7 @@ class PdfColumnsStyleGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PdfFilterGroupCard(
-      title: reportType == 'operator_ranking'
-          ? 'Visible Ranking Fields'
-          : 'Columns & Table Options',
+      title: reportType == 'operator_ranking' ? 'Ranking Fields' : 'Columns & Style',
       icon: Icons.view_column_rounded,
       prefs: prefs,
       border: border,
@@ -387,7 +344,7 @@ class PdfColumnsStyleGroup extends StatelessWidget {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Auto-hide Empty Item / Meter', style: TextStyle(fontSize: 12)),
+            title: const Text('Auto-hide Item / Meter', style: TextStyle(fontSize: 12)),
             value: autoHideEmptyItemMeter,
             onChanged: onAutoHideChanged,
           ),
@@ -395,21 +352,21 @@ class PdfColumnsStyleGroup extends StatelessWidget {
         SwitchListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          title: const Text('Khata-wise Separate Tables', style: TextStyle(fontSize: 12)),
+          title: const Text('Khata Separate', style: TextStyle(fontSize: 12)),
           value: khataWiseSeparate,
           onChanged: onKhataSeparateChanged,
         ),
         SwitchListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          title: const Text('Highlight Performance (G / O / R)', style: TextStyle(fontSize: 12)),
+          title: const Text('Perf Colors (G/O/R)', style: TextStyle(fontSize: 12)),
           value: highlightLowStitch,
           onChanged: onHighlightChanged,
         ),
         SwitchListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          title: const Text('Show Summary Bar', style: TextStyle(fontSize: 12)),
+          title: const Text('Summary Bar', style: TextStyle(fontSize: 12)),
           value: showSummaryBar,
           onChanged: onSummaryBarChanged,
         ),
@@ -444,7 +401,7 @@ class PdfHeaderFooterGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PdfFilterGroupCard(
-      title: 'PDF Header & Footer',
+      title: 'Header & Footer',
       icon: Icons.text_fields_rounded,
       prefs: prefs,
       border: border,
