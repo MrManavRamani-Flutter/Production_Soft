@@ -152,6 +152,55 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     _persistPdfColumns(context.read<ProductionState>());
   }
 
+  void _applyRankingDisplay(PdfRankingDisplay display, ProductionState state) {
+    if (_reportType == 'operator_ranking') {
+      setState(() {
+        if (display.showStitch) {
+          _rankingFields.add('rank');
+        } else {
+          _rankingFields.remove('rank');
+        }
+        if (display.showAmount) {
+          _rankingFields.add('amt_rank');
+          if (display == PdfRankingDisplay.amountOnly) _includeAmount = true;
+        } else {
+          _rankingFields.remove('amt_rank');
+        }
+        _previewVersion++;
+      });
+      _persistPdfColumns(state);
+      return;
+    }
+    final next = _activeEditingCols.copyWith(
+      showStitchRank: display.showStitch,
+      showAmountRank: display.showAmount,
+    );
+    setState(() {
+      if (display == PdfRankingDisplay.amountOnly && !_includeAmount) {
+        _includeAmount = true;
+      }
+    });
+    _updateActiveCols(next);
+  }
+
+  void _resetAllFilters() {
+    setState(() {
+      _khataFilter = AppStrings.allKhatas;
+      _machineFilter = AppStrings.allMachines;
+      _shiftFilter = AppStrings.shiftAll;
+      _operatorFilter = AppStrings.allOperators;
+      _sampleFilter = 'Real';
+      _singleDateMode = true;
+      _singleDate = null;
+      _fromDate = null;
+      _toDate = null;
+      _stitchFilter = StitchFilterOption.all;
+      _amountFilter = AmountFilterOption.all;
+      _searchCtrl.clear();
+    });
+    _triggerPreview(immediate: true);
+  }
+
   void _resetScopeFilters() {
     setState(() {
       _khataFilter = AppStrings.allKhatas;
@@ -402,6 +451,18 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         (_sampleFilter != 'Real' ? 1 : 0) +
         (_singleDateMode ? (_singleDate != null ? 1 : 0) : (_fromDate != null || _toDate != null ? 1 : 0)) +
         (_searchCtrl.text.trim().isNotEmpty ? 1 : 0);
+    final totalActiveFilters = scopeActiveCount +
+        (_stitchFilter != StitchFilterOption.all ? 1 : 0) +
+        (_amountFilter != AmountFilterOption.all ? 1 : 0);
+    final rankingDisplay = _reportType == 'operator_ranking'
+        ? PdfRankingDisplay.fromFlags(
+            stitch: _rankingFields.contains('rank'),
+            amount: _rankingFields.contains('amt_rank'),
+          )
+        : PdfRankingDisplay.fromFlags(
+            stitch: colCfg.showStitchRank,
+            amount: colCfg.showAmountRank,
+          );
 
     final bindings = <ShortcutActivator, VoidCallback>{};
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.pdfSave, () {
@@ -453,6 +514,12 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                               style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: accent),
                             ),
                           ),
+                          if (totalActiveFilters > 0)
+                            IconButton(
+                              icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
+                              tooltip: 'Reset All Filters',
+                              onPressed: _resetAllFilters,
+                            ),
                           IconButton(
                             icon: const Icon(Icons.refresh_rounded, size: 18),
                             tooltip: 'Refresh Preview',
@@ -518,6 +585,25 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                                   _triggerPreview(immediate: true);
                                 },
                               ),
+                              const SizedBox(height: 8),
+                              AppDropdown<PdfRankingDisplay>(
+                                label: 'Ranking Columns (After #)',
+                                value: rankingDisplay,
+                                prefs: prefs,
+                                items: PdfRankingDisplay.values
+                                    .map((d) => DropdownMenuItem(value: d, child: Text(d.label)))
+                                    .toList(),
+                                onChanged: (v) {
+                                  if (v != null) _applyRankingDisplay(v, state);
+                                },
+                              ),
+                              if (rankingDisplay.showAmount && !_includeAmount) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Note: Amt.# is hidden while "With Amount" is OFF.',
+                                  style: TextStyle(fontSize: 10.5, color: AppTheme.warningAmber),
+                                ),
+                              ],
                               const SizedBox(height: 8),
                               if (_reportType == 'production')
                                 AppDropdown<PdfEntrySortMode>(

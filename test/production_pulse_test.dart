@@ -1302,8 +1302,17 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Report & Ranking Mode'), findsOneWidget);
+    expect(find.text('Ranking Columns (After #)'), findsOneWidget);
     expect(find.text('Stitch & Amount Filters'), findsOneWidget);
     expect(find.text('Data Scope & Date Filters'), findsOneWidget);
+
+    // Change left-side Ranking Columns option to Stitch Rank Only
+    await tester.tap(find.text('Both Ranks (St.# & Amt.#)'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('Stitch Rank Only (St.#)').last);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Stitch Rank Only (St.#)'), findsOneWidget);
 
     await tester.tap(find.text('Production Sheet (Khata-wise)'));
     await tester.pump(const Duration(milliseconds: 200));
@@ -1313,6 +1322,55 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Operator Ranking Mode'), findsOneWidget);
+  });
+
+  test('ProductionPdfBuilder places St.# and Amt.# right after Index (#) and supports show/hide options', () {
+    final d = DateTime(2026, 12, 27);
+    final rows = [
+      ProductionEntry(
+        date: d,
+        createdAt: d,
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: AppStrings.shiftDay,
+        operatorName: 'RAMU',
+        totalStitch: 400000,
+        finalAmount: 500,
+      ),
+    ];
+
+    final both = ProductionPdfBuilder.resolveProductionHeaders(
+      rows,
+      const PdfReportConfig(headerTitle: 'T'),
+    );
+    expect(both.take(4).toList(), [AppStrings.colIndex, 'St.#', 'Amt.#', AppStrings.colDate]);
+
+    final stitchOnly = ProductionPdfBuilder.resolveProductionHeaders(
+      rows,
+      const PdfReportConfig(
+        headerTitle: 'T',
+        defaultColumns: PdfColumnConfig(showStitchRank: true, showAmountRank: false),
+      ),
+    );
+    expect(stitchOnly.take(3).toList(), [AppStrings.colIndex, 'St.#', AppStrings.colDate]);
+
+    final amtOnly = ProductionPdfBuilder.resolveProductionHeaders(
+      rows,
+      const PdfReportConfig(
+        headerTitle: 'T',
+        defaultColumns: PdfColumnConfig(showStitchRank: false, showAmountRank: true),
+      ),
+    );
+    expect(amtOnly.take(3).toList(), [AppStrings.colIndex, 'Amt.#', AppStrings.colDate]);
+
+    final hidden = ProductionPdfBuilder.resolveProductionHeaders(
+      rows,
+      const PdfReportConfig(
+        headerTitle: 'T',
+        defaultColumns: PdfColumnConfig(showStitchRank: false, showAmountRank: false),
+      ),
+    );
+    expect(hidden.take(3).toList(), [AppStrings.colIndex, AppStrings.colDate, AppStrings.colMachine]);
   });
 
   test('ProductionPdfBuilder assigns 1..16 per-Khata Stitch & Amount ranks, sorts Machine Ascending, and filters separately', () async {

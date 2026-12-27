@@ -2,6 +2,38 @@ import '../../models/production_entry.dart';
 import 'production_analytics.dart';
 import 'rankings_pdf_builder.dart';
 
+/// Which ranking columns appear right after Index (`#`) in PDF exports.
+enum PdfRankingDisplay {
+  both('Both Ranks (St.# & Amt.#)'),
+  stitchOnly('Stitch Rank Only (St.#)'),
+  amountOnly('Amount Rank Only (Amt.#)'),
+  none('No Ranking (Hide)');
+
+  final String label;
+  const PdfRankingDisplay(this.label);
+
+  bool get showStitch => this == both || this == stitchOnly;
+  bool get showAmount => this == both || this == amountOnly;
+
+  static PdfRankingDisplay fromFlags({required bool stitch, required bool amount}) {
+    if (stitch && amount) return PdfRankingDisplay.both;
+    if (stitch) return PdfRankingDisplay.stitchOnly;
+    if (amount) return PdfRankingDisplay.amountOnly;
+    return PdfRankingDisplay.none;
+  }
+}
+
+/// Replaces Unicode punctuation unsupported by built-in PDF Helvetica fonts.
+String pdfSafeText(String input) {
+  return input
+      .replaceAll('•', '|')
+      .replaceAll('—', '-')
+      .replaceAll('–', '-')
+      .replaceAll('→', '->')
+      .replaceAll('≥', '>=')
+      .replaceAll('₹', 'Rs.');
+}
+
 /// Per-table column visibility configuration for Production Sheet PDFs.
 class PdfColumnConfig {
   final bool showStitchRank;

@@ -4,6 +4,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../models/app_preferences.dart';
+import 'pdf_report_models.dart';
 import 'production_analytics.dart';
 
 /// Ranking calculation modes selectable by the user on [RankingsScreen].
@@ -176,18 +177,18 @@ abstract final class RankingsPdfBuilder {
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
                 pw.Text(
-                  '${prefs.companyName} — $title',
+                  pdfSafeText('${prefs.companyName} - $title'),
                   style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
                 ),
                 pw.Text(
-                  'Ranked by: ${calcMode.label}',
+                  pdfSafeText('Ranked by: ${calcMode.label}'),
                   style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.blue700),
                 ),
               ],
             ),
             pw.SizedBox(height: 3),
             pw.Text(
-              'Period: $periodLabel   •   $filterSummary',
+              pdfSafeText('Period: $periodLabel   |   $filterSummary'),
               style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
             ),
             pw.SizedBox(height: 8),

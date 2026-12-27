@@ -60,11 +60,11 @@ abstract final class ProductionPdfBuilder {
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   pw.Text(
-                    config.headerTitle.isEmpty ? prefs.companyName : config.headerTitle,
+                    pdfSafeText(config.headerTitle.isEmpty ? prefs.companyName : config.headerTitle),
                     style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
                   ),
                   if (config.headerSubtitle.isNotEmpty)
-                    pw.Text(config.headerSubtitle, style: const pw.TextStyle(fontSize: 8, color: PdfColors.white)),
+                    pw.Text(pdfSafeText(config.headerSubtitle), style: const pw.TextStyle(fontSize: 8, color: PdfColors.white)),
                 ],
               ),
               pw.Text(
@@ -76,7 +76,7 @@ abstract final class ProductionPdfBuilder {
         ),
         if (config.filterSummary.isNotEmpty) ...[
           pw.SizedBox(height: 3),
-          pw.Text('Filters: ${config.filterSummary}', style: const pw.TextStyle(fontSize: 7.2, color: PdfColors.grey700)),
+          pw.Text(pdfSafeText('Filters: ${config.filterSummary}'), style: const pw.TextStyle(fontSize: 7.2, color: PdfColors.grey700)),
         ],
         if (summaryWidget != null) ...[
           pw.SizedBox(height: 4),
@@ -642,6 +642,15 @@ abstract final class ProductionPdfBuilder {
     return doc.save();
   }
 
+  /// Returns the exact ordered column header labels for a Production Sheet table.
+  static List<String> resolveProductionHeaders(
+    List<ProductionEntry> rows,
+    PdfReportConfig config, {
+    PdfColumnConfig? colCfg,
+  }) {
+    return _resolveColumns(rows, config, colCfg ?? config.defaultColumns).map((c) => c.$2).toList();
+  }
+
   static List<(_PdfColId, String, double)> _resolveColumns(
     List<ProductionEntry> rows,
     PdfReportConfig config,
@@ -655,6 +664,8 @@ abstract final class ProductionPdfBuilder {
 
     return [
       (_PdfColId.srNo, AppStrings.colIndex, 0.7),
+      if (colCfg.showStitchRank) (_PdfColId.stitchRank, 'St.#', 0.9),
+      if (config.includeAmount && colCfg.showAmountRank) (_PdfColId.amountRank, 'Amt.#', 0.95),
       (_PdfColId.date, AppStrings.colDate, 1.7),
       if (!config.khataWiseSeparate) (_PdfColId.khata, AppStrings.colKhata, 1.5),
       (_PdfColId.machine, AppStrings.colMachine, 1.05),
@@ -662,7 +673,6 @@ abstract final class ProductionPdfBuilder {
       (_PdfColId.operatorName, AppStrings.colOperator, 1.85),
       if (colCfg.showFrame) (_PdfColId.frame, AppStrings.colFrame, 0.95),
       if (colCfg.showTBreak) (_PdfColId.tBreak, AppStrings.colTBreak, 0.95),
-      if (colCfg.showStitchRank) (_PdfColId.stitchRank, 'St.#', 0.8),
       (_PdfColId.stitch, AppStrings.colStitch, 1.65),
       (_PdfColId.designNo, AppStrings.colDesignNo, 1.25),
       if (colCfg.showTime) (_PdfColId.time, AppStrings.colTime, 0.95),
@@ -671,11 +681,10 @@ abstract final class ProductionPdfBuilder {
       if (showMeter) (_PdfColId.meter, AppStrings.colMeter, 1.05),
       if (colCfg.showHeads) (_PdfColId.heads, AppStrings.colHeads, 0.85),
       if (colCfg.showRate) (_PdfColId.rate, AppStrings.colRate, 0.95),
-      if (config.includeAmount && colCfg.showAmountRank) (_PdfColId.amountRank, 'Amt.#', 0.85),
       if (config.includeAmount) (_PdfColId.amount, AppStrings.colAmount, 1.6),
-      if (colCfg.showOff) (_PdfColId.off, AppStrings.colOff, 0.75),
-      if (colCfg.showSample) (_PdfColId.sample, AppStrings.colSample, 0.75),
-      if (colCfg.showNotes) (_PdfColId.notes, AppStrings.colNotes, 1.8),
+      if (colCfg.showOff) (_PdfColId.off, AppStrings.colOff, 0.8),
+      if (colCfg.showSample) (_PdfColId.sample, AppStrings.colSample, 0.8),
+      if (colCfg.showNotes) (_PdfColId.notes, AppStrings.colNotes, 1.75),
     ];
   }
 
@@ -765,81 +774,82 @@ abstract final class ProductionPdfBuilder {
       };
     }
 
-    // Build repeating Khata Banner row inside the table so multi-page Khata tables always show Khata name on every page
-    pw.TableRow? khataBannerRow;
-    if (khataTitle != null) {
-      khataBannerRow = pw.TableRow(
-        decoration: const pw.BoxDecoration(color: PdfColors.blueGrey50),
-        repeat: true,
-        children: [
-          for (var cIdx = 0; cIdx < cols.length; cIdx++)
-            pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-              alignment: cIdx == cols.length - 1 ? pw.Alignment.centerRight : pw.Alignment.centerLeft,
-              child: switch (cIdx) {
-                0 => pw.Text('KHATA:', style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: accentPdf)),
-                1 => pw.Text(
-                    khataTotalCount != null && khataTotalCount != rows.length
-                        ? '$khataTitle (${rows.length}/$khataTotalCount)'
-                        : '$khataTitle (${rows.length})',
-                    style: pw.TextStyle(fontSize: 7.0, fontWeight: pw.FontWeight.bold, color: accentPdf),
-                  ),
-                var last when last == cols.length - 1 => pw.Text(
-                    config.includeAmount
-                        ? 'Stitch: ${numFmt.format(khataStitch)} | Rs. ${amtFmt.format(khataAmount)}'
-                        : 'Stitch: ${numFmt.format(khataStitch)}',
-                    style: pw.TextStyle(fontSize: 6.4, fontWeight: pw.FontWeight.bold),
-                  ),
-                _ => pw.SizedBox(),
-              },
-            ),
-        ],
-      );
-    }
+    // Full-width Khata summary banner above the table avoids clipping even when columns change.
+    final countText = khataTotalCount != null && khataTotalCount != rows.length
+        ? '${rows.length}/$khataTotalCount entries'
+        : '${rows.length} entries';
 
-    return pw.Table(
-      border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
-      columnWidths: {
-        for (var i = 0; i < cols.length; i++) i: pw.FlexColumnWidth(cols[i].$3),
-      },
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
-        if (khataBannerRow != null) khataBannerRow,
-        pw.TableRow(
-          decoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
-          repeat: true,
-          children: cols
-              .map((c) => pw.Container(
-                    padding: const pw.EdgeInsets.symmetric(horizontal: 2.5, vertical: 3),
-                    alignment: pw.Alignment.center,
-                    child: pw.Text(c.$2, style: pw.TextStyle(fontSize: 6.4, fontWeight: pw.FontWeight.bold, color: PdfColors.white)),
-                  ))
-              .toList(),
-        ),
-        for (var i = 0; i < rankedRows.length; i++)
-          () {
-            final item = rankedRows[i];
-            final e = item.entry;
-            final hasStitchPerf = config.highlightLowStitch &&
-                !e.isBreakdown &&
-                !e.isSample &&
-                !e.isMeterMode &&
-                e.totalStitch > 0;
-            final tier = hasStitchPerf
-                ? PerformanceClassifier.classify(e.totalStitch, prefs.lowStitchThreshold)
-                : null;
-            final isLow = tier == PerformanceTier.low;
-            final rowBg = switch (tier) {
-              PerformanceTier.low => PdfColors.red50,
-              PerformanceTier.average => PdfColors.orange50,
-              PerformanceTier.top => PdfColors.green50,
-              null => (i.isOdd ? PdfColors.grey100 : PdfColors.white),
-            };
+        if (khataTitle != null)
+          pw.Container(
+            width: double.infinity,
+            padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
+            decoration: pw.BoxDecoration(
+              color: PdfColors.blueGrey50,
+              border: pw.Border.all(color: PdfColors.grey400, width: 0.4),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  pdfSafeText('KHATA: $khataTitle ($countText)'),
+                  style: pw.TextStyle(fontSize: 7.4, fontWeight: pw.FontWeight.bold, color: accentPdf),
+                ),
+                pw.Text(
+                  config.includeAmount
+                      ? 'Total Stitch: ${numFmt.format(khataStitch)}   |   Total Amount: Rs. ${amtFmt.format(khataAmount)}'
+                      : 'Total Stitch: ${numFmt.format(khataStitch)}',
+                  style: pw.TextStyle(fontSize: 6.8, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
+                ),
+              ],
+            ),
+          ),
+        pw.Table(
+          border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+          columnWidths: {
+            for (var i = 0; i < cols.length; i++) i: pw.FlexColumnWidth(cols[i].$3),
+          },
+          children: [
+            pw.TableRow(
+              decoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
+              repeat: true,
+              children: cols
+                  .map((c) => pw.Container(
+                        padding: const pw.EdgeInsets.symmetric(horizontal: 1.8, vertical: 3),
+                        alignment: pw.Alignment.center,
+                        child: pw.Text(c.$2, style: pw.TextStyle(fontSize: 6.3, fontWeight: pw.FontWeight.bold, color: PdfColors.white)),
+                      ))
+                  .toList(),
+            ),
+            for (var i = 0; i < rankedRows.length; i++)
+              () {
+                final item = rankedRows[i];
+                final e = item.entry;
+                final hasStitchPerf = config.highlightLowStitch &&
+                    !e.isBreakdown &&
+                    !e.isSample &&
+                    !e.isMeterMode &&
+                    e.totalStitch > 0;
+                final tier = hasStitchPerf
+                    ? PerformanceClassifier.classify(e.totalStitch, prefs.lowStitchThreshold)
+                    : null;
+                final isLow = tier == PerformanceTier.low;
+                final rowBg = switch (tier) {
+                  PerformanceTier.low => PdfColors.red50,
+                  PerformanceTier.average => PdfColors.orange50,
+                  PerformanceTier.top => PdfColors.green50,
+                  null => (i.isOdd ? PdfColors.grey100 : PdfColors.white),
+                };
 
-            return pw.TableRow(
-              decoration: pw.BoxDecoration(color: rowBg),
-              children: cols.map((c) => buildCell(c.$1, item, i, isLow)).toList(),
-            );
-          }(),
+                return pw.TableRow(
+                  decoration: pw.BoxDecoration(color: rowBg),
+                  children: cols.map((c) => buildCell(c.$1, item, i, isLow)).toList(),
+                );
+              }(),
+          ],
+        ),
       ],
     );
   }
