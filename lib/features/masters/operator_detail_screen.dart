@@ -1,7 +1,7 @@
+import 'dart:isolate';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -10,6 +10,7 @@ import '../../core/utils/production_analytics.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
 import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_date_field.dart';
+import '../../core/widgets/app_pdf_viewer.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
@@ -140,21 +141,25 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                 ),
                 const Divider(height: 1),
                 Expanded(
-                  child: PdfPreview(
-                    maxPageWidth: 820,
-                    canChangeOrientation: false,
-                    canChangePageFormat: false,
-                    pdfFileName: '${widget.operatorName}_Attendance.pdf',
-                    build: (_) => RankingsPdfBuilder.build(
-                      title: '${widget.operatorName} Attendance & Work Log',
-                      periodLabel: periodLabel,
-                      filterSummary: 'Present: $presentDays/${factoryDates.length} | Shifts: ${stats?.totalShifts ?? 0} | Total Stitch: ${fmt.format(stats?.totalStitch ?? 0)}',
-                      calcMode: RankingCalcMode.totalStitch,
-                      prefs: prefs,
-                      headers: headers,
-                      rows: pdfRows,
-                      rightAligns: rightAligns,
-                    ),
+                  child: AppPdfViewer(
+                    versionKey: '${widget.operatorName}|${pdfRows.length}',
+                    fileName: '${widget.operatorName}_Attendance.pdf',
+                    buildPdf: () {
+                      final opName = widget.operatorName;
+                      final summary = 'Present: $presentDays/${factoryDates.length} | Shifts: ${stats?.totalShifts ?? 0} | Total Stitch: ${fmt.format(stats?.totalStitch ?? 0)}';
+                      return Isolate.run(
+                        () => RankingsPdfBuilder.build(
+                          title: '$opName Attendance & Work Log',
+                          periodLabel: periodLabel,
+                          filterSummary: summary,
+                          calcMode: RankingCalcMode.totalStitch,
+                          prefs: prefs,
+                          headers: headers,
+                          rows: pdfRows,
+                          rightAligns: rightAligns,
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],

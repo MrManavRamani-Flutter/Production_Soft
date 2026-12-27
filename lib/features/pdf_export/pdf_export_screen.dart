@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:pdf/pdf.dart';
-import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
@@ -16,6 +15,7 @@ import '../../core/utils/production_analytics.dart';
 import '../../core/utils/production_pdf_builder.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
 import '../../core/widgets/app_dropdown.dart';
+import '../../core/widgets/app_pdf_viewer.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
@@ -81,27 +81,43 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   List<ProductionEntry> _latestPreviewRows = const [];
   PdfReportConfig? _latestPreviewCfg;
 
-  Future<Uint8List> _buildPreviewPdfBytes(PdfPageFormat _) {
+  Future<Uint8List> _generatePdfBytes(
+    List<ProductionEntry> rows,
+    ProductionState state,
+    PdfReportConfig cfg,
+  ) {
+    final reportType = _reportType;
+    final sampleFilter = _sampleFilter;
+    final prefs = state.prefs;
+    final knownOps = _scopedKnownOperators(state);
+    final knownMachines = _scopedOperatorMachines(state);
+    final snapshotRows = List<ProductionEntry>.unmodifiable(rows);
+    return Isolate.run(() {
+      if (reportType == 'operator_ranking') {
+        return ProductionPdfBuilder.buildOperatorRanking(
+          report: ProductionAnalytics.analyze(
+            snapshotRows,
+            knownOperators: knownOps,
+            knownOperatorMachines: knownMachines,
+            sampleMode: sampleFilter,
+          ),
+          prefs: prefs,
+          config: cfg,
+          rawEntries: snapshotRows,
+        );
+      }
+      return ProductionPdfBuilder.build(
+        rows: snapshotRows,
+        prefs: prefs,
+        config: cfg,
+      );
+    });
+  }
+
+  Future<Uint8List> _buildPreviewPdfBytes() {
     final state = _latestPreviewState ?? context.read<ProductionState>();
-    final rows = _latestPreviewRows;
     final cfg = _latestPreviewCfg ?? _config(_orderedKhatas(state));
-    return _reportType == 'operator_ranking'
-        ? ProductionPdfBuilder.buildOperatorRanking(
-            report: ProductionAnalytics.analyze(
-              rows,
-              knownOperators: _scopedKnownOperators(state),
-              knownOperatorMachines: _scopedOperatorMachines(state),
-              sampleMode: _sampleFilter,
-            ),
-            prefs: state.prefs,
-            config: cfg,
-            rawEntries: rows,
-          )
-        : ProductionPdfBuilder.build(
-            rows: rows,
-            prefs: state.prefs,
-            config: cfg,
-          );
+    return _generatePdfBytes(_latestPreviewRows, state, cfg);
   }
 
   @override
@@ -439,23 +455,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       );
 
   Future<void> _saveFinalPdf(List<ProductionEntry> rows, ProductionState state, PdfReportConfig cfg) async {
-    final bytes = _reportType == 'operator_ranking'
-        ? await ProductionPdfBuilder.buildOperatorRanking(
-            report: ProductionAnalytics.analyze(
-              rows,
-              knownOperators: _scopedKnownOperators(state),
-              knownOperatorMachines: _scopedOperatorMachines(state),
-              sampleMode: _sampleFilter,
-            ),
-            prefs: state.prefs,
-            config: cfg,
-            rawEntries: rows,
-          )
-        : await ProductionPdfBuilder.build(
-            rows: rows,
-            prefs: state.prefs,
-            config: cfg,
-          );
+    final bytes = await _generatePdfBytes(rows, state, cfg);
     final prefix = _reportType == 'operator_ranking' ? 'Operator_Ranking' : 'Production_Report';
     final saved = await FilePicker.saveFile(
       dialogTitle: 'Export Final Production PDF',
@@ -905,15 +905,10 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
             ),
           ),
           Expanded(
-            child: PdfPreview(
-              key: ValueKey('pdf_preview_$_previewVersion'),
-              maxPageWidth: 820,
-              canChangeOrientation: false,
-              canChangePageFormat: false,
-              allowSharing: false,
-              allowPrinting: true,
-              useActions: true,
-              build: _buildPreviewPdfBytes,
+            child: AppPdfViewer(
+              versionKey: _previewVersion,
+              fileName: '${_reportType == 'operator_ranking' ? 'Operator_Ranking' : 'Production_Report'}.pdf',
+              buildPdf: _buildPreviewPdfBytes,
             ),
           ),
         ],

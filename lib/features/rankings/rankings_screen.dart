@@ -1,7 +1,7 @@
+import 'dart:isolate';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
@@ -12,6 +12,7 @@ import '../../core/utils/production_analytics.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
 import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_excel_table.dart';
+import '../../core/widgets/app_pdf_viewer.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../models/app_preferences.dart';
 import '../../models/production_entry.dart';
@@ -401,22 +402,27 @@ class _RankingsScreenState extends State<RankingsScreen> {
               ),
               const Divider(height: 1),
               Expanded(
-                child: PdfPreview(
-                  maxPageWidth: 820,
-                  canChangeOrientation: false,
-                  canChangePageFormat: false,
-                  pdfFileName: 'ProductionPulse_${title.replaceAll(' ', '_')}.pdf',
-                  build: (_) => RankingsPdfBuilder.build(
-                    title: title,
-                    periodLabel: report.periodLabel,
-                    filterSummary: _filterSummary(),
-                    calcMode: _tab == 0 ? _calcMode : RankingCalcMode.totalStitch,
-                    prefs: prefs,
-                    headers: headers,
-                    rows: pdfRows,
-                    rightAligns: rightAligns,
-                    sections: pdfSections,
-                  ),
+                child: AppPdfViewer(
+                  versionKey: '$title|${pdfRows.length}',
+                  fileName: 'ProductionPulse_${title.replaceAll(' ', '_')}.pdf',
+                  buildPdf: () {
+                    final calc = _tab == 0 ? _calcMode : RankingCalcMode.totalStitch;
+                    final summary = _filterSummary();
+                    final period = report.periodLabel;
+                    return Isolate.run(
+                      () => RankingsPdfBuilder.build(
+                        title: title,
+                        periodLabel: period,
+                        filterSummary: summary,
+                        calcMode: calc,
+                        prefs: prefs,
+                        headers: headers,
+                        rows: pdfRows,
+                        rightAligns: rightAligns,
+                        sections: pdfSections,
+                      ),
+                    );
+                  },
                 ),
               ),
             ],

@@ -14,6 +14,7 @@ import 'package:production_pulse/core/utils/production_analytics.dart';
 import 'package:production_pulse/core/utils/production_pdf_builder.dart';
 import 'package:production_pulse/core/utils/rankings_pdf_builder.dart';
 import 'package:production_pulse/core/widgets/app_dropdown.dart';
+import 'package:production_pulse/core/widgets/app_pdf_viewer.dart';
 import 'package:production_pulse/core/widgets/confirm_dialog.dart';
 import 'package:production_pulse/core/widgets/grid_autocomplete_cell.dart';
 import 'package:production_pulse/core/widgets/production_calendar_dialog.dart';
@@ -1898,6 +1899,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('D-FULL'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AppPdfViewer builds once per versionKey, skips rebuild on resize, and avoids stuck spinner', (tester) async {
+    int buildCalls = 0;
+    Widget buildHost(int version) => MaterialApp(
+          home: Scaffold(
+            body: AppPdfViewer(
+              versionKey: version,
+              buildPdf: () async {
+                buildCalls++;
+                return Uint8List.fromList([0x25, 0x50, 0x44, 0x46]);
+              },
+            ),
+          ),
+        );
+
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(buildHost(0));
+    await tester.pumpAndSettle();
+    expect(buildCalls, 1);
+    expect(find.textContaining('PDF ready'), findsOneWidget);
+
+    // Resizing window with identical versionKey must NOT rebuild PDF
+    tester.view.physicalSize = const Size(1920, 1200);
+    await tester.pumpWidget(buildHost(0));
+    await tester.pumpAndSettle();
+    expect(buildCalls, 1);
+
+    // Bumping versionKey triggers a fresh build
+    await tester.pumpWidget(buildHost(1));
+    await tester.pumpAndSettle();
+    expect(buildCalls, 2);
   });
 }
 
