@@ -78,9 +78,9 @@ class _RankingsScreenState extends State<RankingsScreen> {
     _enabledOpCols = Set<String>.from(
       saved.isNotEmpty ? saved : AppPreferences.defaultRankingFields,
     );
-    // Upgrade legacy saved lists that predate Khata, M.No & Amt Rank columns.
-    if (saved.isNotEmpty && !saved.contains('machine')) {
-      _enabledOpCols.addAll(['khata', 'machine', 'amt_rank']);
+    // Upgrade genuine pre-tier v1 saved lists cleanly without overriding manual user toggles.
+    if (saved.isNotEmpty && !saved.contains('perf')) {
+      _enabledOpCols.addAll(['khata', 'machine', 'amt_rank', 'perf']);
     }
   }
 
@@ -92,7 +92,14 @@ class _RankingsScreenState extends State<RankingsScreen> {
     super.dispose();
   }
 
+  bool get _hasNarrowingFilter =>
+      _shiftFilter != AppStrings.shiftAll ||
+      _sampleFilter != 'Real' ||
+      (_singleDateMode ? _singleDate != null : (_fromDate != null || _toDate != null)) ||
+      _searchCtrl.text.trim().isNotEmpty;
+
   List<String> _scopedKnownOperators(ProductionState state) {
+    if (_hasNarrowingFilter) return const [];
     if (_operatorFilter != AppStrings.allOperators) return [_operatorFilter];
     return state.activeOperators.where((o) {
       if (_machineFilter != AppStrings.allMachines) {
@@ -110,8 +117,10 @@ class _RankingsScreenState extends State<RankingsScreen> {
 
   List<ProductionEntry> _filtered(ProductionState state) {
     final q = _searchCtrl.text.trim().toLowerCase();
+    final khataTarget = _khataFilter.trim().toLowerCase();
+    final opTarget = _operatorFilter.trim().toLowerCase();
     return state.entries.where((e) {
-      if (_khataFilter != AppStrings.allKhatas && e.khataName != _khataFilter) return false;
+      if (_khataFilter != AppStrings.allKhatas && e.khataName.trim().toLowerCase() != khataTarget) return false;
       if (_machineFilter != AppStrings.allMachines) {
         final parts = _machineFilter.split('::');
         if (parts.length == 2) {
@@ -119,12 +128,12 @@ class _RankingsScreenState extends State<RankingsScreen> {
               e.machineNo.trim().toUpperCase() != parts[1].trim().toUpperCase()) {
             return false;
           }
-        } else if (e.machineNo != _machineFilter) {
+        } else if (e.machineNo.trim().toUpperCase() != _machineFilter.trim().toUpperCase()) {
           return false;
         }
       }
       if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
-      if (_operatorFilter != AppStrings.allOperators && e.operatorName != _operatorFilter) return false;
+      if (_operatorFilter != AppStrings.allOperators && e.operatorName.trim().toLowerCase() != opTarget) return false;
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
       final d = DateParseUtils.dateOnly(e.date);
@@ -145,6 +154,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
   }
 
   Map<String, List<String>> _scopedOperatorMachines(ProductionState state) {
+    if (_hasNarrowingFilter) return const {};
     final out = <String, List<String>>{};
     for (final o in state.activeOperators) {
       if (_operatorFilter != AppStrings.allOperators &&
@@ -396,7 +406,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
                     title: title,
                     periodLabel: report.periodLabel,
                     filterSummary: _filterSummary(),
-                    calcMode: _calcMode,
+                    calcMode: _tab == 0 ? _calcMode : RankingCalcMode.totalStitch,
                     prefs: prefs,
                     headers: headers,
                     rows: pdfRows,
@@ -413,7 +423,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
   }
 
   List<OperatorAttendanceRank> _applyOpFilters(List<OperatorAttendanceRank> input, int lowThreshold) {
-    var list = RankingsPdfBuilder.sortOperators(input, _calcMode);
+    final khataNames = context.read<ProductionState>().activeKhatas.map((k) => k.name).toList();
+    var list = RankingsPdfBuilder.sortOperators(input, _calcMode, khataOrder: khataNames);
     if (_perfFilter != null) {
       list = list
           .where((r) => PerformanceClassifier.classify(r.avgStitchPerDay, lowThreshold) == _perfFilter)
@@ -432,7 +443,7 @@ class _RankingsScreenState extends State<RankingsScreen> {
     bool forPdf = false,
   }) {
     return switch (colId) {
-      'rank' => _calcMode == RankingCalcMode.machineAsc ? '#${r.rank}' : '#$displayRank',
+      'rank' => '#${r.rank}',
       'amt_rank' => '#${r.amountRank > 0 ? r.amountRank : displayRank}',
       'perf' => PerformanceClassifier.classify(r.avgStitchPerDay, lowThreshold).shortLabel,
       'operator' => r.operatorName,
@@ -746,31 +757,52 @@ class _RankingsScreenState extends State<RankingsScreen> {
     List<ProductionEntry> entries,
     AppPreferences prefs,
   ) {
-    final byGroup = <String, List<ProductionEntry>>{};
+    final state = context.read<ProductionState>();
+    final khatas = state.activeKhatas.toList()..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    final orderMap = <String, int>{
+      for (var i = 0; i < khatas.length; i++) khatas[i].name.trim().toLowerCase(): i,
+    };
     final isMachineGroup = _groupBy == 'machine';
+    final byGroup = <String, ({String khata, String machine, List<ProductionEntry> entries})>{};
     for (final e in entries) {
-      final key = isMachineGroup
-          ? '${e.khataName.trim()} • ${e.machineNo.trim().toUpperCase()}'
-          : e.khataName.trim();
-      byGroup.putIfAbsent(key, () => []).add(e);
+      final k = e.khataName.trim();
+      final m = e.machineNo.trim().toUpperCase();
+      final key = isMachineGroup ? '$k\u0000$m' : k;
+      byGroup.putIfAbsent(key, () => (khata: k, machine: m, entries: [])).entries.add(e);
     }
-    final keys = byGroup.keys.toList();
-    if (isMachineGroup) {
-      keys.sort((a, b) {
-        final pa = a.split(' • ');
-        final pb = b.split(' • ');
-        final ka = pa.first.toLowerCase();
-        final kb = pb.first.toLowerCase();
-        if (ka != kb) return ka.compareTo(kb);
-        return ProductionAnalytics.compareMachineNo(pa.last, pb.last);
+    final keys = byGroup.keys.toList()
+      ..sort((a, b) {
+        final ga = byGroup[a]!;
+        final gb = byGroup[b]!;
+        final oa = orderMap[ga.khata.toLowerCase()] ?? 9999;
+        final ob = orderMap[gb.khata.toLowerCase()] ?? 9999;
+        if (oa != ob) return oa.compareTo(ob);
+        final kCmp = ga.khata.toLowerCase().compareTo(gb.khata.toLowerCase());
+        if (kCmp != 0) return kCmp;
+        return isMachineGroup ? ProductionAnalytics.compareMachineNo(ga.machine, gb.machine) : 0;
       });
-    }
+
     final groups = <({String label, List<OperatorAttendanceRank> ops})>[];
     for (final key in keys) {
-      final kReport = ProductionAnalytics.analyze(byGroup[key]!, sampleMode: _sampleFilter);
+      final grp = byGroup[key]!;
+      final kReport = ProductionAnalytics.analyze(
+        grp.entries,
+        knownOperators: _hasNarrowingFilter
+            ? const []
+            : state.activeOperators
+                .where((o) => isMachineGroup
+                    ? o.isAssignedTo(grp.khata, grp.machine)
+                    : o.assignedMachines.any((m) => m.trim().toLowerCase().startsWith('${grp.khata.toLowerCase()}::')))
+                .map((o) => o.name)
+                .toList(),
+        sampleMode: _sampleFilter,
+      );
       final src = _machineWiseOperators ? kReport.machineOperatorRanks : kReport.operatorRanks;
       final kOps = _applyOpFilters(src, prefs.lowStitchThreshold);
-      if (kOps.isNotEmpty) groups.add((label: key, ops: kOps));
+      if (kOps.isNotEmpty) {
+        final label = isMachineGroup ? '${grp.khata} • ${grp.machine}' : grp.khata;
+        groups.add((label: label, ops: kOps));
+      }
     }
     return groups;
   }
@@ -868,8 +900,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
                       cells: activeCols.map((c) {
                         final text = _opCellValue(r, displayRank, c.id, fmt, amtFmt, prefs.lowStitchThreshold);
                         Color? color;
-                        if (c.id == 'rank' && displayRank <= 3) color = AppTheme.warningAmber;
-                        if (c.id == 'amt_rank') color = AppTheme.successGreen;
+                        if (c.id == 'rank' && r.rank <= 3) color = AppTheme.warningAmber;
+                        if (c.id == 'amt_rank') color = r.amountRank <= 3 ? AppTheme.successGreen : AppTheme.textSecondary(context, prefs);
                         if (c.id == 'perf') color = tier.color;
                         if (c.id == 'operator' || c.id == 'working_days') color = AppTheme.infoBlue;
                         if (c.id == 'machine') color = accent;

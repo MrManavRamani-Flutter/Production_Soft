@@ -30,6 +30,7 @@ class AppPaginationBar extends StatelessWidget {
     const allowedSizes = {25, 50, 100, -1};
     final safeRowsPerPage = allowedSizes.contains(rowsPerPage) ? rowsPerPage : 25;
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
         color: AppTheme.cardBg(context, prefs),

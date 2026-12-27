@@ -103,24 +103,32 @@ abstract final class RankingsPdfBuilder {
             padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
             color: PdfColors.blueGrey100,
             child: pw.Text(
-              sectionTitle,
+              pdfSafeText(sectionTitle),
               style: pw.TextStyle(fontSize: 9.2, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
             ),
           ),
         ],
         pw.Table(
           border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
+          columnWidths: {
+            for (int i = 0; i < headers.length; i++)
+              i: pw.FlexColumnWidth(
+                headers[i] == 'Operator' || headers[i] == 'Khata' || headers[i] == 'Top Operator'
+                    ? 2.2
+                    : (headers[i].length > 8 ? 1.5 : 1.0),
+              ),
+          },
           children: [
             pw.TableRow(
               decoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
               repeat: true,
               children: List.generate(headers.length, (i) {
                 return pw.Padding(
-                  padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                  padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 5),
                   child: pw.Text(
-                    headers[i],
+                    pdfSafeText(headers[i]),
                     textAlign: rightAligns[i] ? pw.TextAlign.right : pw.TextAlign.left,
-                    style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
+                    style: pw.TextStyle(fontSize: 8.0, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
                   ),
                 );
               }),
@@ -134,12 +142,12 @@ abstract final class RankingsPdfBuilder {
                 ),
                 children: List.generate(rows[r].length, (c) {
                   return pw.Padding(
-                    padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4.5),
+                    padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                     child: pw.Text(
-                      rows[r][c],
+                      pdfSafeText(rows[r][c]),
                       textAlign: rightAligns[c] ? pw.TextAlign.right : pw.TextAlign.left,
                       style: pw.TextStyle(
-                        fontSize: 8.2,
+                        fontSize: 7.8,
                         fontWeight: c == 0 ? pw.FontWeight.bold : pw.FontWeight.normal,
                       ),
                     ),
@@ -176,13 +184,16 @@ abstract final class RankingsPdfBuilder {
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text(
-                  pdfSafeText('${prefs.companyName} - $title'),
-                  style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
+                pw.Expanded(
+                  child: pw.Text(
+                    pdfSafeText('${prefs.companyName} - $title'),
+                    style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey900),
+                  ),
                 ),
+                pw.SizedBox(width: 8),
                 pw.Text(
-                  pdfSafeText('Ranked by: ${calcMode.label}'),
-                  style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.blue700),
+                  pdfSafeText('Sort: ${calcMode.label}'),
+                  style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.blue700),
                 ),
               ],
             ),
@@ -252,12 +263,25 @@ abstract final class RankingsPdfBuilder {
   /// Sorts operator ranks according to the user's chosen [RankingCalcMode].
   static List<OperatorAttendanceRank> sortOperators(
     List<OperatorAttendanceRank> input,
-    RankingCalcMode mode,
-  ) {
+    RankingCalcMode mode, {
+    List<String> khataOrder = const [],
+  }) {
+    final orderMap = khataOrder.isEmpty
+        ? null
+        : <String, int>{
+            for (var i = 0; i < khataOrder.length; i++) khataOrder[i].trim().toLowerCase(): i,
+          };
     final list = List<OperatorAttendanceRank>.from(input);
     list.sort((a, b) {
       if (mode == RankingCalcMode.machineAsc) {
-        final kCmp = a.khataName.trim().toLowerCase().compareTo(b.khataName.trim().toLowerCase());
+        final ka = a.khataName.trim().toLowerCase();
+        final kb = b.khataName.trim().toLowerCase();
+        if (orderMap != null) {
+          final oa = orderMap[ka] ?? 9999;
+          final ob = orderMap[kb] ?? 9999;
+          if (oa != ob) return oa.compareTo(ob);
+        }
+        final kCmp = ka.compareTo(kb);
         if (kCmp != 0) return kCmp;
         final mCmp = ProductionAnalytics.compareMachineNo(a.machineNo, b.machineNo);
         if (mCmp != 0) return mCmp;
@@ -289,7 +313,12 @@ abstract final class RankingsPdfBuilder {
   }) {
     if (input.isEmpty) return input;
     final n = input.length;
-    final avgAmt = n == 0 ? 0.0 : input.fold<double>(0.0, (s, r) => s + r.totalAmount) / n;
+    final positiveAmts = input.where((r) => r.totalAmount > 0).toList();
+    final avgAmt = positiveAmts.isEmpty
+        ? 0.0
+        : positiveAmts.fold<double>(0.0, (s, r) => s + r.totalAmount) / positiveAmts.length;
+    final activeCount = input.where((r) => r.totalShifts > 0).length;
+    final effectiveN = activeCount > 0 ? activeCount : n;
     final maxRankStitch = switch (stitchFilter) {
       StitchFilterOption.top3 => 3,
       StitchFilterOption.top5 => 5,
@@ -317,7 +346,7 @@ abstract final class RankingsPdfBuilder {
         StitchFilterOption.top8 ||
         StitchFilterOption.top10 =>
           r.rank <= maxRankStitch,
-        StitchFilterOption.bottom5 => r.rank > (n - 5).clamp(0, n),
+        StitchFilterOption.bottom5 => r.rank > (effectiveN - 5).clamp(0, effectiveN) && (activeCount == 0 || r.totalShifts > 0),
         StitchFilterOption.nonZero => r.totalStitch > 0,
       };
       if (!stitchOk) return false;
@@ -331,7 +360,7 @@ abstract final class RankingsPdfBuilder {
         AmountFilterOption.top8 ||
         AmountFilterOption.top10 =>
           r.amountRank <= maxRankAmt,
-        AmountFilterOption.bottom5 => r.amountRank > (n - 5).clamp(0, n),
+        AmountFilterOption.bottom5 => r.amountRank > (effectiveN - 5).clamp(0, effectiveN) && (activeCount == 0 || r.totalShifts > 0),
         AmountFilterOption.nonZero => r.totalAmount > 0,
       };
       return amtOk;

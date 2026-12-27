@@ -95,6 +95,7 @@ class MatrixSlotRow extends StatelessWidget {
   final ValueNotifier<MatrixSlot?> focusedSlot;
   final ValueNotifier<int> totalsTick;
   final bool isHighlighted;
+  final DateTime selectedDate;
   final void Function(int rowIdx, int colIdx, int dRow, int dCol) onMoveGrid;
   final Future<bool> Function(MatrixSlot slot) onSaveSlot;
   final void Function(MatrixSlot slot) onSwapSlot;
@@ -109,6 +110,7 @@ class MatrixSlotRow extends StatelessWidget {
     required this.focusedSlot,
     required this.totalsTick,
     this.isHighlighted = false,
+    required this.selectedDate,
     required this.onMoveGrid,
     required this.onSaveSlot,
     required this.onSwapSlot,
@@ -231,18 +233,20 @@ class MatrixSlotRow extends StatelessWidget {
                 _gridField(context, rowIdx, 5, slot.timeCtrl, slot.focusNodes[5], 5, enabled: !locked && !slot.isBreakdown, prefs: prefs, hint: '00:00', extraFormatters: const [TimeColonFormatter()]),
                 Expanded(
                   flex: 4,
-                  child: Transform.scale(
-                    scale: 0.72,
-                    child: Switch(
-                      value: slot.isMeter,
-                      onChanged: locked || slot.isBreakdown
-                          ? null
-                          : (v) {
-                              slot.isMeter = v;
-                              slot.recalc(state);
-                              slot.tick.value++;
-                              totalsTick.value++;
-                            },
+                  child: ExcludeFocus(
+                    child: Transform.scale(
+                      scale: 0.72,
+                      child: Switch(
+                        value: slot.isMeter,
+                        onChanged: locked || slot.isBreakdown
+                            ? null
+                            : (v) {
+                                slot.isMeter = v;
+                                slot.recalc(state);
+                                slot.tick.value++;
+                                totalsTick.value++;
+                              },
+                      ),
                     ),
                   ),
                 ),
@@ -283,29 +287,39 @@ class MatrixSlotRow extends StatelessWidget {
                 ),
                 Expanded(
                   flex: 3,
-                  child: Checkbox(
-                    value: slot.isBreakdown,
-                    onChanged: locked
-                        ? null
-                        : (v) {
-                            slot.isBreakdown = v ?? false;
-                            slot.recalc(state);
-                            slot.tick.value++;
-                            totalsTick.value++;
-                          },
+                  child: ExcludeFocus(
+                    child: Transform.scale(
+                      scale: 0.85,
+                      child: Checkbox(
+                        value: slot.isBreakdown,
+                        onChanged: locked
+                            ? null
+                            : (v) {
+                                slot.isBreakdown = v ?? false;
+                                slot.recalc(state);
+                                slot.tick.value++;
+                                totalsTick.value++;
+                              },
+                      ),
+                    ),
                   ),
                 ),
                 Expanded(
                   flex: 3,
-                  child: Checkbox(
-                    value: slot.isSample,
-                    onChanged: locked
-                        ? null
-                        : (v) {
-                            slot.isSample = v ?? false;
-                            slot.tick.value++;
-                            totalsTick.value++;
-                          },
+                  child: ExcludeFocus(
+                    child: Transform.scale(
+                      scale: 0.85,
+                      child: Checkbox(
+                        value: slot.isSample,
+                        onChanged: locked
+                            ? null
+                            : (v) {
+                                slot.isSample = v ?? false;
+                                slot.tick.value++;
+                                totalsTick.value++;
+                              },
+                      ),
+                    ),
                   ),
                 ),
                 _gridField(context, rowIdx, 10, slot.notesCtrl, slot.focusNodes[10], 8, enabled: !locked, prefs: prefs, hint: 'NOTES', uppercase: true),
@@ -405,7 +419,12 @@ class MatrixSlotRow extends StatelessWidget {
                           Text(slot.saved == null ? AppStrings.btnSave : AppStrings.btnUpdate, style: TextStyle(fontSize: AppTheme.scaled(11, prefs))),
                           if (slot.saveFocusNode.hasFocus) ...[
                             const SizedBox(width: 4),
-                            ShortcutBadge('↵', prefs: prefs, inverted: true),
+                            ShortcutBadge(
+                              '↵',
+                              prefs: prefs,
+                              inverted: true,
+                              color: slot.saved == null ? AppTheme.successGreenDark : AppTheme.warningAmber,
+                            ),
                           ],
                         ],
                       ),
@@ -422,6 +441,7 @@ class MatrixSlotRow extends StatelessWidget {
                         khata: slot.khata,
                         machineNo: slot.machineNo,
                         shift: slot.shift,
+                        beforeOrOnDate: selectedDate,
                         isSample: slot.isSample,
                       );
                       slot.loadFromSaved(
@@ -432,6 +452,7 @@ class MatrixSlotRow extends StatelessWidget {
                       );
                       slot.tick.value++;
                       totalsTick.value++;
+                      slot.saveFocusNode.requestFocus();
                     },
                   ),
                 if (!locked && slot.saved == null)

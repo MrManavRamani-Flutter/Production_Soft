@@ -171,25 +171,27 @@ class ProductionAnalyticsReport {
 }
 
 abstract final class ProductionAnalytics {
-  static final RegExp _firstDigits = RegExp(r'(\d+)');
+  static final RegExp _chunkPattern = RegExp(r'(\d+|\D+)');
 
-  /// Natural ascending comparator for machine numbers (e.g. M-01 < M-02 < M-09 < M-10).
+  /// Natural ascending comparator for machine numbers (e.g. M-01 < M-02 < M-1-2 < M-1-10).
   static int compareMachineNo(String a, String b) {
     final sa = a.trim().toUpperCase();
     final sb = b.trim().toUpperCase();
     if (sa == sb) return 0;
-    final ma = _firstDigits.firstMatch(sa);
-    final mb = _firstDigits.firstMatch(sb);
-    if (ma != null && mb != null) {
-      final pa = sa.substring(0, ma.start);
-      final pb = sb.substring(0, mb.start);
-      final pCmp = pa.compareTo(pb);
-      if (pCmp != 0) return pCmp;
-      final na = int.tryParse(ma.group(1)!) ?? 0;
-      final nb = int.tryParse(mb.group(1)!) ?? 0;
-      if (na != nb) return na.compareTo(nb);
+    final ma = _chunkPattern.allMatches(sa).map((m) => m.group(0)!).toList();
+    final mb = _chunkPattern.allMatches(sb).map((m) => m.group(0)!).toList();
+    final len = ma.length < mb.length ? ma.length : mb.length;
+    for (var i = 0; i < len; i++) {
+      final na = int.tryParse(ma[i]);
+      final nb = int.tryParse(mb[i]);
+      if (na != null && nb != null) {
+        if (na != nb) return na.compareTo(nb);
+      } else {
+        final cmp = ma[i].compareTo(mb[i]);
+        if (cmp != 0) return cmp;
+      }
     }
-    return sa.compareTo(sb);
+    return ma.length.compareTo(mb.length);
   }
 
   /// Deterministic machine-ascending comparator for production entries (Khata -> M.No -> Day/Night -> Date).
@@ -541,7 +543,13 @@ class _OpAcc {
       final list = machines.toList()..sort(ProductionAnalytics.compareMachineNo);
       return list.join(', ');
     }
-    final list = khataMachinePairs.toList()..sort();
+    final list = khataMachinePairs.toList()
+      ..sort((a, b) {
+        final pa = a.split('::');
+        final pb = b.split('::');
+        final k = pa.first.toLowerCase().compareTo(pb.first.toLowerCase());
+        return k != 0 ? k : ProductionAnalytics.compareMachineNo(pa.last, pb.last);
+      });
     return list.map((p) => p.replaceAll('::', ' ')).join(', ');
   }
 

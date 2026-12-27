@@ -66,7 +66,9 @@ class ProductionState extends ChangeNotifier {
 
     final khataPrefix = '${khata.trim().toLowerCase()}::';
     final khataOps = activeOperators
-        .where((o) => o.assignedMachines.any((m) => m.trim().toLowerCase().startsWith(khataPrefix)))
+        .where((o) =>
+            o.assignedMachines.isEmpty ||
+            o.assignedMachines.any((m) => m.trim().toLowerCase().startsWith(khataPrefix)))
         .toList();
     return khataOps.isNotEmpty ? khataOps : activeOperators;
   }
@@ -79,7 +81,10 @@ class ProductionState extends ChangeNotifier {
             x.khataName.trim().toLowerCase() == khata.trim().toLowerCase() &&
             x.machineNo.trim().toUpperCase() == machineNo.trim().toUpperCase())
         .firstOrNull;
-    return m?.defaultOperator ?? '';
+    final defOp = m?.defaultOperator.trim() ?? '';
+    if (defOp.isEmpty) return '';
+    final isOpActive = activeOperators.any((o) => o.name.trim().toUpperCase() == defOp.toUpperCase());
+    return isOpActive ? defOp : '';
   }
 
   /// Resolves remembered Heads & Rate for a given [khata], [machineNo], and [shift]
@@ -106,19 +111,18 @@ class ProductionState extends ChangeNotifier {
 
     T? findMetric<T>(
       bool Function(ProductionEntry e) scope,
-      T? Function(ProductionEntry e) selector,
-    ) {
-      for (final strictDate in [if (cutoff != null) true, false]) {
-        for (final nonBreakdownOnly in [true, false]) {
-          for (final matchSampleOnly in [true, false]) {
-            for (final e in _entries) {
-              if (nonBreakdownOnly && e.isBreakdown) continue;
-              if (matchSampleOnly && e.isSample != isSample) continue;
-              if (strictDate && cutoff != null && DateParseUtils.dateOnly(e.date).isAfter(cutoff)) continue;
-              if (!scope(e)) continue;
-              final val = selector(e);
-              if (val != null) return val;
-            }
+      T? Function(ProductionEntry e) selector, {
+      required bool strictDate,
+    }) {
+      for (final nonBreakdownOnly in [true, false]) {
+        for (final matchSampleOnly in [true, false]) {
+          for (final e in _entries) {
+            if (nonBreakdownOnly && e.isBreakdown) continue;
+            if (matchSampleOnly && e.isSample != isSample) continue;
+            if (strictDate && cutoff != null && DateParseUtils.dateOnly(e.date).isAfter(cutoff)) continue;
+            if (!scope(e)) continue;
+            final val = selector(e);
+            if (val != null) return val;
           }
         }
       }
@@ -143,15 +147,21 @@ class ProductionState extends ChangeNotifier {
 
     bool sameKhata(ProductionEntry e) => e.khataName.trim().toLowerCase() == kTarget;
 
-    final resolvedHeads = findMetric(sameKhataMachineShift, headsOf) ??
-        findMetric(sameKhataMachine, headsOf) ??
+    T? searchWithCutoff<T>(List<bool Function(ProductionEntry e)> scopes, T? Function(ProductionEntry e) selector) {
+      for (final strict in [if (cutoff != null) true, false]) {
+        for (final s in scopes) {
+          final found = findMetric(s, selector, strictDate: strict);
+          if (found != null) return found;
+        }
+      }
+      return null;
+    }
+
+    final resolvedHeads = searchWithCutoff([sameKhataMachineShift, sameKhataMachine], headsOf) ??
         machineObj?.headCapacity ??
         _prefs.defaultHeads;
 
-    final resolvedRate = findMetric(sameKhataMachineShift, rateOf) ??
-        findMetric(sameKhataMachine, rateOf) ??
-        findMetric(sameKhataShift, rateOf) ??
-        findMetric(sameKhata, rateOf) ??
+    final resolvedRate = searchWithCutoff([sameKhataMachineShift, sameKhataMachine, sameKhataShift, sameKhata], rateOf) ??
         _prefs.defaultRate;
 
     return (heads: resolvedHeads, rate: resolvedRate);
@@ -293,6 +303,12 @@ class ProductionState extends ChangeNotifier {
   Future<void> deleteTrashItem(int trashId) async {
     await _db.deleteTrashItem(trashId);
     await reloadAll();
+  }
+
+  Future<int> restoreAllFromTrash() async {
+    final count = await _db.restoreAllTrashItems();
+    await reloadAll();
+    return count;
   }
 
   Future<void> emptyTrash() async {

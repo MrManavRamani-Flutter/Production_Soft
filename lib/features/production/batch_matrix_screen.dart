@@ -90,10 +90,16 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   }
 
   void _buildSlots() {
-    for (final s in _slots) {
-      s.dispose();
-    }
+    final oldSlots = List<MatrixSlot>.from(_slots);
     _slots.clear();
+    _swapSource = null;
+    if (oldSlots.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final s in oldSlots) {
+          s.dispose();
+        }
+      });
+    }
     final state = context.read<ProductionState>();
     final khatas = state.activeKhatas.toList()..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
     for (final k in khatas) {
@@ -153,7 +159,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         if (match != null) {
           slot.suppressListeners = true;
           if (match.rate > 0) slot.rateCtrl.text = CalculationEngine.formatRate(match.rate);
-          if (match.itemType.isNotEmpty) slot.itemCtrl.text = match.itemType.toUpperCase();
+          slot.itemCtrl.text = match.itemType.trim().toUpperCase() == 'NONE'
+              ? ''
+              : match.itemType.toUpperCase();
           if (match.embTime.isNotEmpty && match.embTime != '00:00') slot.timeCtrl.text = match.embTime;
           slot.suppressListeners = false;
         }
@@ -231,6 +239,11 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     final meter = slot.isBreakdown || !slot.isMeter ? 0.0 : (double.tryParse(slot.meterCtrl.text.trim()) ?? 0.0);
     final heads = slot.effectiveHeads();
     final rate = slot.effectiveRate();
+    if (slot.rateCtrl.text.trim().isNotEmpty && rate <= 0) {
+      if (showFeedback) AppSnackBar.showWarning(context, message: AppStrings.errRequiredRate);
+      batchErrors?.add(AppStrings.errRequiredRate);
+      return false;
+    }
     final tBreak = slot.tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(slot.tBreakCtrl.text.trim()) ?? 0);
 
     final dupSlot = state.findDuplicateSlot(
@@ -313,6 +326,9 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         notes: slot.isBreakdown && slot.notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : slot.notesCtrl.text.trim().toUpperCase(),
       ));
       if (!mounted) return true;
+      if (_swapSource == slot) {
+        setState(() => _swapSource = null);
+      }
       if (_conflictMessage != null || _highlightedSlotKey != null) {
         setState(() {
           _conflictMessage = null;
@@ -430,10 +446,19 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     setState(() => _savingAll = true);
     int saved = 0;
     final errors = <String>[];
+    ProductionEntry? firstConflict;
     try {
       for (final s in pending) {
-        if (await _saveSlot(s, state, showFeedback: false, batchErrors: errors)) saved++;
+        final ok = await _saveSlot(s, state, showFeedback: false, batchErrors: errors);
+        if (ok) {
+          saved++;
+        } else if (firstConflict == null && _conflictEntry != null) {
+          firstConflict = _conflictEntry;
+        }
         if (!mounted) return;
+      }
+      if (firstConflict != null) {
+        _conflictEntry = firstConflict;
       }
       if (mounted) {
         if (errors.isEmpty) {
@@ -495,6 +520,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     final tm = a.isMeter; a.isMeter = b.isMeter; b.isMeter = tm;
     final tb = a.isBreakdown; a.isBreakdown = b.isBreakdown; b.isBreakdown = tb;
     final ts = a.isSample; a.isSample = b.isSample; b.isSample = ts;
+    final ld = a.lastDesignText; a.lastDesignText = b.lastDesignText; b.lastDesignText = ld;
     a.suppressListeners = false;
     b.suppressListeners = false;
     a.recalc(state);
@@ -574,7 +600,10 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
   }
 
   void _shiftDate(int deltaDays) {
-    setState(() => _selectedDate = _selectedDate.add(Duration(days: deltaDays)));
+    setState(() {
+      _selectedDate = _selectedDate.add(Duration(days: deltaDays));
+      _swapSource = null;
+    });
     _syncFromProvider();
   }
 
@@ -648,13 +677,22 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       const SingleActivator(LogicalKeyboardKey.escape): () {
         final focused = _focusedSlot.value;
         if (focused != null && focused.saved != null && focused.isEditingSaved) {
+          final def = state.rememberedDefaultsFor(
+            khata: focused.khata,
+            machineNo: focused.machineNo,
+            shift: focused.shift,
+            beforeOrOnDate: _selectedDate,
+            isSample: focused.isSample,
+          );
           focused.loadFromSaved(
             focused.saved,
             state.autoOperatorFor(focused.khata, focused.machineNo),
-            prefs.defaultRate,
+            def.rate,
+            defHeads: def.heads,
           );
           focused.tick.value++;
           _totalsTick.value++;
+          focused.saveFocusNode.requestFocus();
         }
       },
     };
@@ -665,7 +703,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixSample, _toggleFocusedSample);
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixSwap, () {
       final slot = _focusedSlot.value;
-      if (slot != null && !slot.isLocked) _handleSwap(slot, state);
+      if (slot != null && !slot.isLocked && slot.saved == null) _handleSwap(slot, state);
     });
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixEdit, _editFocusedSlot);
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.matrixAllShifts, () => setState(() => _shiftFilter = 'All'));
@@ -709,7 +747,13 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                       children: [
                         Text('${AppStrings.btnSaveAll} ($pendingCount)'),
                         const SizedBox(width: 6),
-                        ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSaveAll), prefs: prefs, inverted: true),
+                        ShortcutBadge(
+                          HotkeyCatalog.label(prefs, HotkeyCatalog.matrixSaveAll),
+                          prefs: prefs,
+                          inverted: true,
+                          color: AppTheme.successGreenDark,
+                          disabled: _savingAll || pendingCount == 0,
+                        ),
                       ],
                     ),
                     style: ElevatedButton.styleFrom(backgroundColor: AppTheme.successGreenDark, foregroundColor: Colors.white),
@@ -741,7 +785,10 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                       shiftFilter: _shiftFilter,
                       onChanged: (picked) {
                         if (picked != null && mounted) {
-                          setState(() => _selectedDate = picked);
+                          setState(() {
+                            _selectedDate = picked;
+                            _swapSource = null;
+                          });
                           _syncFromProvider();
                         }
                       },
@@ -881,6 +928,7 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                                 swapSource: _swapSource,
                                 focusedSlot: _focusedSlot,
                                 totalsTick: _totalsTick,
+                                selectedDate: _selectedDate,
                                 isHighlighted: _highlightedSlotKey == '${DateParseUtils.formatIso(_selectedDate)}|${entry.value[i].keyId}',
                                 onMoveGrid: (r, c, dr, dc) => _moveGrid(visible, r, c, dr, dc),
                                 onSaveSlot: (s) => _saveSlot(s, state),

@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/app_preferences.dart';
@@ -27,10 +29,11 @@ class HotkeyBinding {
         shift: shift,
       );
 
-  /// On macOS, `Ctrl+` bindings can optionally also match `Cmd+` for convenience.
-  SingleActivator? toMacMetaActivator() => ctrl
-      ? SingleActivator(logicalKey, meta: true, alt: alt, shift: shift)
-      : null;
+  /// On macOS, `Ctrl+` bindings also match `Cmd+` for convenience.
+  SingleActivator? toMacMetaActivator() =>
+      (ctrl && !kIsWeb && Platform.isMacOS)
+          ? SingleActivator(logicalKey, meta: true, alt: alt, shift: shift)
+          : null;
 
   bool sameAs(HotkeyBinding other) =>
       keyId == other.keyId &&
@@ -217,7 +220,9 @@ abstract final class HotkeyCatalog {
       for (final e in decoded.entries) {
         final key = e.key.toString();
         if (e.value is Map && byId.containsKey(key)) {
-          result[key] = HotkeyBinding.fromMap(Map<String, dynamic>.from(e.value as Map));
+          try {
+            result[key] = HotkeyBinding.fromMap(Map<String, dynamic>.from(e.value as Map));
+          } catch (_) {}
         }
       }
       return result;
@@ -254,6 +259,20 @@ abstract final class HotkeyCatalog {
     }
   }
 
+  static final Set<int> _reservedCtrlKeys = {
+    LogicalKeyboardKey.keyC.keyId,
+    LogicalKeyboardKey.keyV.keyId,
+    LogicalKeyboardKey.keyX.keyId,
+    LogicalKeyboardKey.keyA.keyId,
+    LogicalKeyboardKey.keyZ.keyId,
+    LogicalKeyboardKey.keyQ.keyId,
+    LogicalKeyboardKey.keyW.keyId,
+    LogicalKeyboardKey.slash.keyId,
+  };
+
+  static bool isReservedSystemShortcut(HotkeyBinding b) =>
+      b.ctrl && !b.alt && !b.shift && _reservedCtrlKeys.contains(b.keyId);
+
   /// Finds any conflicting action in the same category or Global scope.
   static HotkeyActionDef? findConflict(
     AppPreferences prefs,
@@ -271,6 +290,9 @@ abstract final class HotkeyCatalog {
       if (resolve(prefs, other.id).sameAs(candidate)) {
         return other;
       }
+    }
+    if (candidate.alt && !candidate.ctrl && !candidate.shift && candidate.keyId == LogicalKeyboardKey.keyE.keyId) {
+      if (self.category == 'Masters') return byId[mastersAdd];
     }
     return null;
   }

@@ -284,32 +284,32 @@ class RankingsFilterBar extends StatelessWidget {
                   onChanged: (v) => onSampleChanged(v ?? 'Real'),
                 ),
               ),
-              SizedBox(
-                width: 175,
-                child: AppDropdown<RankingCalcMode>(
-                  label: '',
-                  value: calcMode,
-                  prefs: prefs,
-                  items: RankingCalcMode.values
-                      .map((m) => DropdownMenuItem(value: m, child: Text('Rank: ${m.label}')))
-                      .toList(),
-                  onChanged: (v) => onCalcModeChanged(v ?? RankingCalcMode.totalStitch),
-                ),
-              ),
-              SizedBox(
-                width: 145,
-                child: AppDropdown<PerformanceTier?>(
-                  label: '',
-                  value: perfFilter,
-                  prefs: prefs,
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('All Perf')),
-                    ...PerformanceTier.values.map((t) => DropdownMenuItem(value: t, child: Text(t.filterLabel))),
-                  ],
-                  onChanged: onPerfChanged,
-                ),
-              ),
               if (tab == 0) ...[
+                SizedBox(
+                  width: 175,
+                  child: AppDropdown<RankingCalcMode>(
+                    label: '',
+                    value: calcMode,
+                    prefs: prefs,
+                    items: RankingCalcMode.values
+                        .map((m) => DropdownMenuItem(value: m, child: Text('Rank: ${m.label}')))
+                        .toList(),
+                    onChanged: (v) => onCalcModeChanged(v ?? RankingCalcMode.totalStitch),
+                  ),
+                ),
+                SizedBox(
+                  width: 145,
+                  child: AppDropdown<PerformanceTier?>(
+                    label: '',
+                    value: perfFilter,
+                    prefs: prefs,
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('All Perf')),
+                      ...PerformanceTier.values.map((t) => DropdownMenuItem(value: t, child: Text(t.filterLabel))),
+                    ],
+                    onChanged: onPerfChanged,
+                  ),
+                ),
                 SizedBox(
                   width: 145,
                   child: AppDropdown<bool>(

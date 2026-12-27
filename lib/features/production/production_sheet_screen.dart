@@ -75,7 +75,8 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
   }
 
   ProductionAnalyticsReport _getReport(ProductionState state, List<ProductionEntry> rows) {
-    final sig = '${identityHashCode(state.entries)}|${rows.length}|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_perfFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|${_searchCtrl.text}';
+    final firstId = state.entries.isEmpty ? 0 : (state.entries.first.id ?? 0);
+    final sig = '${state.entries.length}|$firstId|${state.activeOperators.length}|${state.prefs.lowStitchThreshold}|${rows.length}|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_perfFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|${_searchCtrl.text}';
     if (_cachedReport != null && _cachedReportSig == sig) return _cachedReport!;
     _cachedReportSig = sig;
     _cachedReport = ProductionAnalytics.analyze(
@@ -152,42 +153,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     final totalAmount = realRows.fold<double>(0.0, (s, r) => s + r.finalAmount);
     final report = _getReport(state, rows);
 
-    final bindings = <ShortcutActivator, VoidCallback>{
-      const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-        if (_searchFocus.hasFocus || paged.isEmpty) return;
-        final next = _selectedRowIndex == null
-            ? 0
-            : (_selectedRowIndex! + 1).clamp(0, paged.length - 1);
-        setState(() => _selectedRowIndex = next);
-        ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
-      },
-      const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-        if (_searchFocus.hasFocus || paged.isEmpty) return;
-        final next = _selectedRowIndex == null
-            ? 0
-            : (_selectedRowIndex! - 1).clamp(0, paged.length - 1);
-        setState(() => _selectedRowIndex = next);
-        ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
-      },
-      const SingleActivator(LogicalKeyboardKey.delete): () {
-        if (!_searchFocus.hasFocus && _selectedRowIndex != null && _selectedRowIndex! < paged.length) {
-          _deleteEntry(state, paged[_selectedRowIndex!]);
-        }
-      },
-      const SingleActivator(LogicalKeyboardKey.escape): () {
-        if (_showFilters) {
-          setState(() => _showFilters = false);
-        } else if (_selectedRowIndex != null) {
-          setState(() => _selectedRowIndex = null);
-        }
-      },
-      const SingleActivator(LogicalKeyboardKey.pageUp): () {
-        if (safePage > 1) setState(() { _page = safePage - 1; _selectedRowIndex = null; });
-      },
-      const SingleActivator(LogicalKeyboardKey.pageDown): () {
-        if (safePage < totalPages) setState(() { _page = safePage + 1; _selectedRowIndex = null; });
-      },
-    };
+    final bindings = <ShortcutActivator, VoidCallback>{};
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetDataEntry, () => Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const BatchMatrixScreen()),
     ));
@@ -196,14 +162,68 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetSearch, _searchFocus.requestFocus);
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetFilters, () => setState(() => _showFilters = !_showFilters));
     HotkeyCatalog.bind(bindings, prefs, HotkeyCatalog.sheetEditRow, () {
-      if (!_searchFocus.hasFocus && _selectedRowIndex != null && _selectedRowIndex! < paged.length) {
+      if (FocusManager.instance.primaryFocus?.context?.widget is! EditableText &&
+          _selectedRowIndex != null &&
+          _selectedRowIndex! < paged.length) {
         showDialog(context: context, builder: (_) => ProductionEntryDialog(existing: paged[_selectedRowIndex!]));
       }
     });
 
     return CallbackShortcuts(
       bindings: bindings,
-      child: Column(
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: (_, ev) {
+          if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+          if (ev.logicalKey == LogicalKeyboardKey.escape) {
+            if (_showFilters) {
+              setState(() => _showFilters = false);
+              return KeyEventResult.handled;
+            }
+            if (_selectedRowIndex != null) {
+              setState(() => _selectedRowIndex = null);
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          }
+          if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
+            return KeyEventResult.ignored;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.arrowDown && paged.isNotEmpty) {
+            final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, paged.length - 1);
+            setState(() => _selectedRowIndex = next);
+            ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.arrowUp && paged.isNotEmpty) {
+            final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, paged.length - 1);
+            setState(() => _selectedRowIndex = next);
+            ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.delete &&
+              _selectedRowIndex != null &&
+              _selectedRowIndex! < paged.length) {
+            _deleteEntry(state, paged[_selectedRowIndex!]);
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.pageUp && safePage > 1) {
+            setState(() {
+              _page = safePage - 1;
+              _selectedRowIndex = null;
+            });
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.pageDown && safePage < totalPages) {
+            setState(() {
+              _page = safePage + 1;
+              _selectedRowIndex = null;
+            });
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Column(
         children: [
             // Top Toolbar
             Container(
@@ -398,6 +418,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
             ),
           ],
         ),
+      ),
     );
   }
 
@@ -543,24 +564,27 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
             child: Container(
               height: double.infinity,
               decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6))),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined, size: 15),
-                    tooltip: AppStrings.btnEdit,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                    onPressed: () => showDialog(context: context, builder: (_) => ProductionEntryDialog(existing: e)),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline, size: 15, color: AppTheme.dangerRed),
-                    tooltip: '${AppStrings.btnDelete} (Del)',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                    onPressed: () => _deleteEntry(state, e),
-                  ),
-                ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 15),
+                      tooltip: AppStrings.btnEdit,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                      onPressed: () => showDialog(context: context, builder: (_) => ProductionEntryDialog(existing: e)),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 15, color: AppTheme.dangerRed),
+                      tooltip: '${AppStrings.btnDelete} (Del)',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                      onPressed: () => _deleteEntry(state, e),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

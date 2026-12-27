@@ -247,6 +247,15 @@ class _MachineDialogState extends State<_MachineDialog> {
       setState(() => _inlineError = 'Machine No. is required.');
       return;
     }
+    if (widget.state.khatas.isEmpty) {
+      setState(() => _inlineError = 'Please create a Khata first.');
+      return;
+    }
+    final headCap = int.tryParse(_headsCtrl.text.trim());
+    if (headCap == null || headCap <= 0) {
+      setState(() => _inlineError = 'Head Capacity must be a positive number.');
+      return;
+    }
     final dup = widget.state.machines
         .where((m) =>
             m.id != widget.existing?.id &&
@@ -274,7 +283,7 @@ class _MachineDialogState extends State<_MachineDialog> {
         machineNo: mNo,
         name: _nameCtrl.text.trim(),
         khataName: _khata,
-        headCapacity: int.tryParse(_headsCtrl.text.trim()) ?? 23,
+        headCapacity: headCap,
         defaultOperator: _opCtrl.text.trim().toUpperCase(),
         isActive: _isActive,
         notes: _notesCtrl.text.trim(),
@@ -305,13 +314,28 @@ class _MachineDialogState extends State<_MachineDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                AppDropdown<String>(
-                  label: 'Khata',
-                  value: _khata,
-                  items: widget.state.khatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))).toList(),
-                  onChanged: (v) => setState(() => _khata = v ?? _khata),
-                  prefs: prefs,
-                ),
+                if (widget.state.khatas.isEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppTheme.warningAmber.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(prefs.borderRadius),
+                      border: Border.all(color: AppTheme.warningAmber),
+                    ),
+                    child: const Text(
+                      'No Khatas available. Create a Khata first before adding machines.',
+                      style: TextStyle(fontSize: 12, color: AppTheme.warningAmber, fontWeight: FontWeight.w600),
+                    ),
+                  )
+                else
+                  AppDropdown<String>(
+                    label: 'Khata',
+                    value: _khata,
+                    items: widget.state.khatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))).toList(),
+                    onChanged: (v) => setState(() => _khata = v ?? _khata),
+                    prefs: prefs,
+                  ),
                 const SizedBox(height: 10),
                 AppTextField(label: 'Machine No. (e.g. M-01)', controller: _noCtrl, prefs: prefs, uppercase: true),
                 const SizedBox(height: 10),

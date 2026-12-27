@@ -164,23 +164,35 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
         const SingleActivator(LogicalKeyboardKey.keyP, control: true): openOperatorPdf,
         const SingleActivator(LogicalKeyboardKey.keyP, meta: true): openOperatorPdf,
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-          if (timelineRows.isEmpty) return;
-          final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, timelineRows.length - 1);
-          setState(() => _selectedRowIndex = next);
-          ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-          if (timelineRows.isEmpty) return;
-          final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, timelineRows.length - 1);
-          setState(() => _selectedRowIndex = next);
-          ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
-        },
       },
-      child: Scaffold(
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: (_, ev) {
+          if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+          if (ev.logicalKey == LogicalKeyboardKey.escape) {
+            Navigator.of(context).pop();
+            return KeyEventResult.handled;
+          }
+          if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
+            return KeyEventResult.ignored;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.arrowDown && timelineRows.isNotEmpty) {
+            final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! + 1).clamp(0, timelineRows.length - 1);
+            setState(() => _selectedRowIndex = next);
+            ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+            return KeyEventResult.handled;
+          }
+          if (ev.logicalKey == LogicalKeyboardKey.arrowUp && timelineRows.isNotEmpty) {
+            final next = _selectedRowIndex == null ? 0 : (_selectedRowIndex! - 1).clamp(0, timelineRows.length - 1);
+            setState(() => _selectedRowIndex = next);
+            ScrollHelper.ensureIndexVisible(_tableScroll, next, AppTheme.rowHeight(prefs));
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context, prefs),
       appBar: AppBar(
         backgroundColor: AppTheme.cardBg(context, prefs),
@@ -264,7 +276,7 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                 _statCard('Total Stitch', fmt.format(stats?.totalStitch ?? 0), accent, prefs, border, context),
                 _statCard('Stitch / Working Day', fmt.format((stats?.avgStitchPerDay ?? 0).round()), AppTheme.warningAmber, prefs, border, context),
                 _statCard('Day Avg / Night Avg', '${fmt.format((stats?.dayAvgStitch ?? 0).round())} / ${fmt.format((stats?.nightAvgStitch ?? 0).round())}', AppTheme.samplePurple, prefs, border, context),
-                _statCard('Total Amount', '₹${NumberFormat('#,##,##0.00').format(stats?.totalAmount ?? 0)}', AppTheme.successGreen, prefs, border, context),
+                _statCard('Total Amount', '${prefs.currencySymbol}${NumberFormat('#,##,##0.00').format(stats?.totalAmount ?? 0)}', AppTheme.successGreen, prefs, border, context),
               ],
             ),
           ),
@@ -320,7 +332,7 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                                     _cell(context, e?.shift ?? '-', 3, border, align: TextAlign.center),
                                     _cell(context, (e?.designNo ?? '').isEmpty ? '-' : e!.designNo, 4, border, align: TextAlign.center),
                                     _cell(context, e != null && e.totalStitch > 0 ? fmt.format(e.totalStitch) : '-', 4, border, align: TextAlign.right),
-                                    _cell(context, e != null ? '₹${e.finalAmount.toStringAsFixed(2)}' : '-', 4, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
+                                    _cell(context, e != null ? '${prefs.currencySymbol}${e.finalAmount.toStringAsFixed(2)}' : '-', 4, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
                                     _cell(context, (e?.notes ?? '').isEmpty ? '-' : e!.notes, 6, border),
                                   ],
                                 ),
@@ -336,6 +348,7 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
         ],
       ),
     ),
+      ),
     );
   }
 

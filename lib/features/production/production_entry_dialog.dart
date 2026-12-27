@@ -168,7 +168,9 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     final tBreak = _tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(_tBreakCtrl.text.trim()) ?? 0);
 
     String? warn;
-    if (heads <= 0) {
+    if (_machineNo.trim().isEmpty) {
+      warn = 'Please select or create a Machine first.';
+    } else if (heads <= 0) {
       warn = AppStrings.errRequiredHeads;
     } else if (rate <= 0) {
       warn = AppStrings.errRequiredRate;
@@ -307,7 +309,12 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     if (!machineNos.contains(_machineNo)) machineNos.add(_machineNo);
     final opList = state.operatorsForMachine(_khata, _machineNo).map((o) => o.name).toList();
     if (_operator.isNotEmpty && !opList.contains(_operator)) opList.insert(0, _operator);
-    final items = {...prefs.designItems, 'None'}.toList()..sort();
+    final items = {...prefs.designItems, 'None'}.toList();
+    if (_itemType.trim().isNotEmpty &&
+        !items.any((i) => i.toUpperCase() == _itemType.trim().toUpperCase())) {
+      items.add(_itemType.trim());
+    }
+    items.sort();
     final matchedItem = items.firstWhere(
       (i) => i.toUpperCase() == _itemType.trim().toUpperCase(),
       orElse: () => 'None',

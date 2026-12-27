@@ -13,11 +13,10 @@ import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/utils/production_pdf_builder.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
-import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
-import '../../core/widgets/app_text_field.dart';
 import '../../core/widgets/shortcut_badge.dart';
+import '../../models/app_preferences.dart';
 import '../../models/khata_account.dart';
 import '../../models/machine_unit.dart';
 import '../../models/production_entry.dart';
@@ -70,6 +69,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
 
   Timer? _debounce;
   int _previewVersion = 0;
+  String _lastExternalSig = '';
 
   @override
   void initState() {
@@ -97,8 +97,8 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
           _rankingFields
             ..clear()
             ..addAll((decoded['rankingFields'] as List).map((e) => e.toString()));
-          if (!_rankingFields.contains('machine')) {
-            _rankingFields.addAll(['khata', 'machine', 'amt_rank']);
+          if (!_rankingFields.contains('perf')) {
+            _rankingFields.addAll(['khata', 'machine', 'amt_rank', 'perf']);
           }
         }
       } catch (_) {}
@@ -162,7 +162,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         }
         if (display.showAmount) {
           _rankingFields.add('amt_rank');
-          if (display == PdfRankingDisplay.amountOnly) _includeAmount = true;
+          _includeAmount = true;
         } else {
           _rankingFields.remove('amt_rank');
         }
@@ -176,7 +176,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
       showAmountRank: display.showAmount,
     );
     setState(() {
-      if (display == PdfRankingDisplay.amountOnly && !_includeAmount) {
+      if (display.showAmount) {
         _includeAmount = true;
       }
     });
@@ -217,7 +217,14 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     _triggerPreview(immediate: true);
   }
 
+  bool get _hasNarrowingFilter =>
+      _shiftFilter != AppStrings.shiftAll ||
+      _sampleFilter != 'Real' ||
+      (_singleDateMode ? _singleDate != null : (_fromDate != null || _toDate != null)) ||
+      _searchCtrl.text.trim().isNotEmpty;
+
   List<String> _scopedKnownOperators(ProductionState state) {
+    if (_hasNarrowingFilter) return const [];
     if (_operatorFilter != AppStrings.allOperators) return [_operatorFilter];
     return state.activeOperators.where((o) {
       if (_machineFilter != AppStrings.allMachines) {
@@ -234,6 +241,7 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
   }
 
   Map<String, List<String>> _scopedOperatorMachines(ProductionState state) {
+    if (_hasNarrowingFilter) return const {};
     final out = <String, List<String>>{};
     for (final o in state.activeOperators) {
       if (_operatorFilter != AppStrings.allOperators &&
@@ -263,8 +271,10 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
 
   List<ProductionEntry> _filtered(ProductionState state) {
     final q = _searchCtrl.text.trim().toLowerCase();
+    final khataTarget = _khataFilter.trim().toLowerCase();
+    final opTarget = _operatorFilter.trim().toLowerCase();
     return state.entries.where((e) {
-      if (_khataFilter != AppStrings.allKhatas && e.khataName != _khataFilter) return false;
+      if (_khataFilter != AppStrings.allKhatas && e.khataName.trim().toLowerCase() != khataTarget) return false;
       if (_machineFilter != AppStrings.allMachines) {
         final parts = _machineFilter.split('::');
         if (parts.length == 2) {
@@ -272,12 +282,12 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
               e.machineNo.trim().toUpperCase() != parts[1].trim().toUpperCase()) {
             return false;
           }
-        } else if (e.machineNo != _machineFilter) {
+        } else if (e.machineNo.trim().toUpperCase() != _machineFilter.trim().toUpperCase()) {
           return false;
         }
       }
       if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
-      if (_operatorFilter != AppStrings.allOperators && e.operatorName != _operatorFilter) return false;
+      if (_operatorFilter != AppStrings.allOperators && e.operatorName.trim().toLowerCase() != opTarget) return false;
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
       final d = DateParseUtils.dateOnly(e.date);
@@ -339,6 +349,39 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         return ProductionAnalytics.compareMachineNo(a.machineNo, b.machineNo);
       });
     return list;
+  }
+
+  int _countOperatorRows(ProductionState state, List<ProductionEntry> rows, AppPreferences prefs) {
+    List<OperatorAttendanceRank> srcFor(List<ProductionEntry> chunk, {List<String> known = const [], Map<String, List<String>> knownMachines = const {}}) {
+      final rep = ProductionAnalytics.analyze(chunk, knownOperators: known, knownOperatorMachines: knownMachines, sampleMode: _sampleFilter);
+      final list = _machineWiseOperators ? rep.machineOperatorRanks : rep.operatorRanks;
+      return RankingsPdfBuilder.filterOperators(
+        list,
+        stitchFilter: _stitchFilter,
+        amountFilter: _amountFilter,
+        lowStitchThreshold: prefs.lowStitchThreshold,
+      );
+    }
+
+    if (_rankingGroupBy == 'machine' && rows.isNotEmpty) {
+      final groups = <String, List<ProductionEntry>>{};
+      for (final e in rows) {
+        groups.putIfAbsent('${e.khataName.trim()}::${e.machineNo.trim().toUpperCase()}', () => []).add(e);
+      }
+      return groups.values.fold<int>(0, (sum, list) => sum + srcFor(list).length);
+    }
+    if (_rankingGroupBy == 'khata' && rows.isNotEmpty) {
+      final groups = <String, List<ProductionEntry>>{};
+      for (final e in rows) {
+        groups.putIfAbsent(e.khataName.trim(), () => []).add(e);
+      }
+      return groups.values.fold<int>(0, (sum, list) => sum + srcFor(list).length);
+    }
+    return srcFor(
+      rows,
+      known: _scopedKnownOperators(state),
+      knownMachines: _scopedOperatorMachines(state),
+    ).length;
   }
 
   PdfReportConfig _config(List<KhataAccount> orderedKhatas) => PdfReportConfig(
@@ -414,30 +457,27 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
         !state.activeOperators.any((o) => o.name == _operatorFilter)) {
       _operatorFilter = AppStrings.allOperators;
     }
+    if (_selectedColKhata != AppStrings.allKhatas &&
+        !state.activeKhatas.any((k) => k.name == _selectedColKhata)) {
+      _selectedColKhata = AppStrings.allKhatas;
+    }
+
+    final firstId = state.entries.isEmpty ? 0 : (state.entries.first.id ?? 0);
+    final extSig = '${state.entries.length}|$firstId|${state.activeKhatas.length}|${state.activeMachines.length}|${state.activeOperators.length}|${prefs.lowStitchThreshold}|${prefs.companyName}';
+    if (_lastExternalSig.isNotEmpty && _lastExternalSig != extSig) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _previewVersion++);
+      });
+    }
+    _lastExternalSig = extSig;
 
     final orderedKhatas = _orderedKhatas(state);
     final orderedMachines = _orderedMachines(state, orderedKhatas);
     final rows = _filtered(state);
     final cfg = _config(orderedKhatas);
 
-    final rankingReport = _reportType == 'operator_ranking'
-        ? ProductionAnalytics.analyze(
-            rows,
-            knownOperators: _scopedKnownOperators(state),
-            knownOperatorMachines: _scopedOperatorMachines(state),
-            sampleMode: _sampleFilter,
-          )
-        : null;
-    final opSourceList = rankingReport == null
-        ? const <OperatorAttendanceRank>[]
-        : (_machineWiseOperators ? rankingReport.machineOperatorRanks : rankingReport.operatorRanks);
     final effectiveCount = _reportType == 'operator_ranking'
-        ? RankingsPdfBuilder.filterOperators(
-            opSourceList,
-            stitchFilter: _stitchFilter,
-            amountFilter: _amountFilter,
-            lowStitchThreshold: prefs.lowStitchThreshold,
-          ).length
+        ? _countOperatorRows(state, rows, prefs)
         : ProductionPdfBuilder.prepareProductionGroups(rows, prefs, cfg)
             .values
             .fold<int>(0, (s, grp) => s + grp.length);
@@ -457,11 +497,11 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     final rankingDisplay = _reportType == 'operator_ranking'
         ? PdfRankingDisplay.fromFlags(
             stitch: _rankingFields.contains('rank'),
-            amount: _rankingFields.contains('amt_rank'),
+            amount: _includeAmount && _rankingFields.contains('amt_rank'),
           )
         : PdfRankingDisplay.fromFlags(
             stitch: colCfg.showStitchRank,
-            amount: colCfg.showAmountRank,
+            amount: _includeAmount && colCfg.showAmountRank,
           );
 
     final bindings = <ShortcutActivator, VoidCallback>{};
@@ -694,189 +734,66 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                           ),
 
                           // Group 3: Filters & Date
-                          PdfFilterGroupCard(
-                            title: 'Filters & Date',
-                            icon: Icons.tune_rounded,
+                          PdfScopeDateGroup(
                             prefs: prefs,
                             border: border,
                             accent: accent,
-                            badgeText: scopeActiveCount > 0 ? '$scopeActiveCount' : null,
-                            badgeColor: scopeActiveCount > 0 ? AppTheme.warningAmber : accent,
-                            headerAction: scopeActiveCount > 0
-                                ? TextButton(
-                                    onPressed: _resetScopeFilters,
-                                    style: TextButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-                                      minimumSize: const Size(0, 24),
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    child: const Text('Reset', style: TextStyle(fontSize: 11)),
-                                  )
-                                : null,
-                            children: [
-                              AppTextField(
-                                label: 'Search M.No, Op, D.No',
-                                controller: _searchCtrl,
-                                focusNode: _searchFocus,
-                                prefs: prefs,
-                                prefixIcon: Icons.search_rounded,
-                                onChanged: (_) => _triggerPreview(),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: AppDropdown<String>(
-                                      label: AppStrings.colKhata,
-                                      value: _khataFilter,
-                                      prefs: prefs,
-                                      items: [
-                                        const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
-                                        ...orderedKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
-                                      ],
-                                      onChanged: (v) {
-                                        setState(() {
-                                          _khataFilter = v ?? AppStrings.allKhatas;
-                                          _machineFilter = AppStrings.allMachines;
-                                        });
-                                        _triggerPreview(immediate: true);
-                                      },
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: AppDropdown<String>(
-                                      label: AppStrings.colMachine,
-                                      value: _machineFilter,
-                                      prefs: prefs,
-                                      items: [
-                                        const DropdownMenuItem(value: AppStrings.allMachines, child: Text(AppStrings.allMachines)),
-                                        ...orderedMachines.map((m) => DropdownMenuItem(
-                                              value: '${m.khataName}::${m.machineNo}',
-                                              child: Text('${m.machineNo} (${m.khataName})'),
-                                            )),
-                                      ],
-                                      onChanged: (v) {
-                                        setState(() => _machineFilter = v ?? AppStrings.allMachines);
-                                        _triggerPreview(immediate: true);
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: AppDropdown<String>(
-                                      label: AppStrings.colShift,
-                                      value: _shiftFilter,
-                                      prefs: prefs,
-                                      items: const [
-                                        DropdownMenuItem(value: AppStrings.shiftAll, child: Text(AppStrings.shiftAll)),
-                                        DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
-                                        DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
-                                      ],
-                                      onChanged: (v) {
-                                        setState(() => _shiftFilter = v ?? AppStrings.shiftAll);
-                                        _triggerPreview(immediate: true);
-                                      },
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: AppDropdown<String>(
-                                      label: 'Type',
-                                      value: _sampleFilter,
-                                      prefs: prefs,
-                                      items: const [
-                                        DropdownMenuItem(value: 'Real', child: Text('Real')),
-                                        DropdownMenuItem(value: 'Sample', child: Text('Sample')),
-                                        DropdownMenuItem(value: 'All', child: Text('All')),
-                                      ],
-                                      onChanged: (v) {
-                                        setState(() => _sampleFilter = v ?? 'Real');
-                                        _triggerPreview(immediate: true);
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              AppDropdown<String>(
-                                label: AppStrings.colOperator,
-                                value: _operatorFilter,
-                                prefs: prefs,
-                                items: [
-                                  const DropdownMenuItem(value: AppStrings.allOperators, child: Text(AppStrings.allOperators)),
-                                  ...state.activeOperators.map((o) => DropdownMenuItem(value: o.name, child: Text(o.name))),
-                                ],
-                                onChanged: (v) {
-                                  setState(() => _operatorFilter = v ?? AppStrings.allOperators);
-                                  _triggerPreview(immediate: true);
-                                },
-                              ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: [
-                                  ChoiceChip(
-                                    label: const Text('Single Date'),
-                                    selected: _singleDateMode,
-                                    onSelected: (_) => setState(() {
-                                      _singleDateMode = true;
-                                      _previewVersion++;
-                                    }),
-                                  ),
-                                  ChoiceChip(
-                                    label: const Text('Date Range'),
-                                    selected: !_singleDateMode,
-                                    onSelected: (_) => setState(() {
-                                      _singleDateMode = false;
-                                      _previewVersion++;
-                                    }),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              if (_singleDateMode)
-                                AppDateField(
-                                  value: _singleDate,
-                                  hint: 'Single Date (DD-MM-YYYY)',
-                                  prefs: prefs,
-                                  allowClear: true,
-                                  onChanged: (d) {
-                                    setState(() => _singleDate = d);
-                                    _triggerPreview(immediate: true);
-                                  },
-                                )
-                              else ...[
-                                const Text('From Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                                const SizedBox(height: 3),
-                                AppDateField(
-                                  value: _fromDate,
-                                  prefs: prefs,
-                                  allowClear: true,
-                                  onChanged: (d) {
-                                    setState(() => _fromDate = d);
-                                    _triggerPreview(immediate: true);
-                                  },
-                                ),
-                                const SizedBox(height: 6),
-                                const Text('To Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                                const SizedBox(height: 3),
-                                AppDateField(
-                                  value: _toDate,
-                                  prefs: prefs,
-                                  allowClear: true,
-                                  onChanged: (d) {
-                                    setState(() => _toDate = d);
-                                    _triggerPreview(immediate: true);
-                                  },
-                                ),
-                              ],
-                            ],
+                            activeCount: scopeActiveCount,
+                            onReset: _resetScopeFilters,
+                            searchCtrl: _searchCtrl,
+                            searchFocus: _searchFocus,
+                            onSearchChanged: _triggerPreview,
+                            khataFilter: _khataFilter,
+                            orderedKhatas: orderedKhatas,
+                            onKhataChanged: (v) {
+                              setState(() {
+                                _khataFilter = v;
+                                _machineFilter = AppStrings.allMachines;
+                              });
+                              _triggerPreview(immediate: true);
+                            },
+                            machineFilter: _machineFilter,
+                            orderedMachines: orderedMachines,
+                            onMachineChanged: (v) {
+                              setState(() => _machineFilter = v);
+                              _triggerPreview(immediate: true);
+                            },
+                            shiftFilter: _shiftFilter,
+                            onShiftChanged: (v) {
+                              setState(() => _shiftFilter = v);
+                              _triggerPreview(immediate: true);
+                            },
+                            sampleFilter: _sampleFilter,
+                            onSampleChanged: (v) {
+                              setState(() => _sampleFilter = v);
+                              _triggerPreview(immediate: true);
+                            },
+                            operatorFilter: _operatorFilter,
+                            activeOperators: state.activeOperators,
+                            onOperatorChanged: (v) {
+                              setState(() => _operatorFilter = v);
+                              _triggerPreview(immediate: true);
+                            },
+                            singleDateMode: _singleDateMode,
+                            onDateModeChanged: (single) => setState(() {
+                              _singleDateMode = single;
+                              _previewVersion++;
+                            }),
+                            singleDate: _singleDate,
+                            onSingleDateChanged: (d) {
+                              setState(() => _singleDate = d);
+                              _triggerPreview(immediate: true);
+                            },
+                            fromDate: _fromDate,
+                            onFromDateChanged: (d) {
+                              setState(() => _fromDate = d);
+                              _triggerPreview(immediate: true);
+                            },
+                            toDate: _toDate,
+                            onToDateChanged: (d) {
+                              setState(() => _toDate = d);
+                              _triggerPreview(immediate: true);
+                            },
                           ),
 
                           // Group 4: Columns & Table Style (Collapsible)

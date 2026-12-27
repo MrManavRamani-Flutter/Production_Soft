@@ -66,10 +66,12 @@ class _AppDateFieldState extends State<AppDateField> {
   @override
   void didUpdateWidget(covariant AppDateField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.value != oldWidget.value && !_focus.hasFocus) {
+    final changed = widget.value != oldWidget.value;
+    if (changed) {
       final next = widget.value != null ? DateParseUtils.formatDmy(widget.value!) : '';
       if (_ctrl.text != next) {
         _ctrl.text = next;
+        _ctrl.selection = TextSelection.collapsed(offset: next.length);
         _invalid = false;
       }
     }
@@ -165,7 +167,9 @@ class _AppDateFieldState extends State<AppDateField> {
                   if (widget.allowClear) widget.onChanged(null);
                   return;
                 }
-                if (trimmed.length >= 6) {
+                final hasFullYear = RegExp(r'^(\d{1,2})[-/\.](\d{1,2})[-/\.](\d{4})$').hasMatch(trimmed) ||
+                    RegExp(r'^(\d{4})[-/\.](\d{1,2})[-/\.](\d{1,2})$').hasMatch(trimmed);
+                if (hasFullYear) {
                   final p = DateParseUtils.parseFlexible(trimmed);
                   if (p != null) widget.onChanged(p);
                 }

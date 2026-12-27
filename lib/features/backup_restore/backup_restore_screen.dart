@@ -15,6 +15,7 @@ import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
 
 /// Upgraded full-screen Backup, Restore (.json / .db), and Excel-format Trash recovery center.
@@ -135,6 +136,12 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     setState(() => _busy = true);
     try {
       await state.restoreBackupJson(_pendingJson!, merge: merge);
+      if (!mounted) return;
+      if (!merge) {
+        try {
+          await context.read<AuthProvider>().initialize();
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() => _selectedTrashIndex = null);
       AppSnackBar.showSuccess(context, message: AppStrings.msgRestored);
@@ -420,13 +427,10 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                     );
                                     if (!ok) return;
                                     try {
-                                      for (final item in [...state.trash]) {
-                                        final id = (item['id'] as num?)?.toInt();
-                                        if (id != null) await state.restoreFromTrash(id);
-                                      }
+                                      final restoredCount = await state.restoreAllFromTrash();
                                       if (context.mounted) {
                                         setState(() => _selectedTrashIndex = null);
-                                        AppSnackBar.showSuccess(context, message: 'All trash entries restored.');
+                                        AppSnackBar.showSuccess(context, message: 'Restored $restoredCount trash entries.');
                                       }
                                     } catch (e) {
                                       if (context.mounted) AppSnackBar.showError(context, message: 'Restore All failed: $e');

@@ -29,9 +29,22 @@ class TimeColonFormatter extends TextInputFormatter {
       buffer.write(clamped[i]);
     }
     final formatted = buffer.toString();
+
+    final selEnd = newValue.selection.end.clamp(0, newValue.text.length);
+    final digitsBeforeCursor = newValue.text
+        .substring(0, selEnd)
+        .replaceAll(RegExp(r'[^0-9]'), '')
+        .length
+        .clamp(0, clamped.length);
+    var targetOffset = digitsBeforeCursor;
+    if (digitsBeforeCursor > 2 || (digitsBeforeCursor == 2 && formatted.contains(':'))) {
+      targetOffset += 1;
+    }
+    targetOffset = targetOffset.clamp(0, formatted.length);
+
     return TextEditingValue(
       text: formatted,
-      selection: TextSelection.collapsed(offset: formatted.length),
+      selection: TextSelection.collapsed(offset: targetOffset),
     );
   }
 }

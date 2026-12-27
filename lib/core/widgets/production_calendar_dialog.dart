@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../providers/production_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_parse_utils.dart';
+import 'confirm_dialog.dart';
 import 'shortcut_badge.dart';
 
 /// Smart Production Calendar Picker showing per-date entry completion:
@@ -136,8 +137,7 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
         }
         if (ev.logicalKey == LogicalKeyboardKey.enter ||
             ev.logicalKey == LogicalKeyboardKey.numpadEnter) {
-          final focused = FocusManager.instance.primaryFocus?.context?.widget;
-          if (focused is TextButton || focused is ElevatedButton || focused is IconButton) {
+          if (isButtonFocusActive()) {
             return KeyEventResult.ignored;
           }
           Navigator.of(context).pop(_selected);

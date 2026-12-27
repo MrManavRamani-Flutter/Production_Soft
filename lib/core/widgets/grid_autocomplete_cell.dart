@@ -57,6 +57,7 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
 
   int _highlighted = 0;
   bool _userNavigated = false;
+  late String _lastText = widget.controller.text;
   bool _dismissed = false;
   double _popupMaxHeight = 200.0;
   ScrollPosition? _parentScrollPos;
@@ -100,6 +101,7 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
     }
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onTextChange);
+      _lastText = widget.controller.text;
       widget.controller.addListener(_onTextChange);
     }
     if (!widget.enabled && _overlay.isShowing) {
@@ -122,6 +124,7 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
       _dismissed = false;
       _userNavigated = false;
       _highlighted = 0;
+      _lastText = widget.controller.text;
       if (widget.controller.text.isNotEmpty) {
         widget.controller.selection = TextSelection(
           baseOffset: 0,
@@ -136,6 +139,8 @@ class _GridAutocompleteCellState extends State<GridAutocompleteCell> {
 
   void _onTextChange() {
     if (!mounted || !widget.focusNode.hasFocus || !widget.enabled) return;
+    if (widget.controller.text == _lastText) return;
+    _lastText = widget.controller.text;
     _dismissed = false;
     final list = _matches;
     if (list.isEmpty) {

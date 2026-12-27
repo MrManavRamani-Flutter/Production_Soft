@@ -4,10 +4,13 @@ import '../../../core/constants/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/pdf_report_models.dart';
 import '../../../core/utils/rankings_pdf_builder.dart';
+import '../../../core/widgets/app_date_field.dart';
 import '../../../core/widgets/app_dropdown.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../../../models/app_preferences.dart';
 import '../../../models/khata_account.dart';
+import '../../../models/machine_unit.dart';
+import '../../../models/operator_profile.dart';
 
 /// Reusable collapsible group card for organizing PDF Export Studio controls cleanly.
 class PdfFilterGroupCard extends StatefulWidget {
@@ -415,6 +418,217 @@ class PdfHeaderFooterGroup extends StatelessWidget {
         AppTextField(label: 'Footer Left', controller: footerLeftCtrl, prefs: prefs, onChanged: (_) => onChanged()),
         const SizedBox(height: 8),
         AppTextField(label: 'Footer Right (optional)', controller: footerRightCtrl, prefs: prefs, onChanged: (_) => onChanged()),
+      ],
+    );
+  }
+}
+
+/// Scope & Date filter group card for PDF Export Studio.
+class PdfScopeDateGroup extends StatelessWidget {
+  final AppPreferences prefs;
+  final Color border;
+  final Color accent;
+  final int activeCount;
+  final VoidCallback onReset;
+  final TextEditingController searchCtrl;
+  final FocusNode searchFocus;
+  final VoidCallback onSearchChanged;
+  final String khataFilter;
+  final List<KhataAccount> orderedKhatas;
+  final ValueChanged<String> onKhataChanged;
+  final String machineFilter;
+  final List<MachineUnit> orderedMachines;
+  final ValueChanged<String> onMachineChanged;
+  final String shiftFilter;
+  final ValueChanged<String> onShiftChanged;
+  final String sampleFilter;
+  final ValueChanged<String> onSampleChanged;
+  final String operatorFilter;
+  final List<OperatorProfile> activeOperators;
+  final ValueChanged<String> onOperatorChanged;
+  final bool singleDateMode;
+  final ValueChanged<bool> onDateModeChanged;
+  final DateTime? singleDate;
+  final ValueChanged<DateTime?> onSingleDateChanged;
+  final DateTime? fromDate;
+  final ValueChanged<DateTime?> onFromDateChanged;
+  final DateTime? toDate;
+  final ValueChanged<DateTime?> onToDateChanged;
+
+  const PdfScopeDateGroup({
+    super.key,
+    required this.prefs,
+    required this.border,
+    required this.accent,
+    required this.activeCount,
+    required this.onReset,
+    required this.searchCtrl,
+    required this.searchFocus,
+    required this.onSearchChanged,
+    required this.khataFilter,
+    required this.orderedKhatas,
+    required this.onKhataChanged,
+    required this.machineFilter,
+    required this.orderedMachines,
+    required this.onMachineChanged,
+    required this.shiftFilter,
+    required this.onShiftChanged,
+    required this.sampleFilter,
+    required this.onSampleChanged,
+    required this.operatorFilter,
+    required this.activeOperators,
+    required this.onOperatorChanged,
+    required this.singleDateMode,
+    required this.onDateModeChanged,
+    required this.singleDate,
+    required this.onSingleDateChanged,
+    required this.fromDate,
+    required this.onFromDateChanged,
+    required this.toDate,
+    required this.onToDateChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return PdfFilterGroupCard(
+      title: 'Filters & Date',
+      icon: Icons.tune_rounded,
+      prefs: prefs,
+      border: border,
+      accent: accent,
+      badgeText: activeCount > 0 ? '$activeCount' : null,
+      badgeColor: activeCount > 0 ? AppTheme.warningAmber : accent,
+      headerAction: activeCount > 0
+          ? TextButton(
+              onPressed: onReset,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                minimumSize: const Size(0, 24),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('Reset', style: TextStyle(fontSize: 11)),
+            )
+          : null,
+      children: [
+        AppTextField(
+          label: 'Search M.No, Op, D.No',
+          controller: searchCtrl,
+          focusNode: searchFocus,
+          prefs: prefs,
+          prefixIcon: Icons.search_rounded,
+          onChanged: (_) => onSearchChanged(),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: AppDropdown<String>(
+                label: AppStrings.colKhata,
+                value: khataFilter,
+                prefs: prefs,
+                items: [
+                  const DropdownMenuItem(value: AppStrings.allKhatas, child: Text(AppStrings.allKhatas)),
+                  ...orderedKhatas.map((k) => DropdownMenuItem(value: k.name, child: Text(k.name))),
+                ],
+                onChanged: (v) => onKhataChanged(v ?? AppStrings.allKhatas),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: AppDropdown<String>(
+                label: AppStrings.colMachine,
+                value: machineFilter,
+                prefs: prefs,
+                items: [
+                  const DropdownMenuItem(value: AppStrings.allMachines, child: Text(AppStrings.allMachines)),
+                  ...orderedMachines.map((m) => DropdownMenuItem(
+                        value: '${m.khataName}::${m.machineNo}',
+                        child: Text('${m.machineNo} (${m.khataName})'),
+                      )),
+                ],
+                onChanged: (v) => onMachineChanged(v ?? AppStrings.allMachines),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: AppDropdown<String>(
+                label: AppStrings.colShift,
+                value: shiftFilter,
+                prefs: prefs,
+                items: const [
+                  DropdownMenuItem(value: AppStrings.shiftAll, child: Text(AppStrings.shiftAll)),
+                  DropdownMenuItem(value: AppStrings.shiftDay, child: Text(AppStrings.shiftDay)),
+                  DropdownMenuItem(value: AppStrings.shiftNight, child: Text(AppStrings.shiftNight)),
+                ],
+                onChanged: (v) => onShiftChanged(v ?? AppStrings.shiftAll),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: AppDropdown<String>(
+                label: 'Type',
+                value: sampleFilter,
+                prefs: prefs,
+                items: const [
+                  DropdownMenuItem(value: 'Real', child: Text('Real')),
+                  DropdownMenuItem(value: 'Sample', child: Text('Sample')),
+                  DropdownMenuItem(value: 'All', child: Text('All')),
+                ],
+                onChanged: (v) => onSampleChanged(v ?? 'Real'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        AppDropdown<String>(
+          label: AppStrings.colOperator,
+          value: operatorFilter,
+          prefs: prefs,
+          items: [
+            const DropdownMenuItem(value: AppStrings.allOperators, child: Text(AppStrings.allOperators)),
+            ...activeOperators.map((o) => DropdownMenuItem(value: o.name, child: Text(o.name))),
+          ],
+          onChanged: (v) => onOperatorChanged(v ?? AppStrings.allOperators),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            ChoiceChip(
+              label: const Text('Single Date'),
+              selected: singleDateMode,
+              onSelected: (_) => onDateModeChanged(true),
+            ),
+            ChoiceChip(
+              label: const Text('Date Range'),
+              selected: !singleDateMode,
+              onSelected: (_) => onDateModeChanged(false),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (singleDateMode)
+          AppDateField(
+            value: singleDate,
+            hint: 'Single Date (DD-MM-YYYY)',
+            prefs: prefs,
+            allowClear: true,
+            onChanged: onSingleDateChanged,
+          )
+        else ...[
+          const Text('From Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 3),
+          AppDateField(value: fromDate, prefs: prefs, allowClear: true, onChanged: onFromDateChanged),
+          const SizedBox(height: 6),
+          const Text('To Date', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 3),
+          AppDateField(value: toDate, prefs: prefs, allowClear: true, onChanged: onToDateChanged),
+        ],
       ],
     );
   }

@@ -203,21 +203,29 @@ class AppPreferences {
     }
 
     List<String> parseStrings(dynamic raw, List<String> fallback) {
-      if (raw is List) return raw.map((e) => e.toString()).toList();
+      if (raw is List) {
+        final list = raw.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();
+        return list.isEmpty ? fallback : list;
+      }
       if (raw is String && raw.trim().isNotEmpty) {
         try {
-          return (jsonDecode(raw) as List).map((e) => e.toString()).toList();
+          final list = (jsonDecode(raw) as List).map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();
+          return list.isEmpty ? fallback : list;
         } catch (_) {}
       }
       return fallback;
     }
 
     const defaults = AppPreferences();
+    final rawFormula = (map[SettingsCols.stitchFormulaMode] ?? defaults.stitchFormulaMode).toString().trim();
+    final stitchFormulaMode = (rawFormula == CalculationEngine.modeDirectTotal || rawFormula == 'direct_rate')
+        ? CalculationEngine.modeDirectTotal
+        : CalculationEngine.modeDividedHeadsFirst;
     return AppPreferences(
       companyName: (map[SettingsCols.companyName] ?? defaults.companyName).toString(),
       currencySymbol: (map[SettingsCols.currencySymbol] ?? defaults.currencySymbol).toString(),
       stitchDivider: toDouble(map[SettingsCols.stitchDivider], defaults.stitchDivider),
-      stitchFormulaMode: (map[SettingsCols.stitchFormulaMode] ?? defaults.stitchFormulaMode).toString(),
+      stitchFormulaMode: stitchFormulaMode,
       defaultRate: toDouble(map[SettingsCols.defaultRate], defaults.defaultRate),
       defaultHeads: toInt(map[SettingsCols.defaultHeads], defaults.defaultHeads),
       availableRates: parseDoubles(map[SettingsCols.availableRates], defaults.availableRates),

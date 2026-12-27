@@ -94,11 +94,13 @@ abstract final class ProductionPdfBuilder {
       child: pw.Row(
         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
         children: [
-          pw.Text(config.footerLeft, style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700)),
+          pw.Text(pdfSafeText(config.footerLeft), style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700)),
           pw.Text(
-            config.footerRight.isEmpty
-                ? 'Page ${ctx.pageNumber} of ${ctx.pagesCount}'
-                : '${config.footerRight}  |  Page ${ctx.pageNumber} of ${ctx.pagesCount}',
+            pdfSafeText(
+              config.footerRight.isEmpty
+                  ? 'Page ${ctx.pageNumber} of ${ctx.pagesCount}'
+                  : '${config.footerRight}  |  Page ${ctx.pageNumber} of ${ctx.pagesCount}',
+            ),
             style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700),
           ),
         ],
@@ -151,7 +153,12 @@ abstract final class ProductionPdfBuilder {
       amountRanks[byAmount[r]] = r + 1;
     }
 
-    final avgAmount = base.fold<double>(0.0, (s, e) => s + e.finalAmount) / n;
+    final activeRows = base.where((e) => !e.isBreakdown).toList();
+    final activeN = activeRows.isNotEmpty ? activeRows.length : n;
+    final positiveAmts = activeRows.where((e) => e.finalAmount > 0).toList();
+    final avgAmount = positiveAmts.isEmpty
+        ? 0.0
+        : positiveAmts.fold<double>(0.0, (s, e) => s + e.finalAmount) / positiveAmts.length;
     final maxStRank = switch (config.stitchFilter) {
       StitchFilterOption.top3 => 3,
       StitchFilterOption.top5 => 5,
@@ -186,21 +193,21 @@ abstract final class ProductionPdfBuilder {
         StitchFilterOption.top8 ||
         StitchFilterOption.top10 =>
           stR <= maxStRank,
-        StitchFilterOption.bottom5 => stR > (n - 5).clamp(0, n),
+        StitchFilterOption.bottom5 => (activeRows.isEmpty || !e.isBreakdown) && stR > (activeN - 5).clamp(0, activeN),
         StitchFilterOption.nonZero => e.totalStitch > 0,
       };
       if (!stitchOk) continue;
 
       final amtOk = switch (config.amountFilter) {
         AmountFilterOption.all => true,
-        AmountFilterOption.aboveAvg => e.finalAmount >= avgAmount && e.finalAmount > 0,
-        AmountFilterOption.belowAvg => e.finalAmount < avgAmount,
+        AmountFilterOption.aboveAvg => !e.isBreakdown && e.finalAmount >= avgAmount && e.finalAmount > 0,
+        AmountFilterOption.belowAvg => !e.isBreakdown && e.finalAmount < avgAmount,
         AmountFilterOption.top3 ||
         AmountFilterOption.top5 ||
         AmountFilterOption.top8 ||
         AmountFilterOption.top10 =>
           amtR <= maxAmtRank,
-        AmountFilterOption.bottom5 => amtR > (n - 5).clamp(0, n),
+        AmountFilterOption.bottom5 => (activeRows.isEmpty || !e.isBreakdown) && amtR > (activeN - 5).clamp(0, activeN),
         AmountFilterOption.nonZero => e.finalAmount > 0,
       };
       if (!amtOk) continue;
@@ -290,9 +297,10 @@ abstract final class ProductionPdfBuilder {
         for (final r in grp) r.entry,
     ];
 
-    final realRows = shownRows.where((r) => !r.isSample).toList();
-    final totalStitches = realRows.fold<int>(0, (s, r) => s + r.totalStitch);
-    final totalAmount = realRows.fold<double>(0.0, (s, r) => s + r.finalAmount);
+    final includeSampleTotals = config.sampleMode == 'Sample' || config.sampleMode == 'All';
+    final countedRows = includeSampleTotals ? shownRows : shownRows.where((r) => !r.isSample).toList();
+    final totalStitches = countedRows.fold<int>(0, (s, r) => s + r.totalStitch);
+    final totalAmount = countedRows.fold<double>(0.0, (s, r) => s + r.finalAmount);
 
     final summaryBar = config.showSummaryBar
         ? pw.Container(
@@ -305,7 +313,7 @@ abstract final class ProductionPdfBuilder {
             child: pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text('Entries: ${shownRows.length} (Real: ${realRows.length})',
+                pw.Text('Entries: ${shownRows.length} (${config.sampleMode}: ${countedRows.length})',
                     style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
                 pw.Text('Order: ${config.entrySortMode.label}',
                     style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold, color: accentPdf)),
@@ -343,9 +351,11 @@ abstract final class ProductionPdfBuilder {
           final widgets = <pw.Widget>[];
           for (final entry in processedGroups.entries) {
             final kRanked = entry.value;
-            final kReal = kRanked.where((r) => !r.entry.isSample).toList();
-            final kStitch = kReal.fold<int>(0, (s, r) => s + r.entry.totalStitch);
-            final kAmount = kReal.fold<double>(0.0, (s, r) => s + r.entry.finalAmount);
+            final kCounted = includeSampleTotals
+                ? kRanked
+                : kRanked.where((r) => !r.entry.isSample).toList();
+            final kStitch = kCounted.fold<int>(0, (s, r) => s + r.entry.totalStitch);
+            final kAmount = kCounted.fold<double>(0.0, (s, r) => s + r.entry.finalAmount);
             final colCfg = config.khataColumns[entry.key] ?? config.defaultColumns;
 
             widgets.add(
@@ -398,7 +408,7 @@ abstract final class ProductionPdfBuilder {
             .where((r) => PerformanceClassifier.classify(r.avgStitchPerDay, prefs.lowStitchThreshold) == config.performanceFilter)
             .toList();
       }
-      return RankingsPdfBuilder.sortOperators(filtered, config.rankingMode);
+      return RankingsPdfBuilder.sortOperators(filtered, config.rankingMode, khataOrder: config.khataOrder);
     }
 
     final sourceList = config.machineWiseOperators ? report.machineOperatorRanks : report.operatorRanks;
@@ -406,9 +416,11 @@ abstract final class ProductionPdfBuilder {
     final totalShifts = allRows.fold<int>(0, (s, r) => s + r.totalShifts);
     final totalStitch = allRows.fold<int>(0, (s, r) => s + r.totalStitch);
     final totalAmount = allRows.fold<double>(0.0, (s, r) => s + r.totalAmount);
-    final effectiveGroup = config.rankingGroupBy.isNotEmpty
+    final hasRaw = rawEntries != null && rawEntries.isNotEmpty;
+    final requestedGroup = config.rankingGroupBy.isNotEmpty
         ? config.rankingGroupBy
         : (config.khataWiseSeparate ? 'khata' : 'none');
+    final effectiveGroup = hasRaw ? requestedGroup : 'none';
 
     final summaryBar = config.showSummaryBar
         ? pw.Column(
@@ -424,13 +436,19 @@ abstract final class ProductionPdfBuilder {
                 child: pw.Row(
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
-                    pw.Text('Period: ${report.periodLabel}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
-                    pw.Text('Ranked by: ${config.rankingMode.label}${config.machineWiseOperators ? ' (Op + M.No)' : ''}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold, color: accentPdf)),
-                    pw.Text('${config.machineWiseOperators ? 'Op-Machine' : 'Operators'}: ${allRows.length} | Shifts: $totalShifts', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
-                    pw.Text('Total Stitch: ${numFmt.format(totalStitch)}', style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold)),
-                    if (config.includeAmount)
-                      pw.Text('Amount: Rs. ${amtFmt.format(totalAmount)}',
-                          style: pw.TextStyle(fontSize: 7.8, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                    pw.Expanded(
+                      child: pw.Text(pdfSafeText('Period: ${report.periodLabel}'), style: pw.TextStyle(fontSize: 7.6, fontWeight: pw.FontWeight.bold)),
+                    ),
+                    pw.Text(pdfSafeText('Sort: ${config.rankingMode.label}${config.machineWiseOperators ? ' (Op + M.No)' : ''}'), style: pw.TextStyle(fontSize: 7.6, fontWeight: pw.FontWeight.bold, color: accentPdf)),
+                    pw.SizedBox(width: 8),
+                    pw.Text('${config.machineWiseOperators ? 'Op-Machine' : 'Ops'}: ${allRows.length} | Shifts: $totalShifts', style: pw.TextStyle(fontSize: 7.6, fontWeight: pw.FontWeight.bold)),
+                    pw.SizedBox(width: 8),
+                    pw.Text('Stitch: ${numFmt.format(totalStitch)}', style: pw.TextStyle(fontSize: 7.6, fontWeight: pw.FontWeight.bold)),
+                    if (config.includeAmount) ...[
+                      pw.SizedBox(width: 8),
+                      pw.Text('Amt: Rs. ${amtFmt.format(totalAmount)}',
+                          style: pw.TextStyle(fontSize: 7.6, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                    ],
                   ],
                 ),
               ),
@@ -488,6 +506,16 @@ abstract final class ProductionPdfBuilder {
           ],
           pw.Table(
             border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+            columnWidths: {
+              for (int i = 0; i < cols.length; i++)
+                i: pw.FlexColumnWidth(switch (cols[i].$1) {
+                  'operator' => 2.1,
+                  'khata' || 'machine' => 1.25,
+                  'total_stitch' || 'stitch_day' || 'day_avg' || 'night_avg' || 'amount' => 1.45,
+                  '#' || 'rank' || 'amt_rank' || 'perf' || 'day' || 'night' || 'off' => 0.75,
+                  _ => 0.95,
+                }),
+            },
             children: [
               pw.TableRow(
                 decoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
@@ -530,9 +558,9 @@ abstract final class ProductionPdfBuilder {
                         'perf' => tier.shortLabel,
                         'day_rank' => '#${r.dayAvgRank}',
                         'workday_rank' => '#${r.workingDayAvgRank}',
-                        'operator' => r.operatorName,
-                        'khata' => r.khataName.isEmpty ? '-' : r.khataName,
-                        'machine' => r.machineNo.isEmpty ? '-' : r.machineNo,
+                        'operator' => pdfSafeText(r.operatorName),
+                        'khata' => pdfSafeText(r.khataName.isEmpty ? '-' : r.khataName),
+                        'machine' => pdfSafeText(r.machineNo.isEmpty ? '-' : r.machineNo),
                         'working_days' => '${r.presentDays}',
                         'day' => '${r.dayShifts}',
                         'night' => '${r.nightShifts}',
@@ -606,16 +634,17 @@ abstract final class ProductionPdfBuilder {
     } else if (effectiveGroup == 'khata' && rawEntries != null && rawEntries.isNotEmpty) {
       final byKhata = <String, List<ProductionEntry>>{};
       for (final e in rawEntries) {
-        byKhata.putIfAbsent(e.khataName, () => []).add(e);
+        byKhata.putIfAbsent(e.khataName.trim(), () => []).add(e);
       }
-      final keys = byKhata.keys.toList();
-      if (khataOrderMap != null && keys.length > 1) {
-        keys.sort((a, b) {
-          final ka = khataOrderMap[a.trim().toLowerCase()] ?? 9999;
-          final kb = khataOrderMap[b.trim().toLowerCase()] ?? 9999;
-          return ka != kb ? ka.compareTo(kb) : a.compareTo(b);
+      final keys = byKhata.keys.toList()
+        ..sort((a, b) {
+          if (khataOrderMap != null) {
+            final ka = khataOrderMap[a.trim().toLowerCase()] ?? 9999;
+            final kb = khataOrderMap[b.trim().toLowerCase()] ?? 9999;
+            if (ka != kb) return ka.compareTo(kb);
+          }
+          return a.toLowerCase().compareTo(b.toLowerCase());
         });
-      }
       for (final k in keys) {
         final kReport = ProductionAnalytics.analyze(byKhata[k]!, sampleMode: config.sampleMode);
         final kRows = prepareRows(config.machineWiseOperators ? kReport.machineOperatorRanks : kReport.operatorRanks);

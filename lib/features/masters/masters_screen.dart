@@ -150,8 +150,9 @@ class _MastersScreenState extends State<MastersScreen> {
 
   List<MachineUnit> _filteredMachines(ProductionState state) {
     final q = _searchCtrl.text.trim().toLowerCase();
+    final khataTarget = _khataFilter.trim().toLowerCase();
     return state.machines.where((m) {
-      if (_khataFilter != AppStrings.allKhatas && m.khataName != _khataFilter) return false;
+      if (_khataFilter != AppStrings.allKhatas && m.khataName.trim().toLowerCase() != khataTarget) return false;
       if (!_matchesStatus(m.isActive)) return false;
       if (q.isEmpty) return true;
       return m.machineNo.toLowerCase().contains(q) ||
@@ -166,7 +167,8 @@ class _MastersScreenState extends State<MastersScreen> {
     return state.operators.where((o) {
       if (!_matchesStatus(o.isActive)) return false;
       if (_khataFilter != AppStrings.allKhatas) {
-        final hasKhata = o.assignedMachines.any((k) => k.toLowerCase().startsWith('${_khataFilter.toLowerCase()}::'));
+        final hasKhata = o.assignedMachines.isEmpty ||
+            o.assignedMachines.any((k) => k.trim().toLowerCase().startsWith('${_khataFilter.trim().toLowerCase()}::'));
         if (!hasKhata) return false;
       }
       if (q.isEmpty) return true;
@@ -281,6 +283,7 @@ class _MastersScreenState extends State<MastersScreen> {
         : opsFiltered;
 
     final activeLen = _tab == 0 ? khatasFiltered.length : (_tab == 1 ? flatMachines.length : flatOps.length);
+    _groupedRowKeys.clear();
     if (_selectedRowIndex != null && _selectedRowIndex! >= activeLen) {
       _selectedRowIndex = activeLen > 0 ? activeLen - 1 : null;
     }
@@ -764,10 +767,13 @@ class _MastersScreenState extends State<MastersScreen> {
           border: border,
           selected: _selectedRowIndex == flatIdx,
           onTap: () {
-            setState(() => _selectedRowIndex = flatIdx);
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: o.name)),
-            );
+            if (_selectedRowIndex == flatIdx) {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: o.name)),
+              );
+            } else {
+              setState(() => _selectedRowIndex = flatIdx);
+            }
           },
           cells: [
             ExcelCellData('${displayIdx + 1}', 2, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
@@ -798,6 +804,15 @@ class _MastersScreenState extends State<MastersScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
+                    IconButton(
+                      tooltip: 'View Work Details',
+                      icon: Icon(Icons.open_in_new_rounded, size: 15, color: accent),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => OperatorDetailScreen(operatorName: o.name)),
+                      ),
+                    ),
                     IconButton(
                       tooltip: o.isActive ? 'Deactivate Operator' : 'Activate Operator',
                       icon: Icon(

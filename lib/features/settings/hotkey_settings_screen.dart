@@ -84,6 +84,7 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
           final conflict = captured != null
               ? HotkeyCatalog.findConflict(prefs, action.id, captured!)
               : null;
+          final isReserved = captured != null && HotkeyCatalog.isReservedSystemShortcut(captured!);
           return Focus(
             autofocus: true,
             onKeyEvent: (_, ev) {
@@ -93,8 +94,7 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                     ? KeyEventResult.ignored
                     : KeyEventResult.handled;
               }
-              final focused = FocusManager.instance.primaryFocus?.context?.widget;
-              if ((focused is ButtonStyleButton || focused is IconButton) &&
+              if (isButtonFocusActive() &&
                   (ev.logicalKey == LogicalKeyboardKey.enter ||
                       ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
                       ev.logicalKey == LogicalKeyboardKey.space)) {
@@ -157,19 +157,34 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                         ],
                       ),
                     ),
-                    if (conflict != null) ...[
+                    if (isReserved) ...[
                       const SizedBox(height: 10),
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: AppTheme.warningAmber.withValues(alpha: 0.14),
+                          color: AppTheme.dangerRed.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(prefs.borderRadius),
-                          border: Border.all(color: AppTheme.warningAmber),
+                          border: Border.all(color: AppTheme.dangerRed),
+                        ),
+                        child: const Text(
+                          'Reserved OS/Clipboard key (Ctrl+C/V/X/A/Z/Q/W or Ctrl+/). Pick a different shortcut.',
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.dangerRed, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ] else if (conflict != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppTheme.dangerRed.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(prefs.borderRadius),
+                          border: Border.all(color: AppTheme.dangerRed),
                         ),
                         child: Text(
-                          'Conflict: Same key is used by "${conflict.title}" (${conflict.category}). Two active shortcuts in the same scope can override one another — choose a different key.',
-                          style: const TextStyle(fontSize: 11.5, color: AppTheme.warningAmber, fontWeight: FontWeight.w600),
+                          'Conflict with "${conflict.title}" (${conflict.category}). Pick another shortcut before saving.',
+                          style: const TextStyle(fontSize: 11.5, color: AppTheme.dangerRed, fontWeight: FontWeight.w600),
                         ),
                       ),
                     ],
@@ -188,7 +203,7 @@ class _HotkeySettingsScreenState extends State<HotkeySettingsScreen> {
                   child: const Text('Cancel (Esc)'),
                 ),
                 ElevatedButton(
-                  onPressed: captured == null
+                  onPressed: captured == null || conflict != null || isReserved
                       ? null
                       : () async {
                           final next = Map<String, HotkeyBinding>.from(state.prefs.hotkeysMap);

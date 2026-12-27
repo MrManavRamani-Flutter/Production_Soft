@@ -27,10 +27,9 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _fillDefaultCredentials() {
-    final auth = context.read<AuthProvider>();
     setState(() {
       _usernameController.text = AuthProvider.defaultUsername;
-      _passwordController.text = auth.masterPassword;
+      _passwordController.text = AuthProvider.defaultPassword;
       _errorMessage = null;
     });
   }

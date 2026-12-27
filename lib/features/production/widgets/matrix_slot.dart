@@ -86,8 +86,12 @@ class MatrixSlot {
     return 0;
   }
 
-  int effectiveHeads() =>
-      headsCtrl.text.trim().isEmpty ? defaultHeads : (int.tryParse(headsCtrl.text.trim()) ?? 0);
+  int effectiveHeads() {
+    final parsed = headsCtrl.text.trim().isEmpty
+        ? defaultHeads
+        : (int.tryParse(headsCtrl.text.trim()) ?? defaultHeads);
+    return parsed <= 0 ? (defaultHeads > 0 ? defaultHeads : 1) : parsed;
+  }
 
   double effectiveRate() =>
       rateCtrl.text.trim().isEmpty ? defaultRate : (double.tryParse(rateCtrl.text.trim()) ?? 0.0);

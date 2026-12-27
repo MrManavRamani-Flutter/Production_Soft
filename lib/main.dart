@@ -98,7 +98,6 @@ class _MainShellState extends State<_MainShell> with WidgetsBindingObserver {
     super.didChangeAppLifecycleState(state);
     final auth = context.read<AuthProvider>();
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
       auth.onAppPaused();
     } else if (state == AppLifecycleState.resumed) {

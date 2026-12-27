@@ -35,6 +35,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Timer? _debounce;
   bool _justSaved = false;
   AppPreferences? _lastSyncedPrefs;
+  ProductionState? _stateRef;
 
   static const _palette = [
     '#2563EB', '#059669', '#7C3AED', '#EA580C',
@@ -59,8 +60,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final p = context.read<ProductionState>().prefs;
+    _stateRef = context.read<ProductionState>();
+    final p = _stateRef!.prefs;
     if (_debounce?.isActive ?? false) return;
+    final fw = FocusManager.instance.primaryFocus?.context?.widget;
+    final editingCalc = fw is EditableText &&
+        (fw.controller == _companyCtrl ||
+            fw.controller == _hexCtrl ||
+            fw.controller == _dividerCtrl ||
+            fw.controller == _thresholdCtrl ||
+            fw.controller == _rateCtrl ||
+            fw.controller == _headsCtrl);
+    if (editingCalc) return;
     if (_lastSyncedPrefs != p) {
       _lastSyncedPrefs = p;
       _companyCtrl.text = p.companyName;
@@ -74,7 +85,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    final hadPending = _debounce?.isActive ?? false;
     _debounce?.cancel();
+    if (hadPending && _stateRef != null) {
+      _commitCalculationFields(_stateRef!, notifyUi: false);
+    }
     _companyCtrl.dispose();
     _hexCtrl.dispose();
     _dividerCtrl.dispose();
@@ -87,47 +102,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _autoSaveCalculationFields(ProductionState state) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () async {
-      if (!mounted) return;
-      final prefs = state.prefs;
-      final div = double.tryParse(_dividerCtrl.text.trim());
-      final thr = int.tryParse(_thresholdCtrl.text.trim());
-      final rate = double.tryParse(_rateCtrl.text.trim());
-      final heads = int.tryParse(_headsCtrl.text.trim());
-      final company = _companyCtrl.text.trim();
+    _debounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) _commitCalculationFields(state);
+    });
+  }
 
-      if (company.isEmpty ||
-          div == null ||
-          div <= 0 ||
-          thr == null ||
-          thr <= 0 ||
-          rate == null ||
-          rate <= 0 ||
-          heads == null ||
-          heads <= 0) {
+  Future<void> _commitCalculationFields(ProductionState state, {bool notifyUi = true}) async {
+    final prefs = state.prefs;
+    final div = double.tryParse(_dividerCtrl.text.trim());
+    final thr = int.tryParse(_thresholdCtrl.text.trim());
+    final rate = double.tryParse(_rateCtrl.text.trim());
+    final heads = int.tryParse(_headsCtrl.text.trim());
+    final company = _companyCtrl.text.trim();
+
+    if (company.isEmpty ||
+        div == null ||
+        div <= 0 ||
+        thr == null ||
+        thr <= 0 ||
+        rate == null ||
+        rate <= 0 ||
+        heads == null ||
+        heads <= 0) {
+      if (notifyUi && mounted) {
         AppSnackBar.showWarning(
           context,
           message: 'Enter valid positive numbers for Divider, Threshold, Rate & Heads and non-empty Company Name.',
         );
-        return;
       }
+      return;
+    }
 
-      final next = prefs.copyWith(
-        companyName: company,
-        stitchDivider: div,
-        lowStitchThreshold: thr,
-        defaultRate: rate,
-        defaultHeads: heads,
-      );
-      _lastSyncedPrefs = next;
-      await state.updatePreferences(next);
-      if (mounted) {
-        setState(() => _justSaved = true);
-        Future.delayed(const Duration(seconds: 2), () {
-          if (mounted) setState(() => _justSaved = false);
-        });
-      }
-    });
+    final next = prefs.copyWith(
+      companyName: company,
+      stitchDivider: div,
+      lowStitchThreshold: thr,
+      defaultRate: rate,
+      defaultHeads: heads,
+    );
+    _lastSyncedPrefs = next;
+    await state.updatePreferences(next);
+    if (notifyUi && mounted) {
+      setState(() => _justSaved = true);
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _justSaved = false);
+      });
+    }
   }
 
   Future<void> _resetDefaults(ProductionState state) async {

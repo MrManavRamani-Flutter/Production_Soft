@@ -13,6 +13,7 @@ import 'package:production_pulse/core/utils/production_analytics.dart';
 import 'package:production_pulse/core/utils/production_pdf_builder.dart';
 import 'package:production_pulse/core/utils/rankings_pdf_builder.dart';
 import 'package:production_pulse/core/widgets/app_dropdown.dart';
+import 'package:production_pulse/core/widgets/confirm_dialog.dart';
 import 'package:production_pulse/core/widgets/grid_autocomplete_cell.dart';
 import 'package:production_pulse/core/widgets/time_colon_formatter.dart';
 import 'package:production_pulse/core/widgets/upper_case_formatter.dart';
@@ -21,7 +22,11 @@ import 'package:production_pulse/features/production/batch_matrix_screen.dart';
 import 'package:production_pulse/features/production/production_entry_dialog.dart';
 import 'package:production_pulse/features/rankings/rankings_screen.dart';
 import 'package:production_pulse/models/app_preferences.dart';
+import 'package:production_pulse/models/khata_account.dart';
+import 'package:production_pulse/models/machine_unit.dart';
+import 'package:production_pulse/models/operator_profile.dart';
 import 'package:production_pulse/models/production_entry.dart';
+import 'package:production_pulse/providers/auth_provider.dart';
 import 'package:production_pulse/providers/production_state.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -1471,6 +1476,168 @@ void main() {
     );
     expect(pdfBytes.length, greaterThan(200));
     expect(String.fromCharCodes(pdfBytes.take(4)), '%PDF');
+  });
+
+  test('Security, Cascade, Backup Meter/OFF, & PDF Bottom5 fixes hold cleanly', () async {
+    // 1. AuthProvider rejects defaultPassword once changed
+    final auth = AuthProvider();
+    await auth.initialize();
+    expect(await auth.changeMasterPassword('OMMAVTAR36', 'SECURE99'), isTrue);
+    expect(auth.verifyPassword('OMMAVTAR36'), isFalse);
+    expect(auth.verifyPassword('SECURE99'), isTrue);
+
+    // 2. deleteKhata cascades to machines and operators
+    final state = ProductionState();
+    await state.initialize();
+    await state.saveKhata(const KhataAccount(name: 'TempKhata', displayOrder: 9));
+    await state.saveMachine(const MachineUnit(machineNo: 'M-99', name: 'M-99', khataName: 'TempKhata'));
+    await state.saveOperator(const OperatorProfile(name: 'TEMP OP', assignedMachines: ['TempKhata::M-99']));
+    final tempKhata = state.khatas.firstWhere((k) => k.name == 'TempKhata');
+    await state.deleteKhata(tempKhata.id!);
+    expect(state.machines.any((m) => m.khataName == 'TempKhata'), isFalse);
+    final tempOp = state.operators.firstWhere((o) => o.name == 'TEMP OP');
+    expect(tempOp.assignedMachines, isEmpty);
+
+    // 3. Backup restore keeps Rate*Meter rows even with "CUT OFF" notes and preserves auth on merge: true
+    final svc = state.backupService;
+    expect(svc.verifyIntegrity('{"production_entries": ["bad_row"]}').isValid, isFalse);
+
+    const meterBackupJson = '''
+{
+  "app": "Production Pulse",
+  "version": "1.2.0",
+  "khata_accounts": [{"name": "Beads", "display_order": 1, "is_active": 1}],
+  "machines": [{"machine_no": "M-01", "name": "M-01", "khata_name": "Beads", "head_capacity": 23, "is_active": 1}],
+  "operators": [],
+  "production_entries": [
+    {
+      "date": "2026-12-27",
+      "created_at": "2026-12-27T10:00:00",
+      "khata_name": "Beads",
+      "machine_no": "M-01",
+      "shift": "Day",
+      "operator_name": "RAMU",
+      "total_stitch": 0,
+      "calculation_method": "Rate * Meter",
+      "meter": 12.5,
+      "heads": 23,
+      "rate": 40.0,
+      "is_breakdown": 0,
+      "is_sample": 0,
+      "notes": "CUT OFF"
+    }
+  ],
+  "auth_store": [{"auth_key": "auth_users_v1", "auth_value": "[]"}]
+}
+''';
+    await state.restoreBackupJson(meterBackupJson, merge: true);
+    final restoredMeter = state.entries.firstWhere(
+      (e) => e.khataName == 'Beads' && e.machineNo == 'M-01' && e.notes == 'CUT OFF',
+    );
+    expect(restoredMeter.isBreakdown, isFalse);
+    expect(restoredMeter.isMeterMode, isTrue);
+    expect(restoredMeter.meter, 12.5);
+    await auth.initialize();
+    expect(auth.masterPassword, 'SECURE99');
+
+    // 4. ProductionPdfBuilder bottom5 excludes OFF breakdowns when active entries exist & Sample summary works
+    final d = DateTime(2026, 12, 27);
+    final mixed = <ProductionEntry>[
+      for (int i = 1; i <= 6; i++)
+        ProductionEntry(
+          date: d,
+          createdAt: d,
+          khataName: 'Beads',
+          machineNo: 'M-0$i',
+          shift: AppStrings.shiftDay,
+          operatorName: 'OP$i',
+          totalStitch: i * 100000,
+          finalAmount: i * 100.0,
+          isSample: i == 1,
+        ),
+      for (int i = 7; i <= 11; i++)
+        ProductionEntry(
+          date: d,
+          createdAt: d,
+          khataName: 'Beads',
+          machineNo: 'M-${i.toString().padLeft(2, '0')}',
+          shift: AppStrings.shiftDay,
+          operatorName: 'NONE',
+          totalStitch: 0,
+          finalAmount: 0,
+          isBreakdown: true,
+        ),
+    ];
+    final b5 = ProductionPdfBuilder.prepareProductionGroups(
+      mixed,
+      const AppPreferences(),
+      const PdfReportConfig(headerTitle: 'T', stitchFilter: StitchFilterOption.bottom5),
+    );
+    expect(b5['Beads']!.every((r) => !r.entry.isBreakdown), isTrue);
+
+    final smpPdf = await ProductionPdfBuilder.build(
+      rows: mixed.where((e) => e.isSample).toList(),
+      prefs: const AppPreferences(),
+      config: const PdfReportConfig(headerTitle: 'SMP', sampleMode: 'Sample'),
+    );
+    expect(smpPdf.length, greaterThan(100));
+  });
+
+  testWidgets('ConfirmDialog Enter on Cancel returns false and GridAutocompleteCell ignores selection-only changes', (tester) async {
+    bool? dialogRes;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                dialogRes = await showConfirmDialog(ctx, title: 'Confirm?', message: 'Test');
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    // Move focus to Cancel button and press Enter -> must NOT confirm
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(dialogRes, isFalse);
+
+    // GridAutocompleteCell with openOnFocus: false and non-empty controller must stay closed on focus
+    final ctrl = TextEditingController(text: 'CORD');
+    final fn = FocusNode();
+    addTearDown(() {
+      ctrl.dispose();
+      fn.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: GridAutocompleteCell(
+            controller: ctrl,
+            focusNode: fn,
+            enabled: true,
+            prefs: const AppPreferences(),
+            hintText: 'NONE',
+            openOnFocus: false,
+            options: const ['CORD', 'BEADS'],
+            onNextField: () {},
+            onPrevField: () {},
+            onNextRow: () {},
+            onPrevRow: () {},
+          ),
+        ),
+      ),
+    );
+    fn.requestFocus();
+    await tester.pumpAndSettle();
+    expect(find.text('BEADS'), findsNothing);
   });
 }
 

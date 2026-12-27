@@ -130,7 +130,7 @@ class AuthProvider extends ChangeNotifier {
     if (_currentUser != null && clean == _currentUser!.password) {
       return true;
     }
-    return clean == masterPassword || clean == defaultPassword;
+    return clean == masterPassword;
   }
 
   Future<bool> login(
@@ -175,7 +175,8 @@ class AuthProvider extends ChangeNotifier {
     String currentPassword,
     String newPassword,
   ) async {
-    if (!verifyPassword(currentPassword)) return false;
+    final cleanCurr = currentPassword.trim();
+    if (cleanCurr.isEmpty || cleanCurr != masterPassword) return false;
     final cleanNew = newPassword.trim();
     if (cleanNew.length < 4) return false;
 

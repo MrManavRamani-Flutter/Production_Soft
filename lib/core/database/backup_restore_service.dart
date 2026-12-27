@@ -162,8 +162,13 @@ class BackupRestoreService {
         BackupKeys.legacyRecords,
       ]);
       final trash = _pickList(data, [BackupKeys.trash]);
+      final khataCount = khatas.whereType<Map>().length;
+      final machineCount = machines.whereType<Map>().length;
+      final operatorCount = operators.whereType<Map>().length;
+      final prodCount = production.whereType<Map>().length;
+      final trashCount = trash.whereType<Map>().length;
       final hasSettings = data[BackupKeys.settings] is Map || data[BackupKeys.legacySettings] is Map;
-      final total = khatas.length + machines.length + operators.length + production.length + trash.length;
+      final total = khataCount + machineCount + operatorCount + prodCount + trashCount;
       if (total == 0 && !hasSettings) {
         return const BackupPreview(
           isValid: false,
@@ -174,11 +179,11 @@ class BackupRestoreService {
         isValid: true,
         version: (data[BackupKeys.version] ?? 'Legacy').toString(),
         exportedAt: (data[BackupKeys.exportedAt] ?? data['backup_timestamp'] ?? '').toString(),
-        khataCount: khatas.length,
-        machineCount: machines.length,
-        operatorCount: operators.length,
-        productionCount: production.length,
-        trashCount: trash.length,
+        khataCount: khataCount,
+        machineCount: machineCount,
+        operatorCount: operatorCount,
+        productionCount: prodCount,
+        trashCount: trashCount,
         hasSettings: hasSettings,
       );
     } catch (e) {
@@ -254,6 +259,7 @@ class BackupRestoreService {
         final khata = DbSchema.canonicalKhataName(
           (m[MachineCols.khataName] ?? m['account_name'] ?? m['accountName'] ?? '').toString(),
         );
+        if (khata.isEmpty) continue;
         final machine = MachineUnit(
           machineNo: mNo,
           name: (m[MachineCols.name] ?? mNo).toString().trim(),
@@ -312,17 +318,21 @@ class BackupRestoreService {
 
       // 4. Settings
       final rawSettings = data[BackupKeys.settings] ?? data[BackupKeys.legacySettings];
-      if (rawSettings is Map && !effectiveMerge) {
-        final sMap = Map<String, dynamic>.from(rawSettings);
-        activePrefs = AppPreferences.fromMap({
-          ...sMap,
-          SettingsCols.accentColorHex: sMap[SettingsCols.accentColorHex] ?? sMap['theme_color_hex'] ?? '#2563EB',
-          SettingsCols.themeMode: sMap[SettingsCols.themeMode] ??
-              (_toInt(sMap['is_dark_mode'], 1) == 1 ? 'dark' : 'light'),
-          SettingsCols.lowStitchThreshold:
-              sMap[SettingsCols.lowStitchThreshold] ?? sMap['low_production_stitch_threshold'] ?? 300000,
-          SettingsCols.editPin: sMap[SettingsCols.editPin] ?? sMap['edit_password'] ?? '1234',
-        });
+      if (!effectiveMerge) {
+        if (rawSettings is Map) {
+          final sMap = Map<String, dynamic>.from(rawSettings);
+          activePrefs = AppPreferences.fromMap({
+            ...sMap,
+            SettingsCols.accentColorHex: sMap[SettingsCols.accentColorHex] ?? sMap['theme_color_hex'] ?? '#2563EB',
+            SettingsCols.themeMode: sMap[SettingsCols.themeMode] ??
+                (_toInt(sMap['is_dark_mode'], 1) == 1 ? 'dark' : 'light'),
+            SettingsCols.lowStitchThreshold:
+                sMap[SettingsCols.lowStitchThreshold] ?? sMap['low_production_stitch_threshold'] ?? 300000,
+            SettingsCols.editPin: sMap[SettingsCols.editPin] ?? sMap['edit_password'] ?? '1234',
+          });
+        } else {
+          activePrefs = const AppPreferences();
+        }
         await txn.insert(DbTables.settings, activePrefs.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
       }
 
@@ -357,16 +367,20 @@ class BackupRestoreService {
         final parsedDate = DateParseUtils.parseFlexible((m[ProductionCols.date] ?? '').toString()) ?? DateTime.now();
         final rawShift = (m[ProductionCols.shift] ?? 'Day').toString().trim().toLowerCase();
         final shift = rawShift == 'night' ? 'Night' : 'Day';
-        final stitch = _toInt(m[ProductionCols.totalStitch] ?? m['totalStitch'], 0);
-        final notes = (m[ProductionCols.notes] ?? '').toString().trim();
-        final isBreakdown = _toInt(m[ProductionCols.isBreakdown], 0) == 1 ||
-            (stitch == 0 && (notes.toUpperCase().contains('OFF') || notes.toUpperCase().contains('BANDH')));
-        final isSample = _toInt(m[ProductionCols.isSample] ?? m['isSample'], 0) == 1;
         final rawMethod = (m[ProductionCols.calcMethod] ?? m['calculationMethod'] ?? ProductionEntry.methodStitch).toString().trim();
         final calcMethod = rawMethod.toLowerCase().contains('meter')
             ? ProductionEntry.methodMeter
             : ProductionEntry.methodStitch;
         final meter = _toDouble(m[ProductionCols.meter], 0.0);
+        final stitch = _toInt(m[ProductionCols.totalStitch] ?? m['totalStitch'], 0);
+        final notes = (m[ProductionCols.notes] ?? '').toString().trim();
+        final explicitBreakdown = _toInt(m[ProductionCols.isBreakdown] ?? m['isBreakdown'], 0) == 1;
+        final isBreakdown = explicitBreakdown ||
+            (calcMethod == ProductionEntry.methodStitch &&
+                stitch == 0 &&
+                meter <= 0 &&
+                (notes.toUpperCase().contains('OFF') || notes.toUpperCase().contains('BANDH')));
+        final isSample = _toInt(m[ProductionCols.isSample] ?? m['isSample'], 0) == 1;
         final heads = _toInt(m[ProductionCols.heads], 12);
         final rate = _toDouble(m[ProductionCols.rate], 1.25);
         final calc = CalculationEngine.calculate(
@@ -420,26 +434,32 @@ class BackupRestoreService {
         await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
       }
 
-      // 6. Trash items (on Full Overwrite, or if present in backup)
+      // 6. Trash items & 7. Auth settings (Full Overwrite only so Smart Merge never clobbers auth/trash)
       if (!effectiveMerge) {
         for (final raw in _pickList(data, [BackupKeys.trash])) {
           if (raw is! Map) continue;
           final m = Map<String, dynamic>.from(raw)..remove(TrashCols.id);
-          await txn.insert(DbTables.trash, m);
+          final payloadStr = (m[TrashCols.payload] ?? '').toString();
+          if (payloadStr.trim().isEmpty) continue;
+          await txn.insert(DbTables.trash, {
+            TrashCols.entryType: (m[TrashCols.entryType] ?? DbTables.production).toString(),
+            TrashCols.title: (m[TrashCols.title] ?? 'Deleted Entry').toString(),
+            TrashCols.payload: payloadStr,
+            TrashCols.deletedAt: (m[TrashCols.deletedAt] ?? DateTime.now().toIso8601String()).toString(),
+          });
         }
-      }
 
-      // 7. Auth settings & users (excluding active session token)
-      for (final raw in _pickList(data, [BackupKeys.auth])) {
-        if (raw is! Map) continue;
-        final k = (raw[AuthCols.key] ?? '').toString();
-        final v = (raw[AuthCols.value] ?? '').toString();
-        if (k.isEmpty || k == 'auth_session_v1') continue;
-        await txn.insert(
-          DbTables.auth,
-          {AuthCols.key: k, AuthCols.value: v},
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+        for (final raw in _pickList(data, [BackupKeys.auth])) {
+          if (raw is! Map) continue;
+          final k = (raw[AuthCols.key] ?? '').toString();
+          final v = (raw[AuthCols.value] ?? '').toString();
+          if (k.isEmpty || k == 'auth_session_v1') continue;
+          await txn.insert(
+            DbTables.auth,
+            {AuthCols.key: k, AuthCols.value: v},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
       }
     });
   }
