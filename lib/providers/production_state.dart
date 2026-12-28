@@ -592,30 +592,42 @@ class ProductionState extends ChangeNotifier {
     await reloadAll();
   }
 
-  Future<void> deleteKhata(int id) async {
-    await _db.deleteKhata(id);
-    await reloadAll();
-  }
+  Future<({int machines, int entries})> deleteKhata(
+    int id, {
+    bool deleteMachines = false,
+    bool deleteProductionEntries = false,
+  }) =>
+      _serializedWrite(() async {
+        final removed = await _db.deleteKhata(
+          id,
+          deleteMachines: deleteMachines,
+          deleteProductionEntries: deleteProductionEntries,
+        );
+        await reloadAll();
+        return removed;
+      });
 
   Future<void> saveMachine(MachineUnit m) async {
     await _db.saveMachine(m);
     await reloadAll();
   }
 
-  Future<void> deleteMachine(int id) async {
-    await _db.deleteMachine(id);
-    await reloadAll();
-  }
+  Future<int> deleteMachine(int id, {bool deleteProductionEntries = false}) => _serializedWrite(() async {
+        final removed = await _db.deleteMachine(id, deleteProductionEntries: deleteProductionEntries);
+        await reloadAll();
+        return removed;
+      });
 
   Future<void> saveOperator(OperatorProfile o) async {
     await _db.saveOperator(o);
     await reloadAll();
   }
 
-  Future<void> deleteOperator(int id) async {
-    await _db.deleteOperator(id);
-    await reloadAll();
-  }
+  Future<int> deleteOperator(int id, {bool deleteProductionEntries = false}) => _serializedWrite(() async {
+        final removed = await _db.deleteOperator(id, deleteProductionEntries: deleteProductionEntries);
+        await reloadAll();
+        return removed;
+      });
 
   Future<void> updatePreferences(AppPreferences next, {bool notify = true}) async {
     _prefs = next;

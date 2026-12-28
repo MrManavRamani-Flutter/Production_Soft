@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_formatters.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/utils/rankings_pdf_builder.dart';
@@ -31,7 +32,7 @@ class OperatorDetailScreen extends StatefulWidget {
 }
 
 class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
-  static final NumberFormat _intFmt = NumberFormat.decimalPattern('en_IN');
+  static final NumberFormat _intFmt = AppFormatters.intFmt;
   DateTime? _fromDate;
   DateTime? _toDate;
   final ScrollController _tableScroll = ScrollController();
@@ -305,7 +306,7 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                 _statCard('Total Stitch', fmt.format(stats?.totalStitch ?? 0), accent, prefs, border, context),
                 _statCard('Stitch / Working Day', fmt.format((stats?.avgStitchPerDay ?? 0).round()), AppTheme.warningAmber, prefs, border, context),
                 _statCard('Day Avg / Night Avg', '${fmt.format((stats?.dayAvgStitch ?? 0).round())} / ${fmt.format((stats?.nightAvgStitch ?? 0).round())}', AppTheme.samplePurple, prefs, border, context),
-                _statCard('Total Amount', '${prefs.currencySymbol}${NumberFormat('#,##,##0.00').format(stats?.totalAmount ?? 0)}', AppTheme.successGreen, prefs, border, context),
+                _statCard('Total Amount', '${prefs.currencySymbol}${AppFormatters.formatAmount(stats?.totalAmount ?? 0)}', AppTheme.successGreen, prefs, border, context),
               ],
             ),
           ),

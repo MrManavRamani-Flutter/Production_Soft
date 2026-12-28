@@ -12,6 +12,7 @@ import '../../models/operator_profile.dart';
 import '../../models/production_entry.dart';
 import '../utils/date_parse_utils.dart';
 import 'schema/db_schema.dart';
+import 'trash_helper.dart';
 
 /// Singleton SQLite database manager for Production Pulse.
 /// Every SQL statement strictly references [DbTables] and typed column classes.
@@ -477,8 +478,14 @@ class AppDatabase {
     return khata.id!;
   }
 
-  Future<void> deleteKhata(int id) async {
+  Future<({int machines, int entries})> deleteKhata(
+    int id, {
+    bool deleteMachines = false,
+    bool deleteProductionEntries = false,
+  }) async {
     final db = await database;
+    var removedMachines = 0;
+    var removedEntries = 0;
     await db.transaction((txn) async {
       final rows = await txn.query(
         DbTables.khatas,
@@ -486,32 +493,41 @@ class AppDatabase {
         whereArgs: [id],
         limit: 1,
       );
-      await txn.delete(DbTables.khatas, where: '${KhataCols.id} = ?', whereArgs: [id]);
       if (rows.isEmpty) return;
-      final khataName = (rows.first[KhataCols.name] ?? '').toString().trim();
-      if (khataName.isEmpty) return;
-      await txn.delete(
-        DbTables.machines,
-        where: 'LOWER(${MachineCols.khataName}) = LOWER(?)',
-        whereArgs: [khataName],
-      );
-      final prefix = '${khataName.toLowerCase()}::';
-      final opRows = await txn.query(DbTables.operators);
-      for (final r in opRows) {
-        final op = OperatorProfile.fromMap(r);
-        if (op.assignedMachines.any((k) => k.trim().toLowerCase().startsWith(prefix))) {
-          final updated = op.assignedMachines
-              .where((k) => !k.trim().toLowerCase().startsWith(prefix))
-              .toList();
-          await txn.update(
-            DbTables.operators,
-            {OperatorCols.assignedMachines: jsonEncode(updated)},
-            where: '${OperatorCols.id} = ?',
-            whereArgs: [op.id],
-          );
+      final khata = KhataAccount.fromMap(rows.first);
+      final khataName = khata.name.trim();
+
+      if (deleteMachines && khataName.isNotEmpty) {
+        final mRows = await txn.query(
+          DbTables.machines,
+          where: 'LOWER(TRIM(${MachineCols.khataName})) = LOWER(?)',
+          whereArgs: [khataName],
+        );
+        for (final r in mRows) {
+          final m = MachineUnit.fromMap(r);
+          await moveMachineToTrashInTxn(txn, m, deleteProductionEntries: false);
+          removedMachines++;
         }
       }
+
+      if (deleteProductionEntries && khataName.isNotEmpty) {
+        removedEntries = await moveProductionEntriesToTrashInTxn(txn, khataName: khataName);
+      }
+
+      final parts = <String>[
+        if (removedMachines > 0) '$removedMachines machines',
+        if (removedEntries > 0) '$removedEntries entries',
+      ];
+      final suffix = parts.isEmpty ? '' : ' (+${parts.join(', ')})';
+      await txn.insert(DbTables.trash, {
+        TrashCols.entryType: DbTables.khatas,
+        TrashCols.title: 'Khata • $khataName$suffix',
+        TrashCols.payload: jsonEncode(khata.toMap()..remove(KhataCols.id)),
+        TrashCols.deletedAt: DateTime.now().toIso8601String(),
+      });
+      await txn.delete(DbTables.khatas, where: '${KhataCols.id} = ?', whereArgs: [id]);
     });
+    return (machines: removedMachines, entries: removedEntries);
   }
 
   // --- Machines ---
@@ -598,8 +614,9 @@ class AppDatabase {
     return machine.id!;
   }
 
-  Future<void> deleteMachine(int id) async {
+  Future<int> deleteMachine(int id, {bool deleteProductionEntries = false}) async {
     final db = await database;
+    var removedEntries = 0;
     await db.transaction((txn) async {
       final rows = await txn.query(
         DbTables.machines,
@@ -607,30 +624,14 @@ class AppDatabase {
         whereArgs: [id],
         limit: 1,
       );
-      await txn.delete(DbTables.machines, where: '${MachineCols.id} = ?', whereArgs: [id]);
-      if (rows.isNotEmpty) {
-        final khata = (rows.first[MachineCols.khataName] ?? '').toString().trim();
-        final mNo = (rows.first[MachineCols.machineNo] ?? '').toString().trim().toUpperCase();
-        if (khata.isNotEmpty && mNo.isNotEmpty) {
-          final targetKey = OperatorProfile.machineKey(khata, mNo).toLowerCase();
-          final opRows = await txn.query(DbTables.operators);
-          for (final r in opRows) {
-            final op = OperatorProfile.fromMap(r);
-            if (op.assignedMachines.any((k) => k.trim().toLowerCase() == targetKey)) {
-              final updated = op.assignedMachines
-                  .where((k) => k.trim().toLowerCase() != targetKey)
-                  .toList();
-              await txn.update(
-                DbTables.operators,
-                {OperatorCols.assignedMachines: jsonEncode(updated)},
-                where: '${OperatorCols.id} = ?',
-                whereArgs: [op.id],
-              );
-            }
-          }
-        }
-      }
+      if (rows.isEmpty) return;
+      removedEntries = await moveMachineToTrashInTxn(
+        txn,
+        MachineUnit.fromMap(rows.first),
+        deleteProductionEntries: deleteProductionEntries,
+      );
     });
+    return removedEntries;
   }
 
   // --- Operators ---
@@ -698,28 +699,24 @@ class AppDatabase {
     return op.id!;
   }
 
-  Future<void> deleteOperator(int id) async {
+  Future<int> deleteOperator(int id, {bool deleteProductionEntries = false}) async {
     final db = await database;
-    final rows = await db.query(
-      DbTables.operators,
-      where: '${OperatorCols.id} = ?',
-      whereArgs: [id],
-      limit: 1,
-    );
+    var removedEntries = 0;
     await db.transaction((txn) async {
-      await txn.delete(DbTables.operators, where: '${OperatorCols.id} = ?', whereArgs: [id]);
-      if (rows.isNotEmpty) {
-        final opName = (rows.first[OperatorCols.name] ?? '').toString().trim();
-        if (opName.isNotEmpty) {
-          await txn.update(
-            DbTables.machines,
-            {MachineCols.defaultOperator: ''},
-            where: 'UPPER(${MachineCols.defaultOperator}) = UPPER(?)',
-            whereArgs: [opName],
-          );
-        }
-      }
+      final rows = await txn.query(
+        DbTables.operators,
+        where: '${OperatorCols.id} = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      removedEntries = await moveOperatorToTrashInTxn(
+        txn,
+        OperatorProfile.fromMap(rows.first),
+        deleteProductionEntries: deleteProductionEntries,
+      );
     });
+    return removedEntries;
   }
 
   // --- Production Entries ---
@@ -789,54 +786,14 @@ class AppDatabase {
     final db = await database;
     final rows = await db.query(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId], limit: 1);
     if (rows.isEmpty) return;
+    final entryType = (rows.first[TrashCols.entryType] ?? DbTables.production).toString();
     final payload = jsonDecode((rows.first[TrashCols.payload] ?? '{}').toString()) as Map<String, dynamic>;
-    final entry = ProductionEntry.fromMap(payload).copyWith(id: null);
-    await db.transaction((txn) async {
-      if (!entry.isSample) {
-        final prodRows = await txn.query(
-          DbTables.production,
-          where: '${ProductionCols.isSample} = 0 AND UPPER(${ProductionCols.machineNo}) = ?',
-          whereArgs: [entry.machineNo.trim().toUpperCase()],
-        );
-        for (final r in prodRows) {
-          if (ProductionEntry.fromMap(r).slotKey == entry.slotKey) {
-            throw StateError(
-              'Duplicate slot: ${DateParseUtils.formatDmy(entry.date)} • ${entry.khataName} • ${entry.machineNo} (${entry.shift}) already exists.',
-            );
-          }
-        }
-      }
-      await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
-      await txn.delete(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId]);
-    });
+    await db.transaction((txn) => restoreSingleTrashInTxn(txn, trashId, entryType, payload));
   }
 
   Future<int> restoreAllTrashItems() async {
     final db = await database;
-    var restored = 0;
-    await db.transaction((txn) async {
-      final rows = await txn.query(DbTables.trash, orderBy: '${TrashCols.id} ASC');
-      final existingSlots = <String>{};
-      final prodRows = await txn.query(DbTables.production);
-      for (final r in prodRows) {
-        final e = ProductionEntry.fromMap(r);
-        if (!e.isSample) existingSlots.add(e.slotKey);
-      }
-      for (final r in rows) {
-        final trashId = (r[TrashCols.id] as num?)?.toInt();
-        final payload = jsonDecode((r[TrashCols.payload] ?? '{}').toString()) as Map<String, dynamic>;
-        final entry = ProductionEntry.fromMap(payload).copyWith(id: null);
-        if (!entry.isSample && !existingSlots.add(entry.slotKey)) {
-          continue;
-        }
-        await txn.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
-        if (trashId != null) {
-          await txn.delete(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId]);
-        }
-        restored++;
-      }
-    });
-    return restored;
+    return db.transaction(restoreAllTrashInTxn);
   }
 
   Future<void> deleteTrashItem(int trashId) async {

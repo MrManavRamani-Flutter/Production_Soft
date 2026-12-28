@@ -608,3 +608,200 @@ class _OperatorDialogState extends State<_OperatorDialog> {
     );
   }
 }
+
+/// Declarative option displayed as a checkbox inside [showCascadeDeleteDialog].
+class DeleteOption {
+  final String key;
+  final String label;
+  final String checkedHint;
+  final String uncheckedHint;
+  final bool initialValue;
+
+  const DeleteOption({
+    required this.key,
+    required this.label,
+    required this.checkedHint,
+    required this.uncheckedHint,
+    this.initialValue = false,
+  });
+}
+
+/// Reusable confirmation dialog for deleting a master entity with optional
+/// cascade checkboxes (all unchecked by default so related data stays safe).
+/// Returns `null` if cancelled, or a map of option keys -> checked state.
+Future<Map<String, bool>?> showCascadeDeleteDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String? note,
+  required String confirmOnlyLabel,
+  String Function(Map<String, bool> selected)? confirmLabelBuilder,
+  List<DeleteOption> options = const [],
+}) {
+  final state = <String, bool>{for (final o in options) o.key: o.initialValue};
+  return showDialog<Map<String, bool>>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDlg) {
+        final anyChecked = state.values.any((v) => v);
+        final confirmText = anyChecked && confirmLabelBuilder != null
+            ? confirmLabelBuilder(state)
+            : confirmOnlyLabel;
+        return AlertDialog(
+          title: Text(title),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(message),
+                if (note != null && note.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(note, style: const TextStyle(fontSize: 12)),
+                ],
+                if (options.isNotEmpty) const SizedBox(height: 12),
+                for (final o in options)
+                  CheckboxListTile(
+                    value: state[o.key] ?? false,
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    activeColor: AppTheme.dangerRed,
+                    title: Text(o.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                    subtitle: Text(
+                      (state[o.key] ?? false) ? o.checkedHint : o.uncheckedHint,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: (state[o.key] ?? false) ? AppTheme.dangerRed : AppTheme.successGreen,
+                      ),
+                    ),
+                    onChanged: (v) => setDlg(() => state[o.key] = v ?? false),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('${AppStrings.btnCancel} (Esc)'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.dangerRed, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, Map<String, bool>.from(state)),
+              child: Text(confirmText),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+/// Confirmation dialog for removing a machine from a Khata.
+/// By default, only the machine is moved to Recycle Bin and its production records remain safe.
+Future<({bool deleteEntries})?> showDeleteMachineDialog(
+  BuildContext context, {
+  required MachineUnit machine,
+  required int entryCount,
+}) async {
+  final res = await showCascadeDeleteDialog(
+    context,
+    title: 'Delete Machine?',
+    message: 'Remove "${machine.khataName} • ${machine.machineNo}" from Khata "${machine.khataName}"?',
+    note: entryCount > 0
+        ? 'This machine will be moved to Recycle Bin and can be restored anytime.'
+        : 'This machine will be moved to Recycle Bin. No production records exist for this machine.',
+    confirmOnlyLabel: 'Delete Machine Only',
+    confirmLabelBuilder: (_) => 'Delete Machine & $entryCount Records',
+    options: [
+      if (entryCount > 0)
+        DeleteOption(
+          key: 'entries',
+          label: 'Also delete $entryCount production record${entryCount == 1 ? '' : 's'} for this machine',
+          checkedHint: 'All $entryCount records will be moved to Recycle Bin (restorable).',
+          uncheckedHint: 'Unchecked (recommended): only the machine is removed; all $entryCount records stay safe.',
+        ),
+    ],
+  );
+  if (res == null) return null;
+  return (deleteEntries: res['entries'] ?? false);
+}
+
+/// Confirmation dialog for deleting a Khata.
+/// By default, only the Khata is moved to Recycle Bin; machines & production records stay safe.
+Future<({bool deleteMachines, bool deleteEntries})?> showDeleteKhataDialog(
+  BuildContext context, {
+  required KhataAccount khata,
+  required int machineCount,
+  required int entryCount,
+}) async {
+  final res = await showCascadeDeleteDialog(
+    context,
+    title: 'Delete Khata?',
+    message: 'Remove Khata "${khata.name}"?',
+    note: (machineCount == 0 && entryCount == 0)
+        ? 'This Khata will be moved to Recycle Bin. No machines or production records exist.'
+        : 'This Khata will be moved to Recycle Bin and can be restored anytime.',
+    confirmOnlyLabel: 'Delete Khata Only',
+    confirmLabelBuilder: (sel) {
+      final parts = <String>[
+        'Khata',
+        if ((sel['machines'] ?? false) && machineCount > 0) '$machineCount Machines',
+        if ((sel['entries'] ?? false) && entryCount > 0) '$entryCount Records',
+      ];
+      return 'Delete ${parts.join(' & ')}';
+    },
+    options: [
+      if (machineCount > 0)
+        DeleteOption(
+          key: 'machines',
+          label: 'Also delete $machineCount machine${machineCount == 1 ? '' : 's'} in this Khata',
+          checkedHint: 'All $machineCount machines will be moved to Recycle Bin (restorable).',
+          uncheckedHint: 'Unchecked (recommended): machines & operator assignments stay safe.',
+        ),
+      if (entryCount > 0)
+        DeleteOption(
+          key: 'entries',
+          label: 'Also delete $entryCount production record${entryCount == 1 ? '' : 's'} in this Khata',
+          checkedHint: 'All $entryCount records will be moved to Recycle Bin (restorable).',
+          uncheckedHint: 'Unchecked (recommended): all $entryCount production records stay safe.',
+        ),
+    ],
+  );
+  if (res == null) return null;
+  return (
+    deleteMachines: res['machines'] ?? false,
+    deleteEntries: res['entries'] ?? false,
+  );
+}
+
+/// Confirmation dialog for deleting an Operator.
+/// By default, only the operator is moved to Recycle Bin; production records stay safe.
+Future<({bool deleteEntries})?> showDeleteOperatorDialog(
+  BuildContext context, {
+  required OperatorProfile operator,
+  required int entryCount,
+}) async {
+  final res = await showCascadeDeleteDialog(
+    context,
+    title: 'Delete Operator?',
+    message: 'Remove operator "${operator.name}"?',
+    note: entryCount > 0
+        ? 'This operator will be moved to Recycle Bin and can be restored anytime.'
+        : 'This operator will be moved to Recycle Bin. No production records reference this operator.',
+    confirmOnlyLabel: 'Delete Operator Only',
+    confirmLabelBuilder: (_) => 'Delete Operator & $entryCount Records',
+    options: [
+      if (entryCount > 0)
+        DeleteOption(
+          key: 'entries',
+          label: 'Also delete $entryCount production record${entryCount == 1 ? '' : 's'} for this operator',
+          checkedHint: 'All $entryCount records will be moved to Recycle Bin (restorable).',
+          uncheckedHint: 'Unchecked (recommended): only the operator is removed; all $entryCount records stay safe.',
+        ),
+    ],
+  );
+  if (res == null) return null;
+  return (deleteEntries: res['entries'] ?? false);
+}

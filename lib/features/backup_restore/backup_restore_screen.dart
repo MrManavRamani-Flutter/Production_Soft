@@ -414,18 +414,18 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               const Icon(Icons.delete_sweep_rounded, size: 18, color: AppTheme.warningAmber),
-                              Text('Deleted Entries Trash (${state.trash.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              Text('Recycle Bin / Trash (${state.trash.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
                               ShortcutHintItem(keys: '↑/↓', label: 'Select', prefs: prefs),
                               ShortcutHintItem(keys: '↵', label: 'Restore', prefs: prefs),
                               ShortcutHintItem(keys: 'Del', label: 'Delete', prefs: prefs),
-                              Text('One-click restore to active Production Sheet', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs))),
+                              Text('Restore deleted khatas, machines, operators & entries cleanly', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs))),
                               if (state.trash.isNotEmpty) ...[
                                 TextButton.icon(
                                   onPressed: () async {
                                     final ok = await showConfirmDialog(
                                       context,
                                       title: 'Restore All Trash?',
-                                      message: 'Restore all ${state.trash.length} deleted entries back to Production Sheet?',
+                                      message: 'Restore all ${state.trash.length} deleted khatas, machines, operators & entries?',
                                       confirmLabel: 'Restore All',
                                       confirmColor: AppTheme.successGreenDark,
                                     );
@@ -434,7 +434,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                       final restoredCount = await state.restoreAllFromTrash();
                                       if (context.mounted) {
                                         setState(() => _selectedTrashIndex = null);
-                                        AppSnackBar.showSuccess(context, message: 'Restored $restoredCount trash entries.');
+                                        AppSnackBar.showSuccess(context, message: 'Restored $restoredCount items from Trash.');
                                       }
                                     } catch (e) {
                                       if (context.mounted) AppSnackBar.showError(context, message: 'Restore All failed: $e');
@@ -517,7 +517,48 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                     child: Row(
                                     children: [
                                       Expanded(flex: 1, child: Center(child: Text('${i + 1}', style: TextStyle(color: AppTheme.textSecondary(context, prefs))))),
-                                      Expanded(flex: 6, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text((item['title'] ?? '').toString(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
+                                      Expanded(
+                                        flex: 6,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                                          child: Row(
+                                            children: [
+                                              Builder(builder: (_) {
+                                                final t = (item['entry_type'] ?? '').toString();
+                                                final badge = switch (t) {
+                                                  'khata_accounts' => ('KHATA', AppTheme.samplePurple),
+                                                  'machines' => ('MACHINE', AppTheme.infoBlue),
+                                                  'operators' => ('OPERATOR', AppTheme.successGreen),
+                                                  _ => ('ENTRY', AppTheme.warningAmber),
+                                                };
+                                                return Container(
+                                                  margin: const EdgeInsets.only(right: 6),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: badge.$2.withValues(alpha: 0.16),
+                                                    borderRadius: BorderRadius.circular(4),
+                                                  ),
+                                                  child: Text(
+                                                    badge.$1,
+                                                    style: TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: badge.$2,
+                                                    ),
+                                                  ),
+                                                );
+                                              }),
+                                              Expanded(
+                                                child: Text(
+                                                  (item['title'] ?? '').toString(),
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
                                       Expanded(flex: 3, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text((item['deleted_at'] ?? '').toString(), overflow: TextOverflow.ellipsis))),
                                       Expanded(
                                         flex: 3,
@@ -529,12 +570,19 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                                               TextButton.icon(
                                                 onPressed: () async {
                                                   final id = (item['id'] as num?)?.toInt();
+                                                  final t = (item['entry_type'] ?? '').toString();
                                                   if (id != null) {
                                                     try {
                                                       await state.restoreFromTrash(id);
                                                       if (context.mounted) {
                                                         setState(() => _selectedTrashIndex = null);
-                                                        AppSnackBar.showSuccess(context, message: 'Entry restored from Trash.');
+                                                        final msg = switch (t) {
+                                                          'khata_accounts' => 'Khata restored from Trash.',
+                                                          'machines' => 'Machine restored from Trash.',
+                                                          'operators' => 'Operator restored from Trash.',
+                                                          _ => 'Entry restored from Trash.',
+                                                        };
+                                                        AppSnackBar.showSuccess(context, message: msg);
                                                       }
                                                     } catch (e) {
                                                       if (context.mounted) {

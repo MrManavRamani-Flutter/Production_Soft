@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_formatters.dart';
 import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
 import '../../core/utils/scroll_helper.dart';
@@ -30,8 +30,6 @@ class MastersScreen extends StatefulWidget {
 }
 
 class _MastersScreenState extends State<MastersScreen> {
-  static final NumberFormat _intFmt = NumberFormat.decimalPattern('en_IN');
-  static final NumberFormat _amtFmt = NumberFormat('#,##,##0.00');
   int _tab = 0;
   String _khataFilter = AppStrings.allKhatas;
   String _statusFilter = 'All'; // All, Active, Inactive
@@ -198,61 +196,73 @@ class _MastersScreenState extends State<MastersScreen> {
   }
 
   Future<void> _confirmDeleteKhata(ProductionState state, KhataAccount k) async {
-    final mCount = state.machines.where((m) => m.khataName.toLowerCase() == k.name.toLowerCase()).length;
-    final eCount = state.entries.where((e) => e.khataName.toLowerCase() == k.name.toLowerCase()).length;
-    final extra = (mCount > 0 || eCount > 0)
-        ? '\n\nWarning: $mCount machines and $eCount production entries reference "${k.name}".'
-        : '';
-    final ok = await showConfirmDialog(
+    final target = k.name.trim().toLowerCase();
+    final mCount = state.machines.where((m) => m.khataName.trim().toLowerCase() == target).length;
+    final eCount = state.entries.where((e) => e.khataName.trim().toLowerCase() == target).length;
+    final choice = await showDeleteKhataDialog(
       context,
-      title: 'Delete Khata?',
-      message: 'Delete "${k.name}"?$extra',
-      confirmLabel: 'Delete',
-      confirmColor: AppTheme.dangerRed,
+      khata: k,
+      machineCount: mCount,
+      entryCount: eCount,
     );
-    if (ok && k.id != null) {
-      await state.deleteKhata(k.id!);
+    if (choice != null && k.id != null) {
+      final removed = await state.deleteKhata(
+        k.id!,
+        deleteMachines: choice.deleteMachines,
+        deleteProductionEntries: choice.deleteEntries,
+      );
       if (mounted) {
         setState(() => _selectedRowIndex = null);
-        AppSnackBar.showInfo(context, message: 'Khata "${k.name}" deleted.');
+        final parts = <String>[
+          if (removed.machines > 0) '${removed.machines} machines',
+          if (removed.entries > 0) '${removed.entries} records',
+        ];
+        final msg = parts.isEmpty
+            ? 'Khata "${k.name}" moved to Recycle Bin. Machines & records kept safe.'
+            : 'Khata "${k.name}" & ${parts.join(', ')} moved to Recycle Bin.';
+        AppSnackBar.showInfo(context, message: msg);
       }
     }
   }
 
   Future<void> _confirmDeleteMachine(ProductionState state, MachineUnit m) async {
-    final eCount = state.entries.where((e) => e.khataName.toLowerCase() == m.khataName.toLowerCase() && e.machineNo.toUpperCase() == m.machineNo.toUpperCase()).length;
-    final extra = eCount > 0 ? '\n\nNote: $eCount production entries exist for this machine.' : '';
-    final ok = await showConfirmDialog(
-      context,
-      title: 'Delete Machine?',
-      message: 'Delete "${m.khataName} - ${m.machineNo}"?$extra',
-      confirmLabel: 'Delete',
-      confirmColor: AppTheme.dangerRed,
-    );
-    if (ok && m.id != null) {
-      await state.deleteMachine(m.id!);
+    final eCount = state.entries
+        .where((e) =>
+            e.khataName.trim().toLowerCase() == m.khataName.trim().toLowerCase() &&
+            e.machineNo.trim().toUpperCase() == m.machineNo.trim().toUpperCase())
+        .length;
+    final choice = await showDeleteMachineDialog(context, machine: m, entryCount: eCount);
+    if (choice != null && m.id != null) {
+      final removed = await state.deleteMachine(
+        m.id!,
+        deleteProductionEntries: choice.deleteEntries,
+      );
       if (mounted) {
         setState(() => _selectedRowIndex = null);
-        AppSnackBar.showInfo(context, message: 'Machine "${m.machineNo}" deleted.');
+        final msg = removed > 0
+            ? 'Machine "${m.machineNo}" & $removed records moved to Recycle Bin.'
+            : 'Machine "${m.machineNo}" moved to Recycle Bin. Production records kept safe.';
+        AppSnackBar.showInfo(context, message: msg);
       }
     }
   }
 
   Future<void> _confirmDeleteOperator(ProductionState state, OperatorProfile o) async {
-    final eCount = state.entries.where((e) => e.operatorName.toUpperCase() == o.name.toUpperCase()).length;
-    final extra = eCount > 0 ? '\n\nNote: $eCount production entries reference "${o.name}".' : '';
-    final ok = await showConfirmDialog(
-      context,
-      title: 'Delete Operator?',
-      message: 'Delete operator "${o.name}"?$extra',
-      confirmLabel: 'Delete',
-      confirmColor: AppTheme.dangerRed,
-    );
-    if (ok && o.id != null) {
-      await state.deleteOperator(o.id!);
+    final eCount = state.entries
+        .where((e) => e.operatorName.trim().toUpperCase() == o.name.trim().toUpperCase())
+        .length;
+    final choice = await showDeleteOperatorDialog(context, operator: o, entryCount: eCount);
+    if (choice != null && o.id != null) {
+      final removed = await state.deleteOperator(
+        o.id!,
+        deleteProductionEntries: choice.deleteEntries,
+      );
       if (mounted) {
         setState(() => _selectedRowIndex = null);
-        AppSnackBar.showInfo(context, message: 'Operator "${o.name}" deleted.');
+        final msg = removed > 0
+            ? 'Operator "${o.name}" & $removed records moved to Recycle Bin.'
+            : 'Operator "${o.name}" moved to Recycle Bin. Production records kept safe.';
+        AppSnackBar.showInfo(context, message: msg);
       }
     }
   }
@@ -807,8 +817,8 @@ class _MastersScreenState extends State<MastersScreen> {
             ExcelCellData('${att?.dayShifts ?? 0}', 3, align: TextAlign.center),
             ExcelCellData('${att?.nightShifts ?? 0}', 3, align: TextAlign.center),
             ExcelCellData('${att?.totalShifts ?? 0}', 3, align: TextAlign.center),
-            ExcelCellData(att != null && att.totalShifts > 0 ? _intFmt.format(att.avgStitch.round()) : '-', 5, align: TextAlign.right),
-            ExcelCellData(att != null && att.totalAmount > 0 ? '₹${_amtFmt.format(att.totalAmount)}' : '-', 5, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
+            ExcelCellData(att != null && att.totalShifts > 0 ? AppFormatters.formatInt(att.avgStitch.round()) : '-', 5, align: TextAlign.right),
+            ExcelCellData(att != null && att.totalAmount > 0 ? '₹${AppFormatters.formatAmount(att.totalAmount)}' : '-', 5, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
           ],
           trailing: Expanded(
             flex: 5,

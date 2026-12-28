@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
-
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/app_formatters.dart';
 import '../../../core/utils/production_analytics.dart';
 import '../../../core/widgets/app_excel_table.dart';
 import '../../../models/app_preferences.dart';
@@ -82,8 +81,8 @@ class RankingsShiftTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat.decimalPattern('en_IN');
-    final amtFmt = NumberFormat('#,##,##0.00');
+    final fmt = AppFormatters.intFmt;
+    final amtFmt = AppFormatters.amtFmt;
     return _RankingsSummaryScaffold<ShiftSummary>(
       columns: const [
         ExcelColumnDef('Rank', 2, TextAlign.center),
@@ -139,8 +138,8 @@ class RankingsKhataTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat.decimalPattern('en_IN');
-    final amtFmt = NumberFormat('#,##,##0.00');
+    final fmt = AppFormatters.intFmt;
+    final amtFmt = AppFormatters.amtFmt;
     return _RankingsSummaryScaffold<KhataRank>(
       columns: const [
         ExcelColumnDef('Rank', 2, TextAlign.center),
@@ -194,8 +193,8 @@ class RankingsMachineTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat.decimalPattern('en_IN');
-    final amtFmt = NumberFormat('#,##,##0.00');
+    final fmt = AppFormatters.intFmt;
+    final amtFmt = AppFormatters.amtFmt;
     return _RankingsSummaryScaffold<MachineRank>(
       columns: const [
         ExcelColumnDef('Rank', 2, TextAlign.center),

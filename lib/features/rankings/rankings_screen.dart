@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_formatters.dart';
 import '../../core/utils/date_parse_utils.dart';
 import '../../core/utils/hotkey_catalog.dart';
 import '../../core/utils/production_analytics.dart';
@@ -31,8 +32,8 @@ class RankingsScreen extends StatefulWidget {
 }
 
 class _RankingsScreenState extends State<RankingsScreen> {
-  static final NumberFormat _intFmt = NumberFormat.decimalPattern('en_IN');
-  static final NumberFormat _amtFmt = NumberFormat('#,##,##0.00');
+  static final NumberFormat _intFmt = AppFormatters.intFmt;
+  static final NumberFormat _amtFmt = AppFormatters.amtFmt;
   String _khataFilter = AppStrings.allKhatas;
   String _machineFilter = AppStrings.allMachines;
   String _shiftFilter = AppStrings.shiftAll;
@@ -308,8 +309,8 @@ class _RankingsScreenState extends State<RankingsScreen> {
   }
 
   void _openPdfPreview(ProductionAnalyticsReport report, List<ProductionEntry> filteredEntries, AppPreferences prefs) {
-    final fmt = NumberFormat.decimalPattern('en_IN');
-    final amtFmt = NumberFormat('#,##,##0.00');
+    final fmt = _intFmt;
+    final amtFmt = _amtFmt;
     final activeCols = _activeOperatorCols(
       forMachineGroup: _tab == 0 && _groupBy == 'machine',
       forKhataGroup: _tab == 0 && _groupBy == 'khata',

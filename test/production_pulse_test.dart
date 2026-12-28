@@ -20,6 +20,7 @@ import 'package:production_pulse/core/widgets/grid_autocomplete_cell.dart';
 import 'package:production_pulse/core/widgets/production_calendar_dialog.dart';
 import 'package:production_pulse/core/widgets/time_colon_formatter.dart';
 import 'package:production_pulse/core/widgets/upper_case_formatter.dart';
+import 'package:production_pulse/features/masters/widgets/master_dialogs.dart';
 import 'package:production_pulse/features/pdf_export/pdf_export_screen.dart';
 import 'package:production_pulse/features/production/batch_matrix_screen.dart';
 import 'package:production_pulse/features/production/production_entry_dialog.dart';
@@ -1492,14 +1493,14 @@ void main() {
     expect(auth.verifyPassword('OMMAVTAR36'), isFalse);
     expect(auth.verifyPassword('SECURE99'), isTrue);
 
-    // 2. deleteKhata cascades to machines and operators
+    // 2. deleteKhata(deleteMachines: true) cascades to machines and operators
     final state = ProductionState();
     await state.initialize();
     await state.saveKhata(const KhataAccount(name: 'TempKhata', displayOrder: 9));
     await state.saveMachine(const MachineUnit(machineNo: 'M-99', name: 'M-99', khataName: 'TempKhata'));
     await state.saveOperator(const OperatorProfile(name: 'TEMP OP', assignedMachines: ['TempKhata::M-99']));
     final tempKhata = state.khatas.firstWhere((k) => k.name == 'TempKhata');
-    await state.deleteKhata(tempKhata.id!);
+    await state.deleteKhata(tempKhata.id!, deleteMachines: true);
     expect(state.machines.any((m) => m.khataName == 'TempKhata'), isFalse);
     final tempOp = state.operators.firstWhere((o) => o.name == 'TEMP OP');
     expect(tempOp.assignedMachines, isEmpty);
@@ -2349,6 +2350,343 @@ void main() {
 
     await state.restoreBackupJson(jsonStr, merge: true);
     expect(state.entries.where((e) => e.operatorName.startsWith('BATCH_OP_')).length, 3);
+  });
+
+  test('Machine delete preserves production by default, supports optional trash cascade, restores cleanly with operator assignments & backup', () async {
+    final state = ProductionState();
+    await state.initialize();
+    final d = DateTime(2031, 9, 10);
+
+    final targetMachine = state.machines.firstWhere(
+      (m) => m.khataName == 'Beads' && m.machineNo == 'M-01',
+    );
+    await state.saveOperator(const OperatorProfile(
+      name: 'DEL_TEST_OP',
+      assignedMachines: ['Beads::M-01'],
+    ));
+    await state.saveEntry(ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'DEL_TEST_OP',
+      frame: '21',
+      threadBreakCount: 1,
+      totalStitch: 310000,
+      designNo: 'DM-SAFE-1',
+      heads: 23,
+      rate: 1.25,
+    ));
+    // Same machineNo M-01 in a different Khata (400) must never be affected
+    await state.saveEntry(ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: '400',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'OTHER_KHATA_OP',
+      frame: '22',
+      threadBreakCount: 2,
+      totalStitch: 320000,
+      designNo: 'DM-400-1',
+      heads: 28,
+      rate: 1.25,
+    ));
+
+    // 1. Delete machine ONLY (default) -> production entry stays intact, machine goes to Trash
+    final removed0 = await state.deleteMachine(targetMachine.id!);
+    expect(removed0, 0);
+    expect(state.machines.any((m) => m.khataName == 'Beads' && m.machineNo == 'M-01'), isFalse);
+    expect(state.entries.any((e) => e.designNo == 'DM-SAFE-1'), isTrue);
+    expect(
+      state.operators.firstWhere((o) => o.name == 'DEL_TEST_OP').assignedMachines,
+      isEmpty,
+    );
+    final machineTrashId = (state.trash.firstWhere((t) => t[TrashCols.entryType] == DbTables.machines)['id'] as num).toInt();
+
+    // Restore machine from Trash -> machine + operator assignment restored cleanly
+    await state.restoreFromTrash(machineTrashId);
+    final restoredMachine = state.machines.firstWhere(
+      (m) => m.khataName == 'Beads' && m.machineNo == 'M-01',
+    );
+    expect(
+      state.operators.firstWhere((o) => o.name == 'DEL_TEST_OP').assignedMachines,
+      contains('Beads::M-01'),
+    );
+
+    // 2. Delete machine WITH production records -> both go to Trash, Khata 400 untouched
+    final removed1 = await state.deleteMachine(restoredMachine.id!, deleteProductionEntries: true);
+    expect(removed1, greaterThanOrEqualTo(1));
+    expect(state.machines.any((m) => m.khataName == 'Beads' && m.machineNo == 'M-01'), isFalse);
+    expect(state.entries.any((e) => e.designNo == 'DM-SAFE-1'), isFalse);
+    expect(state.entries.any((e) => e.designNo == 'DM-400-1'), isTrue);
+    expect(state.trash.any((t) => t[TrashCols.entryType] == DbTables.machines), isTrue);
+    expect(state.trash.any((t) => t[TrashCols.entryType] == DbTables.production), isTrue);
+
+    // Backup export + Full Overwrite restore preserves Trash machine & entries
+    final backupJson = await state.backupService.exportBackupJson();
+    await state.restoreBackupJson(backupJson, merge: false);
+    expect(state.trash.any((t) => t[TrashCols.entryType] == DbTables.machines), isTrue);
+    expect(state.trash.any((t) => t[TrashCols.entryType] == DbTables.production), isTrue);
+
+    // Restore All from Trash -> restores machine FIRST, then entries, with operator assignment intact
+    final totalRestored = await state.restoreAllFromTrash();
+    expect(totalRestored, greaterThanOrEqualTo(2));
+    expect(state.trash, isEmpty);
+    expect(state.machines.any((m) => m.khataName == 'Beads' && m.machineNo == 'M-01'), isTrue);
+    expect(state.entries.any((e) => e.designNo == 'DM-SAFE-1'), isTrue);
+    expect(
+      state.operators.firstWhere((o) => o.name == 'DEL_TEST_OP').assignedMachines,
+      contains('Beads::M-01'),
+    );
+  });
+
+  testWidgets('showDeleteMachineDialog defaults to machine-only and toggles optional record delete', (tester) async {
+    ({bool deleteEntries})? result;
+    const machine = MachineUnit(machineNo: 'M-09', name: 'M-09', khataName: '250', headCapacity: 38);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showDeleteMachineDialog(ctx, machine: machine, entryCount: 2);
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Unchecked default -> deleteEntries: false
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Machine Only'), findsOneWidget);
+    await tester.tap(find.text('Delete Machine Only'));
+    await tester.pumpAndSettle();
+    expect(result?.deleteEntries, isFalse);
+
+    // Check checkbox -> deleteEntries: true
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Machine & 2 Records'), findsOneWidget);
+    await tester.tap(find.text('Delete Machine & 2 Records'));
+    await tester.pumpAndSettle();
+    expect(result?.deleteEntries, isTrue);
+  });
+
+  test('Khata delete preserves machines & records by default, supports optional trash cascade, and restores in order across backup', () async {
+    final state = ProductionState();
+    await state.initialize();
+    final d = DateTime(2031, 10, 5);
+    await state.saveKhata(const KhataAccount(name: 'TEMP_KHATA', displayOrder: 9));
+    await state.saveMachine(const MachineUnit(
+      machineNo: 'M-77',
+      name: 'M-77',
+      khataName: 'TEMP_KHATA',
+      headCapacity: 24,
+    ));
+    await state.saveOperator(const OperatorProfile(
+      name: 'KHATA_DEL_OP',
+      assignedMachines: ['TEMP_KHATA::M-77'],
+    ));
+    await state.saveEntry(ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: 'TEMP_KHATA',
+      machineNo: 'M-77',
+      shift: AppStrings.shiftDay,
+      operatorName: 'KHATA_DEL_OP',
+      frame: '31',
+      threadBreakCount: 1,
+      totalStitch: 290000,
+      designNo: 'DK-SAFE-1',
+      heads: 24,
+      rate: 1.25,
+    ));
+
+    final khata = state.khatas.firstWhere((k) => k.name == 'TEMP_KHATA');
+
+    // 1. Delete Khata ONLY (default) -> machines, operator assignments, and entries stay intact
+    final r0 = await state.deleteKhata(khata.id!);
+    expect(r0.machines, 0);
+    expect(r0.entries, 0);
+    expect(state.khatas.any((k) => k.name == 'TEMP_KHATA'), isFalse);
+    expect(state.machines.any((m) => m.khataName == 'TEMP_KHATA' && m.machineNo == 'M-77'), isTrue);
+    expect(state.entries.any((e) => e.designNo == 'DK-SAFE-1'), isTrue);
+    expect(
+      state.operators.firstWhere((o) => o.name == 'KHATA_DEL_OP').assignedMachines,
+      contains('TEMP_KHATA::M-77'),
+    );
+
+    final kTrashId = (state.trash.firstWhere((t) => t[TrashCols.entryType] == DbTables.khatas)['id'] as num).toInt();
+    await state.restoreFromTrash(kTrashId);
+    final restoredKhata = state.khatas.firstWhere((k) => k.name == 'TEMP_KHATA');
+
+    // 2. Delete Khata WITH machines AND production records -> all 3 go to Trash
+    final r1 = await state.deleteKhata(
+      restoredKhata.id!,
+      deleteMachines: true,
+      deleteProductionEntries: true,
+    );
+    expect(r1.machines, 1);
+    expect(r1.entries, 1);
+    expect(state.khatas.any((k) => k.name == 'TEMP_KHATA'), isFalse);
+    expect(state.machines.any((m) => m.khataName == 'TEMP_KHATA'), isFalse);
+    expect(state.entries.any((e) => e.designNo == 'DK-SAFE-1'), isFalse);
+    expect(state.trash.any((t) => t[TrashCols.entryType] == DbTables.khatas), isTrue);
+    expect(state.trash.any((t) => t[TrashCols.entryType] == DbTables.machines), isTrue);
+    expect(state.trash.any((t) => t[TrashCols.entryType] == DbTables.production), isTrue);
+
+    // Backup export + Full Overwrite restore -> Trash persists -> Restore All restores Khata -> Machine -> Entry
+    final backupJson = await state.backupService.exportBackupJson();
+    await state.restoreBackupJson(backupJson, merge: false);
+    final restoredTotal = await state.restoreAllFromTrash();
+    expect(restoredTotal, 3);
+    expect(state.trash, isEmpty);
+    expect(state.khatas.any((k) => k.name == 'TEMP_KHATA'), isTrue);
+    expect(state.machines.any((m) => m.khataName == 'TEMP_KHATA' && m.machineNo == 'M-77'), isTrue);
+    expect(state.entries.any((e) => e.designNo == 'DK-SAFE-1'), isTrue);
+    expect(
+      state.operators.firstWhere((o) => o.name == 'KHATA_DEL_OP').assignedMachines,
+      contains('TEMP_KHATA::M-77'),
+    );
+  });
+
+  testWidgets('showDeleteKhataDialog defaults unchecked and allows independent machine/record selection', (tester) async {
+    ({bool deleteMachines, bool deleteEntries})? result;
+    const khata = KhataAccount(name: 'Beads', displayOrder: 1);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showDeleteKhataDialog(ctx, khata: khata, machineCount: 3, entryCount: 5);
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Khata Only'), findsOneWidget);
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Khata & 3 Machines'), findsOneWidget);
+    await tester.tap(find.byType(Checkbox).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Khata & 3 Machines & 5 Records'), findsOneWidget);
+    await tester.tap(find.text('Delete Khata & 3 Machines & 5 Records'));
+    await tester.pumpAndSettle();
+    expect(result?.deleteMachines, isTrue);
+    expect(result?.deleteEntries, isTrue);
+  });
+
+  test('Operator delete preserves records by default, supports optional trash cascade, restores defaultOperator across backup', () async {
+    final state = ProductionState();
+    await state.initialize();
+    final d = DateTime(2031, 11, 2);
+
+    await state.saveOperator(const OperatorProfile(name: 'OP_TRASH_TEST', assignedMachines: ['Beads::M-02']));
+    await state.saveMachine(
+      state.machines
+          .firstWhere((m) => m.khataName == 'Beads' && m.machineNo == 'M-02')
+          .copyWith(defaultOperator: 'OP_TRASH_TEST'),
+    );
+    await state.saveEntry(ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: 'Beads',
+      machineNo: 'M-02',
+      shift: AppStrings.shiftDay,
+      operatorName: 'OP_TRASH_TEST',
+      frame: '41',
+      threadBreakCount: 1,
+      totalStitch: 280000,
+      designNo: 'DO-SAFE-1',
+      heads: 23,
+      rate: 1.25,
+    ));
+
+    final op = state.operators.firstWhere((o) => o.name == 'OP_TRASH_TEST');
+
+    // 1. Delete Operator ONLY (default) -> entry stays safe, defaultOperator cleared, operator in Trash
+    final r0 = await state.deleteOperator(op.id!);
+    expect(r0, 0);
+    expect(state.operators.any((o) => o.name == 'OP_TRASH_TEST'), isFalse);
+    expect(state.entries.any((e) => e.designNo == 'DO-SAFE-1'), isTrue);
+    expect(
+      state.machines.firstWhere((m) => m.khataName == 'Beads' && m.machineNo == 'M-02').defaultOperator,
+      isEmpty,
+    );
+
+    final opTrashId = (state.trash.firstWhere((t) => t[TrashCols.entryType] == DbTables.operators)['id'] as num).toInt();
+    await state.restoreFromTrash(opTrashId);
+    expect(state.operators.any((o) => o.name == 'OP_TRASH_TEST'), isTrue);
+    expect(
+      state.machines.firstWhere((m) => m.khataName == 'Beads' && m.machineNo == 'M-02').defaultOperator,
+      'OP_TRASH_TEST',
+    );
+
+    // 2. Delete Operator WITH entries -> both in Trash -> Backup & Full Overwrite -> Restore All
+    final opAgain = state.operators.firstWhere((o) => o.name == 'OP_TRASH_TEST');
+    final r1 = await state.deleteOperator(opAgain.id!, deleteProductionEntries: true);
+    expect(r1, 1);
+    expect(state.entries.any((e) => e.designNo == 'DO-SAFE-1'), isFalse);
+    expect(state.trash.any((t) => t[TrashCols.entryType] == DbTables.operators), isTrue);
+    expect(state.trash.any((t) => t[TrashCols.entryType] == DbTables.production), isTrue);
+
+    final backupJson = await state.backupService.exportBackupJson();
+    await state.restoreBackupJson(backupJson, merge: false);
+    final restored = await state.restoreAllFromTrash();
+    expect(restored, 2);
+    expect(state.trash, isEmpty);
+    expect(state.operators.any((o) => o.name == 'OP_TRASH_TEST'), isTrue);
+    expect(state.entries.any((e) => e.designNo == 'DO-SAFE-1'), isTrue);
+    expect(
+      state.machines.firstWhere((m) => m.khataName == 'Beads' && m.machineNo == 'M-02').defaultOperator,
+      'OP_TRASH_TEST',
+    );
+  });
+
+  testWidgets('showDeleteOperatorDialog defaults unchecked and toggles optional record delete', (tester) async {
+    ({bool deleteEntries})? result;
+    const op = OperatorProfile(name: 'RAMU');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showDeleteOperatorDialog(ctx, operator: op, entryCount: 4);
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Operator Only'), findsOneWidget);
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Operator & 4 Records'), findsOneWidget);
+    await tester.tap(find.text('Delete Operator & 4 Records'));
+    await tester.pumpAndSettle();
+    expect(result?.deleteEntries, isTrue);
   });
 }
 
