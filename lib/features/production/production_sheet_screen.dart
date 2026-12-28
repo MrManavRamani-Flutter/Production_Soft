@@ -396,7 +396,6 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                                     child: RepaintBoundary(
                                       child: ListView.builder(
                                         controller: _tableScroll,
-                                        itemExtent: AppTheme.rowHeight(prefs),
                                         itemCount: paged.length,
                                         itemBuilder: (ctx, i) => RepaintBoundary(
                                           child: _buildExcelRow(
@@ -464,7 +463,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     (AppStrings.colAmount, 7, TextAlign.right),
     (AppStrings.colOff, 3, TextAlign.center),
     (AppStrings.colSample, 3, TextAlign.center),
-    (AppStrings.colNotes, 6, TextAlign.left),
+    (AppStrings.colNotes, 9, TextAlign.left),
     (AppStrings.colAction, 5, TextAlign.center),
   ];
 
@@ -514,25 +513,25 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
         : (rowIdx.isEven ? Colors.transparent : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35));
     final fs = AppTheme.scaled(11.5, prefs);
 
-    Widget cell(String text, int flex, {TextAlign align = TextAlign.left, Color? color, FontWeight? weight, String? tooltip}) {
+    Widget cell(String text, int flex, {TextAlign align = TextAlign.left, Color? color, FontWeight? weight, String? tooltip, bool wrapText = false}) {
       Widget child = Text(
         text,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+        maxLines: wrapText ? null : 1,
+        softWrap: wrapText,
+        overflow: wrapText ? null : TextOverflow.ellipsis,
         textAlign: align,
         style: TextStyle(fontSize: fs, color: color, fontWeight: weight),
       );
-      if (tooltip != null && tooltip.isNotEmpty && tooltip != '-') {
+      if (!wrapText && tooltip != null && tooltip.isNotEmpty && tooltip != '-') {
         child = Tooltip(message: tooltip, child: child);
       }
       return Expanded(
         flex: flex,
         child: Container(
-          height: double.infinity,
           alignment: align == TextAlign.right
               ? Alignment.centerRight
               : (align == TextAlign.center ? Alignment.center : Alignment.centerLeft),
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          padding: EdgeInsets.symmetric(horizontal: 4, vertical: wrapText ? 4 : 0),
           decoration: BoxDecoration(
             border: Border(
               right: BorderSide(color: border.withValues(alpha: 0.4), width: 0.6),
@@ -547,13 +546,15 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     return InkWell(
       onTap: () => setState(() => _selectedRowIndex = rowIdx),
       child: Container(
-        height: AppTheme.rowHeight(prefs),
+        constraints: BoxConstraints(minHeight: AppTheme.rowHeight(prefs)),
         decoration: BoxDecoration(
           color: bg,
           border: isSelected ? Border(left: BorderSide(color: accent, width: 3)) : null,
         ),
-        child: Row(
-        children: [
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
           cell('$srNo', 3, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
           cell(DateParseUtils.formatDmy(e.date), 7),
           cell(e.khataName, 6, weight: FontWeight.w600),
@@ -580,7 +581,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
           cell('₹${e.finalAmount.toStringAsFixed(2)}', 7, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.bold),
           cell(e.isBreakdown ? 'OFF' : '-', 3, align: TextAlign.center, color: e.isBreakdown ? AppTheme.dangerRed : null),
           cell(e.isSample ? 'SMP' : '-', 3, align: TextAlign.center, color: e.isSample ? AppTheme.samplePurple : null),
-          cell(e.notes.isEmpty ? '-' : e.notes, 6, tooltip: e.notes),
+          cell(e.notes.isEmpty ? '-' : e.notes, 9, wrapText: true),
           Expanded(
             flex: 5,
             child: Container(
@@ -611,6 +612,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
             ),
           ),
         ],
+      ),
       ),
     ),
     );

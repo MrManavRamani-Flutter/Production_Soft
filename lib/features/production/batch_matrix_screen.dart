@@ -12,6 +12,7 @@ import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
@@ -275,6 +276,16 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     final draft = _prepareSlotEntry(slot, state, showFeedback: showFeedback, batchErrors: batchErrors);
     if (draft == null) return false;
 
+    if (slot.saved != null) {
+      final ok = await showPasswordConfirmDialog(
+        context,
+        title: 'Confirm Entry Update',
+        message: 'Enter password to update ${slot.khata} • ${slot.machineNo} (${slot.shift}).',
+        confirmLabel: 'Update',
+      );
+      if (!ok || !mounted) return false;
+    }
+
     final prevVisible = _visibleSlots;
     final prevIdx = prevVisible.indexOf(slot);
 
@@ -457,6 +468,16 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         }
       }
       if (drafts.isNotEmpty) {
+        final updateCount = draftSlots.where((s) => s.saved != null).length;
+        if (updateCount > 0) {
+          final ok = await showPasswordConfirmDialog(
+            context,
+            title: 'Confirm Batch Update',
+            message: 'Enter password to update $updateCount existing saved row${updateCount == 1 ? '' : 's'}.',
+            confirmLabel: 'Update',
+          );
+          if (!ok || !mounted) return;
+        }
         for (final s in draftSlots) {
           s.isSaving = true;
           s.tick.value++;

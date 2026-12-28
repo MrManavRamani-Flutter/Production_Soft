@@ -18,6 +18,7 @@ class ExcelCellData {
   final TextAlign align;
   final Color? color;
   final FontWeight? weight;
+  final bool wrapText;
 
   const ExcelCellData(
     this.text,
@@ -25,6 +26,7 @@ class ExcelCellData {
     this.align = TextAlign.left,
     this.color,
     this.weight,
+    this.wrapText = false,
   });
 }
 
@@ -113,48 +115,63 @@ class AppExcelRow extends StatelessWidget {
             ? Colors.transparent
             : AppTheme.surfaceSubtle(context, prefs).withValues(alpha: 0.35));
 
+    final hasWrap = cells.any((c) => c.wrapText);
+    final rowContent = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ...cells.map((c) => Expanded(
+              flex: c.flex,
+              child: Container(
+                alignment: c.align == TextAlign.right
+                    ? Alignment.centerRight
+                    : (c.align == TextAlign.center ? Alignment.center : Alignment.centerLeft),
+                padding: EdgeInsets.symmetric(horizontal: 6, vertical: c.wrapText ? 4 : 0),
+                decoration: BoxDecoration(
+                  border: Border(
+                    right: BorderSide(color: border.withValues(alpha: 0.4), width: 0.6),
+                    bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6),
+                  ),
+                ),
+                child: c.wrapText
+                    ? Text(
+                        c.text,
+                        softWrap: true,
+                        textAlign: c.align,
+                        style: TextStyle(
+                          fontSize: fs,
+                          color: c.color,
+                          fontWeight: c.weight ?? (c.color != null ? FontWeight.w600 : null),
+                        ),
+                      )
+                    : Tooltip(
+                        message: c.text,
+                        waitDuration: const Duration(milliseconds: 500),
+                        child: Text(
+                          c.text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: c.align,
+                          style: TextStyle(
+                            fontSize: fs,
+                            color: c.color,
+                            fontWeight: c.weight ?? (c.color != null ? FontWeight.w600 : null),
+                          ),
+                        ),
+                      ),
+              ),
+            )),
+        if (trailing != null) trailing!,
+      ],
+    );
+
     final row = Container(
-      height: AppTheme.rowHeight(prefs),
+      height: hasWrap ? null : AppTheme.rowHeight(prefs),
+      constraints: hasWrap ? BoxConstraints(minHeight: AppTheme.rowHeight(prefs)) : null,
       decoration: BoxDecoration(
         color: bg,
         border: selected ? Border(left: BorderSide(color: accent, width: 3)) : null,
       ),
-      child: Row(
-        children: [
-          ...cells.map((c) => Expanded(
-                flex: c.flex,
-                child: Container(
-                  height: double.infinity,
-                  alignment: c.align == TextAlign.right
-                      ? Alignment.centerRight
-                      : (c.align == TextAlign.center ? Alignment.center : Alignment.centerLeft),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      right: BorderSide(color: border.withValues(alpha: 0.4), width: 0.6),
-                      bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6),
-                    ),
-                  ),
-                  child: Tooltip(
-                    message: c.text,
-                    waitDuration: const Duration(milliseconds: 500),
-                    child: Text(
-                      c.text,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: c.align,
-                      style: TextStyle(
-                        fontSize: fs,
-                        color: c.color,
-                        fontWeight: c.weight ?? (c.color != null ? FontWeight.w600 : null),
-                      ),
-                    ),
-                  ),
-                ),
-              )),
-          if (trailing != null) trailing!,
-        ],
-      ),
+      child: hasWrap ? IntrinsicHeight(child: rowContent) : rowContent,
     );
 
     if (onTap == null) return row;

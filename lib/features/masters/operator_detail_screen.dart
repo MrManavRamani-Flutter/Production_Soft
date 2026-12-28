@@ -327,7 +327,6 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                         ? const Center(child: Text('No attendance or production data in selected period.'))
                         : ListView.builder(
                             controller: _tableScroll,
-                            itemExtent: AppTheme.rowHeight(prefs),
                             itemCount: timelineRows.length,
                             itemBuilder: (_, i) {
                               final row = timelineRows[i];
@@ -347,25 +346,28 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                               return InkWell(
                                 onTap: () => setState(() => _selectedRowIndex = i),
                                 child: Container(
-                                  height: AppTheme.rowHeight(prefs),
+                                  constraints: BoxConstraints(minHeight: AppTheme.rowHeight(prefs)),
                                   decoration: BoxDecoration(
                                     color: bg,
                                     border: isSelected ? Border(left: BorderSide(color: accent, width: 3)) : null,
                                   ),
-                                  child: Row(
-                                  children: [
-                                    _cell(context, '${i + 1}', 2, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
-                                    _cell(context, DateParseUtils.formatDmy(row.date), 4, border),
-                                    _cell(context, row.status, 4, border, align: TextAlign.center, color: statusColor, weight: FontWeight.bold),
-                                    _cell(context, e?.khataName ?? '-', 4, border),
-                                    _cell(context, e?.machineNo ?? '-', 3, border, align: TextAlign.center, color: accent, weight: FontWeight.bold),
-                                    _cell(context, e?.shift ?? '-', 3, border, align: TextAlign.center),
-                                    _cell(context, (e?.designNo ?? '').isEmpty ? '-' : e!.designNo, 4, border, align: TextAlign.center),
-                                    _cell(context, e != null && e.totalStitch > 0 ? fmt.format(e.totalStitch) : '-', 4, border, align: TextAlign.right),
-                                    _cell(context, e != null ? '${prefs.currencySymbol}${e.finalAmount.toStringAsFixed(2)}' : '-', 4, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
-                                    _cell(context, (e?.notes ?? '').isEmpty ? '-' : e!.notes, 6, border),
-                                  ],
-                                ),
+                                  child: IntrinsicHeight(
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        _cell(context, '${i + 1}', 2, border, align: TextAlign.center, color: AppTheme.textSecondary(context, prefs)),
+                                        _cell(context, DateParseUtils.formatDmy(row.date), 4, border),
+                                        _cell(context, row.status, 4, border, align: TextAlign.center, color: statusColor, weight: FontWeight.bold),
+                                        _cell(context, e?.khataName ?? '-', 4, border),
+                                        _cell(context, e?.machineNo ?? '-', 3, border, align: TextAlign.center, color: accent, weight: FontWeight.bold),
+                                        _cell(context, e?.shift ?? '-', 3, border, align: TextAlign.center),
+                                        _cell(context, (e?.designNo ?? '').isEmpty ? '-' : e!.designNo, 4, border, align: TextAlign.center),
+                                        _cell(context, e != null && e.totalStitch > 0 ? fmt.format(e.totalStitch) : '-', 4, border, align: TextAlign.right),
+                                        _cell(context, e != null ? '${prefs.currencySymbol}${e.finalAmount.toStringAsFixed(2)}' : '-', 4, border, align: TextAlign.right, color: AppTheme.successGreen, weight: FontWeight.w600),
+                                        _cell(context, (e?.notes ?? '').isEmpty ? '-' : e!.notes, 9, border, wrapText: true),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               );
                             },
@@ -413,7 +415,7 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
       ('D.No', 4, TextAlign.center),
       ('Stitch', 4, TextAlign.right),
       ('Amount', 4, TextAlign.right),
-      ('Notes', 6, TextAlign.left),
+      ('Notes', 9, TextAlign.left),
     ];
     return Container(
       height: AppTheme.rowHeight(prefs),
@@ -439,22 +441,27 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
     );
   }
 
-  Widget _cell(BuildContext context, String text, int flex, Color border, {TextAlign align = TextAlign.left, Color? color, FontWeight? weight}) {
+  Widget _cell(BuildContext context, String text, int flex, Color border, {TextAlign align = TextAlign.left, Color? color, FontWeight? weight, bool wrapText = false}) {
     return Expanded(
       flex: flex,
       child: Container(
-        height: double.infinity,
         alignment: align == TextAlign.right
             ? Alignment.centerRight
             : (align == TextAlign.center ? Alignment.center : Alignment.centerLeft),
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+        padding: EdgeInsets.symmetric(horizontal: 6, vertical: wrapText ? 4 : 0),
         decoration: BoxDecoration(
           border: Border(
             right: BorderSide(color: border.withValues(alpha: 0.4), width: 0.6),
             bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6),
           ),
         ),
-        child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: color, fontWeight: weight)),
+        child: Text(
+          text,
+          maxLines: wrapText ? null : 1,
+          softWrap: wrapText,
+          overflow: wrapText ? null : TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11.5, color: color, fontWeight: weight),
+        ),
       ),
     );
   }

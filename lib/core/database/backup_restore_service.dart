@@ -459,21 +459,38 @@ class BackupRestoreService {
       }
       await prodBatch.commit(noResult: true);
 
-      // 6. Trash items & 7. Auth settings (Full Overwrite only so Smart Merge never clobbers auth/trash)
-      if (!effectiveMerge) {
-        for (final raw in _pickList(data, [BackupKeys.trash])) {
-          if (raw is! Map) continue;
-          final m = Map<String, dynamic>.from(raw)..remove(TrashCols.id);
-          final payloadStr = (m[TrashCols.payload] ?? '').toString();
-          if (payloadStr.trim().isEmpty) continue;
-          await txn.insert(DbTables.trash, {
-            TrashCols.entryType: (m[TrashCols.entryType] ?? DbTables.production).toString(),
-            TrashCols.title: (m[TrashCols.title] ?? 'Deleted Entry').toString(),
-            TrashCols.payload: payloadStr,
-            TrashCols.deletedAt: (m[TrashCols.deletedAt] ?? DateTime.now().toIso8601String()).toString(),
-          });
+      // 6. Trash items: replace on Full Overwrite, deduplicated merge on Smart Merge
+      final existingTrashKeys = <String>{};
+      if (effectiveMerge) {
+        for (final r in await txn.query(DbTables.trash)) {
+          existingTrashKeys.add(
+            '${(r[TrashCols.entryType] ?? '').toString()}|${(r[TrashCols.title] ?? '').toString()}|${(r[TrashCols.deletedAt] ?? '').toString()}',
+          );
         }
+      }
+      final trashBatch = txn.batch();
+      for (final raw in _pickList(data, [BackupKeys.trash])) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw)..remove(TrashCols.id);
+        final payloadStr = (m[TrashCols.payload] ?? '').toString();
+        if (payloadStr.trim().isEmpty) continue;
+        final entryType = (m[TrashCols.entryType] ?? DbTables.production).toString();
+        final title = (m[TrashCols.title] ?? 'Deleted Entry').toString();
+        final deletedAt = (m[TrashCols.deletedAt] ?? DateTime.now().toIso8601String()).toString();
+        if (effectiveMerge && !existingTrashKeys.add('$entryType|$title|$deletedAt')) {
+          continue;
+        }
+        trashBatch.insert(DbTables.trash, {
+          TrashCols.entryType: entryType,
+          TrashCols.title: title,
+          TrashCols.payload: payloadStr,
+          TrashCols.deletedAt: deletedAt,
+        });
+      }
+      await trashBatch.commit(noResult: true);
 
+      // 7. Auth settings (Full Overwrite only so Smart Merge never clobbers auth)
+      if (!effectiveMerge) {
         for (final raw in _pickList(data, [BackupKeys.auth])) {
           if (raw is! Map) continue;
           final k = (raw[AuthCols.key] ?? '').toString();

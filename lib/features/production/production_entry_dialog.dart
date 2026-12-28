@@ -332,10 +332,10 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
     );
 
     if (widget.existing != null) {
-      final ok = await showConfirmDialog(
+      final ok = await showPasswordConfirmDialog(
         context,
-        title: 'Confirm Edit',
-        message: 'Save updated changes for $_machineNo ($_shift)?',
+        title: 'Confirm Entry Update',
+        message: 'Enter password to save changes for $_machineNo ($_shift).',
         confirmLabel: 'Update',
       );
       if (!ok || !mounted) return;

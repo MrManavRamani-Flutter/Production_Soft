@@ -2688,5 +2688,86 @@ void main() {
     await tester.pumpAndSettle();
     expect(result?.deleteEntries, isTrue);
   });
+
+  testWidgets('showPasswordConfirmDialog blocks empty/wrong password and approves valid password', (tester) async {
+    bool? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showPasswordConfirmDialog(
+                  ctx,
+                  title: 'Confirm Update',
+                  message: 'Enter password to update.',
+                  verify: (p) => p == 'SECRET123',
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 1. Wrong password shows error & keeps dialog open
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'WRONG');
+    await tester.tap(find.text('Update'));
+    await tester.pumpAndSettle();
+    expect(find.text('Incorrect password. Update cancelled.'), findsOneWidget);
+    expect(result, isNull);
+
+    // 2. Correct password closes dialog with true
+    await tester.enterText(find.byType(TextField), 'SECRET123');
+    await tester.tap(find.text('Update'));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+
+    // 3. Cancel returns false
+    result = null;
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(result, isFalse);
+  });
+
+  test('Smart Merge merges Trash items without duplicates', () async {
+    final state = ProductionState();
+    await state.initialize();
+    final d = DateTime(2031, 12, 1);
+    final entry = ProductionEntry(
+      date: d,
+      createdAt: d,
+      khataName: 'Beads',
+      machineNo: 'M-03',
+      shift: AppStrings.shiftDay,
+      operatorName: 'MERGE_TRASH_OP',
+      frame: '51',
+      threadBreakCount: 1,
+      totalStitch: 210000,
+      designNo: 'DMT-01',
+      heads: 23,
+      rate: 1.25,
+    );
+    await state.saveEntry(entry);
+    final saved = state.entries.firstWhere((e) => e.designNo == 'DMT-01');
+    await state.deleteEntry(saved);
+    final beforeCount = state.trash.length;
+    expect(beforeCount, greaterThanOrEqualTo(1));
+
+    final backupJson = await state.backupService.exportBackupJson();
+    await state.emptyTrash();
+    expect(state.trash, isEmpty);
+
+    // Smart Merge brings back Trash item once, and repeating Smart Merge does not duplicate it
+    await state.restoreBackupJson(backupJson, merge: true);
+    expect(state.trash.length, beforeCount);
+    await state.restoreBackupJson(backupJson, merge: true);
+    expect(state.trash.length, beforeCount);
+  });
 }
 

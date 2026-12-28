@@ -596,7 +596,6 @@ class _MastersScreenState extends State<MastersScreen> {
               ? const Center(child: Text('No Khatas match the active filters.'))
               : ListView.builder(
                   controller: _tableScroll,
-                  itemExtent: AppTheme.rowHeight(prefs),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
                     final k = filtered[i];
@@ -619,7 +618,7 @@ class _MastersScreenState extends State<MastersScreen> {
                           color: k.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
                           weight: FontWeight.bold,
                         ),
-                        ExcelCellData(k.notes.isEmpty ? '-' : k.notes, 12),
+                        ExcelCellData(k.notes.isEmpty ? '-' : k.notes, 12, wrapText: true),
                       ],
                       trailing: _actionCell(
                         context,
@@ -744,7 +743,6 @@ class _MastersScreenState extends State<MastersScreen> {
               ? const Center(child: Text('No Machines match the active filters.'))
               : ListView.builder(
                   controller: _tableScroll,
-                  itemExtent: AppTheme.rowHeight(prefs),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) => buildRow(filtered[i], i, i),
                 ),
@@ -849,11 +847,19 @@ class _MastersScreenState extends State<MastersScreen> {
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                       onPressed: () async {
+                        final nextLabel = !o.isActive ? 'ACTIVE' : 'INACTIVE';
+                        final ok = await showPasswordConfirmDialog(
+                          context,
+                          title: 'Confirm Status Update',
+                          message: 'Enter password to mark operator "${o.name}" as $nextLabel.',
+                          confirmLabel: 'Update',
+                        );
+                        if (!ok || !context.mounted) return;
                         await state.saveOperator(o.copyWith(isActive: !o.isActive));
                         if (context.mounted) {
                           AppSnackBar.showInfo(
                             context,
-                            message: '${o.name} marked ${!o.isActive ? 'ACTIVE' : 'INACTIVE'}.',
+                            message: '${o.name} marked $nextLabel.',
                           );
                         }
                       },
@@ -946,7 +952,6 @@ class _MastersScreenState extends State<MastersScreen> {
               ? const Center(child: Text('No Operators match the active filters.'))
               : ListView.builder(
                   controller: _tableScroll,
-                  itemExtent: AppTheme.rowHeight(prefs),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) => buildOpRow(filtered[i], i, i),
                 ),

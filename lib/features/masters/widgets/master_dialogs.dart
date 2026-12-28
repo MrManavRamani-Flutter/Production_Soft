@@ -127,10 +127,10 @@ class _KhataDialogState extends State<_KhataDialog> {
     _saving = true;
     try {
       if (widget.existing != null) {
-        final ok = await showConfirmDialog(
+        final ok = await showPasswordConfirmDialog(
           context,
-          title: 'Confirm Edit',
-          message: 'Save changes to Khata "$name"?',
+          title: 'Confirm Khata Update',
+          message: 'Enter password to save changes to Khata "$name".',
           confirmLabel: 'Update',
         );
         if (!ok || !mounted) return;
@@ -276,10 +276,10 @@ class _MachineDialogState extends State<_MachineDialog> {
     _saving = true;
     try {
       if (widget.existing != null) {
-        final ok = await showConfirmDialog(
+        final ok = await showPasswordConfirmDialog(
           context,
-          title: 'Confirm Edit',
-          message: 'Save changes to Machine "$mNo"?',
+          title: 'Confirm Machine Update',
+          message: 'Enter password to save changes to Machine "$mNo".',
           confirmLabel: 'Update',
         );
         if (!ok || !mounted) return;
@@ -432,10 +432,10 @@ class _OperatorDialogState extends State<_OperatorDialog> {
     _saving = true;
     try {
       if (widget.existing != null) {
-        final ok = await showConfirmDialog(
+        final ok = await showPasswordConfirmDialog(
           context,
-          title: 'Confirm Edit',
-          message: 'Save changes to Operator "$opName"?',
+          title: 'Confirm Operator Update',
+          message: 'Enter password to save changes to Operator "$opName".',
           confirmLabel: 'Update',
         );
         if (!ok || !mounted) return;
@@ -647,8 +647,12 @@ Future<Map<String, bool>?> showCascadeDeleteDialog(
         final confirmText = anyChecked && confirmLabelBuilder != null
             ? confirmLabelBuilder(state)
             : confirmOnlyLabel;
-        return AlertDialog(
-          title: Text(title),
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.pop(ctx),
+          },
+          child: AlertDialog(
+            title: Text(title),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
             child: Column(
@@ -692,6 +696,7 @@ Future<Map<String, bool>?> showCascadeDeleteDialog(
               child: Text(confirmText),
             ),
           ],
+          ),
         );
       },
     ),

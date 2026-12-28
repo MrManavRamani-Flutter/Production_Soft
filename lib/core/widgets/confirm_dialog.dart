@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+import '../../providers/auth_provider.dart';
 import '../theme/app_theme.dart';
 import 'shortcut_badge.dart';
 
@@ -95,5 +97,166 @@ Future<bool> showConfirmDialog(
     ),
   );
   return res ?? false;
+}
+
+/// Prompts the user to confirm their login/master password before committing an update.
+/// Returns `true` only when the entered password is valid; cancelling or failing leaves data unchanged.
+Future<bool> showPasswordConfirmDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmLabel = 'Update',
+  Color? confirmColor,
+  bool Function(String password)? verify,
+}) async {
+  bool Function(String) checker;
+  if (verify != null) {
+    checker = verify;
+  } else {
+    AuthProvider? auth;
+    try {
+      auth = context.read<AuthProvider>();
+    } catch (_) {
+      auth = null;
+    }
+    if (auth == null) return false;
+    final authRef = auth;
+    checker = authRef.verifyPassword;
+  }
+  final res = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _PasswordConfirmDialog(
+      title: title,
+      message: message,
+      confirmLabel: confirmLabel,
+      confirmColor: confirmColor ?? AppTheme.infoBlue,
+      verify: checker,
+    ),
+  );
+  return res ?? false;
+}
+
+class _PasswordConfirmDialog extends StatefulWidget {
+  final String title;
+  final String message;
+  final String confirmLabel;
+  final Color confirmColor;
+  final bool Function(String password) verify;
+
+  const _PasswordConfirmDialog({
+    required this.title,
+    required this.message,
+    required this.confirmLabel,
+    required this.confirmColor,
+    required this.verify,
+  });
+
+  @override
+  State<_PasswordConfirmDialog> createState() => _PasswordConfirmDialogState();
+}
+
+class _PasswordConfirmDialogState extends State<_PasswordConfirmDialog> {
+  final TextEditingController _passCtrl = TextEditingController();
+  bool _obscure = true;
+  String? _error;
+
+  @override
+  void dispose() {
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final entered = _passCtrl.text.trim();
+    if (entered.isEmpty) {
+      setState(() => _error = 'Please enter password to confirm.');
+      return;
+    }
+    if (!widget.verify(entered)) {
+      setState(() => _error = 'Incorrect password. Update cancelled.');
+      return;
+    }
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(false),
+      },
+      child: AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.lock_outline_rounded, size: 20, color: widget.confirmColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(widget.message),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _passCtrl,
+                autofocus: true,
+                obscureText: _obscure,
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+                onSubmitted: (_) => _submit(),
+                decoration: InputDecoration(
+                  labelText: 'Confirm Password',
+                  hintText: 'Enter password',
+                  errorText: _error,
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                    onPressed: () => setState(() => _obscure = !_obscure),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Cancel'),
+                SizedBox(width: 6),
+                ShortcutBadge('Esc'),
+              ],
+            ),
+          ),
+          ElevatedButton(
+            onPressed: _submit,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: widget.confirmColor,
+              foregroundColor: Colors.white,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(widget.confirmLabel),
+                const SizedBox(width: 6),
+                ShortcutBadge('↵', inverted: true, color: widget.confirmColor),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
