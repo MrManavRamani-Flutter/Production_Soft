@@ -787,7 +787,10 @@ class AppDatabase {
     final rows = await db.query(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId], limit: 1);
     if (rows.isEmpty) return;
     final entryType = (rows.first[TrashCols.entryType] ?? DbTables.production).toString();
-    final payload = jsonDecode((rows.first[TrashCols.payload] ?? '{}').toString()) as Map<String, dynamic>;
+    final payload = tryDecodeTrashPayload(rows.first[TrashCols.payload]);
+    if (payload == null) {
+      throw StateError('This Recycle Bin item has corrupted data and cannot be restored.');
+    }
     await db.transaction((txn) => restoreSingleTrashInTxn(txn, trashId, entryType, payload));
   }
 

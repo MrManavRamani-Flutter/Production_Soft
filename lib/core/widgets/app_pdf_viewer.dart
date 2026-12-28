@@ -189,7 +189,13 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
         name: widget.fileName,
         onLayout: (_) async => bytes,
       );
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to open print dialog: $e')),
+        );
+      }
+    }
   }
 
   @override

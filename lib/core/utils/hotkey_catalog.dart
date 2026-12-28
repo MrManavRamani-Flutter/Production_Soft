@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/app_preferences.dart';
@@ -222,11 +222,14 @@ abstract final class HotkeyCatalog {
         if (e.value is Map && byId.containsKey(key)) {
           try {
             result[key] = HotkeyBinding.fromMap(Map<String, dynamic>.from(e.value as Map));
-          } catch (_) {}
+          } catch (err) {
+            debugPrint('Hotkey binding parse skipped for $key: $err');
+          }
         }
       }
       return result;
-    } catch (_) {
+    } catch (err) {
+      debugPrint('Hotkey map parse failed: $err');
       return {};
     }
   }

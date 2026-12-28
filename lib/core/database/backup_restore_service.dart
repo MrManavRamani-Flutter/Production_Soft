@@ -460,12 +460,16 @@ class BackupRestoreService {
       await prodBatch.commit(noResult: true);
 
       // 6. Trash items: replace on Full Overwrite, deduplicated merge on Smart Merge
-      final existingTrashKeys = <String>{};
+      final existingTrashByDate = <String>{};
+      final existingTrashByPayload = <String>{};
       if (effectiveMerge) {
         for (final r in await txn.query(DbTables.trash)) {
-          existingTrashKeys.add(
-            '${(r[TrashCols.entryType] ?? '').toString()}|${(r[TrashCols.title] ?? '').toString()}|${(r[TrashCols.deletedAt] ?? '').toString()}',
-          );
+          final eType = (r[TrashCols.entryType] ?? '').toString();
+          final ttl = (r[TrashCols.title] ?? '').toString();
+          final delAt = (r[TrashCols.deletedAt] ?? '').toString().trim();
+          final pStr = (r[TrashCols.payload] ?? '').toString();
+          if (delAt.isNotEmpty) existingTrashByDate.add('$eType|$ttl|$delAt');
+          existingTrashByPayload.add('$eType|$ttl|$pStr');
         }
       }
       final trashBatch = txn.batch();
@@ -476,15 +480,22 @@ class BackupRestoreService {
         if (payloadStr.trim().isEmpty) continue;
         final entryType = (m[TrashCols.entryType] ?? DbTables.production).toString();
         final title = (m[TrashCols.title] ?? 'Deleted Entry').toString();
-        final deletedAt = (m[TrashCols.deletedAt] ?? DateTime.now().toIso8601String()).toString();
-        if (effectiveMerge && !existingTrashKeys.add('$entryType|$title|$deletedAt')) {
-          continue;
+        final rawDeletedAt = (m[TrashCols.deletedAt] ?? '').toString().trim();
+        final pKey = '$entryType|$title|$payloadStr';
+        if (effectiveMerge) {
+          if (rawDeletedAt.isNotEmpty) {
+            final dKey = '$entryType|$title|$rawDeletedAt';
+            if (!existingTrashByDate.add(dKey)) continue;
+            existingTrashByPayload.add(pKey);
+          } else {
+            if (!existingTrashByPayload.add(pKey)) continue;
+          }
         }
         trashBatch.insert(DbTables.trash, {
           TrashCols.entryType: entryType,
           TrashCols.title: title,
           TrashCols.payload: payloadStr,
-          TrashCols.deletedAt: deletedAt,
+          TrashCols.deletedAt: rawDeletedAt.isNotEmpty ? rawDeletedAt : DateTime.now().toIso8601String(),
         });
       }
       await trashBatch.commit(noResult: true);

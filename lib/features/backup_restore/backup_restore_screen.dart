@@ -141,7 +141,14 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
       if (!merge) {
         try {
           await context.read<AuthProvider>().initialize();
-        } catch (_) {}
+        } catch (e) {
+          if (mounted) {
+            AppSnackBar.showWarning(
+              context,
+              message: 'Data restored, but login session refresh failed: $e',
+            );
+          }
+        }
       }
       if (!mounted) return;
       setState(() => _selectedTrashIndex = null);

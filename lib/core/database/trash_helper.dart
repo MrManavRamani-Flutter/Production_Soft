@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../models/khata_account.dart';
@@ -315,6 +316,20 @@ int _trashRestorePriority(String entryType) {
   return 3;
 }
 
+/// Safely decodes a Recycle Bin JSON payload string into a map; returns `null` if corrupt.
+Map<String, dynamic>? tryDecodeTrashPayload(Object? raw) {
+  try {
+    final decoded = jsonDecode((raw ?? '').toString());
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    return null;
+  } catch (e) {
+    debugPrint('Corrupt trash payload skipped: $e');
+    return null;
+  }
+}
+
 /// Restores all non-conflicting Recycle Bin items (`khatas` -> `machines` -> `operators` -> `production_entries`).
 Future<int> restoreAllTrashInTxn(Transaction txn) async {
   final rows = await txn.query(DbTables.trash, orderBy: '${TrashCols.id} ASC');
@@ -346,7 +361,8 @@ Future<int> restoreAllTrashInTxn(Transaction txn) async {
   for (final r in sortedRows) {
     final trashId = (r[TrashCols.id] as num?)?.toInt();
     final entryType = (r[TrashCols.entryType] ?? DbTables.production).toString();
-    final payload = jsonDecode((r[TrashCols.payload] ?? '{}').toString()) as Map<String, dynamic>;
+    final payload = tryDecodeTrashPayload(r[TrashCols.payload]);
+    if (payload == null) continue;
     if (entryType == DbTables.khatas) {
       final k = KhataAccount.fromMap(payload);
       if (!existingKhatas.add(DbSchema.canonicalKhataName(k.name).toLowerCase())) continue;

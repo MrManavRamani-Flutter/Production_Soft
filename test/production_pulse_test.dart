@@ -7,9 +7,11 @@ import 'package:production_pulse/core/constants/app_strings.dart';
 import 'package:production_pulse/core/database/app_database.dart';
 import 'package:production_pulse/core/database/backup_restore_service.dart';
 import 'package:production_pulse/core/database/schema/db_schema.dart';
+import 'package:production_pulse/core/database/trash_helper.dart';
 import 'package:production_pulse/core/theme/app_theme.dart';
 import 'package:production_pulse/core/utils/calculation_engine.dart';
 import 'package:production_pulse/core/utils/hotkey_catalog.dart';
+import 'package:production_pulse/core/utils/password_hasher.dart';
 import 'package:production_pulse/core/utils/production_analytics.dart';
 import 'package:production_pulse/core/utils/production_pdf_builder.dart';
 import 'package:production_pulse/core/utils/rankings_pdf_builder.dart';
@@ -1545,7 +1547,8 @@ void main() {
     expect(restoredMeter.isMeterMode, isTrue);
     expect(restoredMeter.meter, 12.5);
     await auth.initialize();
-    expect(auth.masterPassword, 'SECURE99');
+    expect(PasswordHasher.isHashed(auth.masterPassword), isTrue);
+    expect(auth.verifyPassword('SECURE99'), isTrue);
 
     // 4. ProductionPdfBuilder bottom5 excludes OFF breakdowns when active entries exist & Sample summary works
     final d = DateTime(2026, 12, 27);
@@ -2768,6 +2771,75 @@ void main() {
     expect(state.trash.length, beforeCount);
     await state.restoreBackupJson(backupJson, merge: true);
     expect(state.trash.length, beforeCount);
+  });
+
+  test('PasswordHasher hashes/migrates legacy plaintext and Trash skips corrupt payloads safely', () async {
+    final h1 = PasswordHasher.hash('MYPASS99');
+    final h2 = PasswordHasher.hash('MYPASS99');
+    expect(PasswordHasher.isHashed(h1), isTrue);
+    expect(h1, isNot(h2));
+    expect(PasswordHasher.verify('MYPASS99', h1), isTrue);
+    expect(PasswordHasher.verify('WRONG', h1), isFalse);
+    expect(PasswordHasher.verify('LEGACY', 'LEGACY'), isTrue);
+
+    expect(tryDecodeTrashPayload('not valid json'), isNull);
+    expect(tryDecodeTrashPayload('[1,2,3]'), isNull);
+    expect(tryDecodeTrashPayload('{"name":"ok"}'), {'name': 'ok'});
+
+    // Corrupt trash row in DB must not crash restoreAllFromTrash
+    final state = ProductionState();
+    await state.initialize();
+    final db = await AppDatabase.instance.database;
+    final corruptId = await db.insert(DbTables.trash, {
+      TrashCols.entryType: DbTables.production,
+      TrashCols.title: 'Corrupt Entry',
+      TrashCols.payload: '{bad json',
+      TrashCols.deletedAt: '',
+    });
+    final validEntry = ProductionEntry(
+      date: DateTime(2031, 12, 10),
+      createdAt: DateTime(2031, 12, 10),
+      khataName: 'Beads',
+      machineNo: 'M-04',
+      shift: AppStrings.shiftDay,
+      operatorName: 'SAFE_TRASH_OP',
+      frame: '61',
+      threadBreakCount: 1,
+      totalStitch: 245000,
+      designNo: 'DST-01',
+      heads: 23,
+      rate: 1.25,
+    );
+    await state.saveEntry(validEntry);
+    final savedValid = state.entries.firstWhere((e) => e.designNo == 'DST-01');
+    await state.deleteEntry(savedValid);
+
+    await expectLater(state.restoreFromTrash(corruptId), throwsStateError);
+    final restored = await state.restoreAllFromTrash();
+    expect(restored, greaterThanOrEqualTo(1));
+    expect(state.entries.any((e) => e.designNo == 'DST-01'), isTrue);
+
+    // Smart Merge dedup when deleted_at is empty
+    const legacyTrashJson = '''
+{
+  "app": "Production Pulse",
+  "version": "1.2.0",
+  "deleted_entries": [
+    {
+      "entry_type": "production_entries",
+      "title": "Legacy Empty Date Trash",
+      "payload": "{\\"khata_name\\":\\"Beads\\",\\"machine_no\\":\\"M-01\\",\\"shift\\":\\"Day\\",\\"operator_name\\":\\"LEG\\"}",
+      "deleted_at": ""
+    }
+  ]
+}
+''';
+    await state.restoreBackupJson(legacyTrashJson, merge: true);
+    final c1 = state.trash.where((t) => t[TrashCols.title] == 'Legacy Empty Date Trash').length;
+    await state.restoreBackupJson(legacyTrashJson, merge: true);
+    final c2 = state.trash.where((t) => t[TrashCols.title] == 'Legacy Empty Date Trash').length;
+    expect(c1, 1);
+    expect(c2, 1);
   });
 }
 

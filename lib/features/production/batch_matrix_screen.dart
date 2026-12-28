@@ -476,7 +476,15 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
             message: 'Enter password to update $updateCount existing saved row${updateCount == 1 ? '' : 's'}.',
             confirmLabel: 'Update',
           );
-          if (!ok || !mounted) return;
+          if (!ok || !mounted) {
+            if (mounted) {
+              AppSnackBar.showInfo(
+                context,
+                message: 'Batch save cancelled. No rows were updated or saved.',
+              );
+            }
+            return;
+          }
         }
         for (final s in draftSlots) {
           s.isSaving = true;

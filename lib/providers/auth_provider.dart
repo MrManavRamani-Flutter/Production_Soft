@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../core/database/app_database.dart';
+import '../core/utils/password_hasher.dart';
 import '../models/auth_user.dart';
 
 /// Authentication, session persistence, and idle/sleep auto-logout provider.
@@ -35,7 +36,7 @@ class AuthProvider extends ChangeNotifier {
       orElse: () => AuthUser(
         id: 'user_ommavtar36',
         username: defaultUsername,
-        password: defaultPassword,
+        password: PasswordHasher.hash(defaultPassword),
         displayName: 'OM MAVTAR',
         role: 'admin',
         createdAt: DateTime.now(),
@@ -67,7 +68,7 @@ class AuthProvider extends ChangeNotifier {
           AuthUser(
             id: 'user_ommavtar36',
             username: defaultUsername,
-            password: defaultPassword,
+            password: PasswordHasher.hash(defaultPassword),
             displayName: 'OM MAVTAR',
             role: 'admin',
             createdAt: DateTime.now(),
@@ -75,26 +76,37 @@ class AuthProvider extends ChangeNotifier {
           AuthUser(
             id: 'user_admin_default',
             username: 'admin',
-            password: 'admin123',
+            password: PasswordHasher.hash('admin123'),
             displayName: 'Administrator',
             role: 'admin',
             createdAt: DateTime.now(),
           ),
         ];
         await _saveUsers();
-      } else if (!_users.any((u) => u.username.toUpperCase() == defaultUsername)) {
-        _users.insert(
-          0,
-          AuthUser(
-            id: 'user_ommavtar36',
-            username: defaultUsername,
-            password: defaultPassword,
-            displayName: 'OM MAVTAR',
-            role: 'admin',
-            createdAt: DateTime.now(),
-          ),
-        );
-        await _saveUsers();
+      } else {
+        var migrated = false;
+        _users = _users.map((u) {
+          if (!PasswordHasher.isHashed(u.password)) {
+            migrated = true;
+            return u.copyWith(password: PasswordHasher.hash(u.password));
+          }
+          return u;
+        }).toList();
+        if (!_users.any((u) => u.username.toUpperCase() == defaultUsername)) {
+          _users.insert(
+            0,
+            AuthUser(
+              id: 'user_ommavtar36',
+              username: defaultUsername,
+              password: PasswordHasher.hash(defaultPassword),
+              displayName: 'OM MAVTAR',
+              role: 'admin',
+              createdAt: DateTime.now(),
+            ),
+          );
+          migrated = true;
+        }
+        if (migrated) await _saveUsers();
       }
 
       final rawTimeout = await _db.getAuthValue(_keyTimeoutMinutes);
@@ -129,10 +141,10 @@ class AuthProvider extends ChangeNotifier {
   bool verifyPassword(String enteredPassword) {
     final clean = enteredPassword.trim();
     if (clean.isEmpty) return false;
-    if (_currentUser != null && clean == _currentUser!.password) {
+    if (_currentUser != null && PasswordHasher.verify(clean, _currentUser!.password)) {
       return true;
     }
-    return clean == masterPassword;
+    return PasswordHasher.verify(clean, masterPassword);
   }
 
   Future<bool> login(
@@ -146,7 +158,7 @@ class AuthProvider extends ChangeNotifier {
     final matched = _users.where(
       (u) =>
           u.username.trim().toUpperCase() == cleanUser &&
-          u.password == cleanPass &&
+          PasswordHasher.verify(cleanPass, u.password) &&
           u.isActive,
     );
 
@@ -178,14 +190,14 @@ class AuthProvider extends ChangeNotifier {
     String newPassword,
   ) async {
     final cleanCurr = currentPassword.trim();
-    if (cleanCurr.isEmpty || cleanCurr != masterPassword) return false;
+    if (cleanCurr.isEmpty || !PasswordHasher.verify(cleanCurr, masterPassword)) return false;
     final cleanNew = newPassword.trim();
     if (cleanNew.length < 4) return false;
 
     final idx =
         _users.indexWhere((u) => u.username.toUpperCase() == defaultUsername);
     if (idx != -1) {
-      _users[idx] = _users[idx].copyWith(password: cleanNew);
+      _users[idx] = _users[idx].copyWith(password: PasswordHasher.hash(cleanNew));
       if (_currentUser?.id == _users[idx].id) {
         _currentUser = _users[idx];
         await _db.setAuthValue(_keySession, jsonEncode(_currentUser!.toJson()));

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show debugPrint;
 import '../core/database/schema/db_schema.dart';
 
 /// Immutable OOP domain model representing a Karigar / Machine Operator.
@@ -67,13 +68,19 @@ class OperatorProfile {
     if (raw is List) {
       machines = raw.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();
     } else if (raw is String && raw.trim().isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is List) {
-          machines = decoded.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();
+      final trimmed = raw.trim();
+      if (trimmed.startsWith('[')) {
+        try {
+          final decoded = jsonDecode(trimmed);
+          if (decoded is List) {
+            machines = decoded.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();
+          }
+        } catch (e) {
+          debugPrint('Operator assignedMachines JSON fallback: $e');
+          machines = trimmed.split(',').map((e) => e.trim()).where((s) => s.isNotEmpty).toList();
         }
-      } catch (_) {
-        machines = raw.split(',').map((e) => e.trim()).where((s) => s.isNotEmpty).toList();
+      } else {
+        machines = trimmed.split(',').map((e) => e.trim()).where((s) => s.isNotEmpty).toList();
       }
     }
     return OperatorProfile(
