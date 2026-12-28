@@ -25,7 +25,7 @@ class AppDateField extends StatefulWidget {
     this.label = '',
     this.hint = 'DD-MM-YYYY',
     this.allowClear = false,
-    this.useProductionCalendar = false,
+    this.useProductionCalendar = true,
     this.shiftFilter = 'All',
   });
 
