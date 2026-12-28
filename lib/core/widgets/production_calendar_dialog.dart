@@ -96,17 +96,18 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
 
     final activeMachines = state.activeMachines;
     final multiplier = widget.shiftFilter == 'All' ? 2 : 1;
-    final expectedPerDay = activeMachines.length * multiplier;
     final expectedByKhata = <String, int>{};
     final khataDisplayOrder = <String>[];
     final sortedKhatas = state.activeKhatas.toList()
       ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    var expectedPerDay = 0;
     for (final k in sortedKhatas) {
       final key = k.name.trim().toLowerCase();
       final count = activeMachines.where((m) => m.khataName.trim().toLowerCase() == key).length * multiplier;
       if (count > 0) {
         khataDisplayOrder.add(k.name);
         expectedByKhata[key] = count;
+        expectedPerDay += count;
       }
     }
 
@@ -304,9 +305,14 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
                       statusColor = amberText;
                     }
 
+                    final filterLower = widget.shiftFilter.toLowerCase();
                     final shortTag = info.done == 0
                         ? (info.sampleCount > 0 ? 'S:${info.sampleCount}' : 'Empty')
-                        : 'D:${info.dayCount} N:${info.nightCount}';
+                        : (filterLower == 'day'
+                            ? 'D:${info.dayCount}'
+                            : (filterLower == 'night'
+                                ? 'N:${info.nightCount}'
+                                : 'D:${info.dayCount} N:${info.nightCount}'));
 
                     return Tooltip(
                       message: buildCellTooltip(dt, info),
@@ -402,8 +408,10 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
                             DateParseUtils.formatDmy(_selected),
                             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: accent),
                           ),
-                          _badge('Day: ${selectedInfo.dayCount}', AppTheme.infoBlue),
-                          _badge('Night: ${selectedInfo.nightCount}', AppTheme.warningAmber),
+                          if (widget.shiftFilter.toLowerCase() != 'night')
+                            _badge('Day: ${selectedInfo.dayCount}', AppTheme.infoBlue),
+                          if (widget.shiftFilter.toLowerCase() != 'day')
+                            _badge('Night: ${selectedInfo.nightCount}', AppTheme.warningAmber),
                           if (selectedInfo.sampleCount > 0)
                             _badge('Samples: ${selectedInfo.sampleCount}', sampleColor),
                           if (selectedInfo.offCount > 0)

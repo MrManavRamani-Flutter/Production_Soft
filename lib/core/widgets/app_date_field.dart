@@ -100,7 +100,9 @@ class _AppDateFieldState extends State<AppDateField> {
     if (parsed != null) {
       _ctrl.text = DateParseUtils.formatDmy(parsed);
       if (mounted && _invalid) setState(() => _invalid = false);
-      widget.onChanged(parsed);
+      if (widget.value == null || !DateParseUtils.isSameDay(parsed, widget.value!)) {
+        widget.onChanged(parsed);
+      }
     } else {
       if (widget.value != null) {
         _ctrl.text = DateParseUtils.formatDmy(widget.value!);
@@ -171,7 +173,9 @@ class _AppDateFieldState extends State<AppDateField> {
                     RegExp(r'^(\d{4})[-/\.](\d{1,2})[-/\.](\d{1,2})$').hasMatch(trimmed);
                 if (hasFullYear) {
                   final p = DateParseUtils.parseFlexible(trimmed);
-                  if (p != null) widget.onChanged(p);
+                  if (p != null && (widget.value == null || !DateParseUtils.isSameDay(p, widget.value!))) {
+                    widget.onChanged(p);
+                  }
                 }
               },
               decoration: InputDecoration(
