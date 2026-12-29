@@ -258,7 +258,10 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
       return;
     }
 
+    var dupPasswordVerified = false;
     if (!_isBreakdown) {
+      String? dupMsg;
+      ProductionEntry? dupMatch;
       final dupOp = state.findDuplicateOpDesign(
         excludeId: widget.existing?.id,
         date: _date,
@@ -268,36 +271,42 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         isSample: _isSample,
       );
       if (dupOp != null) {
-        final msg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
-        setState(() {
-          _inlineError = msg;
-          _conflictMatch = dupOp;
-        });
-        AppSnackBar.showError(context, message: msg);
-        return;
-      }
-      final dupWork = state.findDuplicateWork(
-        excludeId: widget.existing?.id,
-        threadBreak: tBreak,
-        totalStitch: stitch,
-        frame: _frameCtrl.text.trim(),
-        designNo: _designCtrl.text.trim(),
-        meter: meter,
-        isMeter: _isMeter,
-        isSample: _isSample,
-      );
-      if (dupWork != null) {
-        final msg = AppStrings.formatDuplicateMatch(
-          AppStrings.errDuplicateWork,
-          dupWork.entry,
-          matchedFields: dupWork.matchedFields,
+        dupMsg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
+        dupMatch = dupOp;
+      } else {
+        final dupWork = state.findDuplicateWork(
+          excludeId: widget.existing?.id,
+          threadBreak: tBreak,
+          totalStitch: stitch,
+          frame: _frameCtrl.text.trim(),
+          designNo: _designCtrl.text.trim(),
+          meter: meter,
+          isMeter: _isMeter,
+          isSample: _isSample,
         );
+        if (dupWork != null) {
+          dupMsg = AppStrings.formatDuplicateMatch(
+            AppStrings.errDuplicateWork,
+            dupWork.entry,
+            matchedFields: dupWork.matchedFields,
+          );
+          dupMatch = dupWork.entry;
+        }
+      }
+      if (dupMsg != null) {
         setState(() {
-          _inlineError = msg;
-          _conflictMatch = dupWork.entry;
+          _inlineError = dupMsg;
+          _conflictMatch = dupMatch;
         });
-        AppSnackBar.showError(context, message: msg);
-        return;
+        final ok = await showPasswordConfirmDialog(
+          context,
+          title: 'Duplicate Entry — Password Required',
+          message: '$dupMsg\n\nEnter password to save anyway.',
+          confirmLabel: 'Save Anyway',
+          confirmColor: AppTheme.dangerRed,
+        );
+        if (!ok || !mounted) return;
+        dupPasswordVerified = true;
       }
     }
 
@@ -331,7 +340,7 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
       notes: _isBreakdown && _notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : _notesCtrl.text.trim().toUpperCase(),
     );
 
-    if (widget.existing != null) {
+    if (widget.existing != null && !dupPasswordVerified) {
       final ok = await showPasswordConfirmDialog(
         context,
         title: 'Confirm Entry Update',

@@ -2841,5 +2841,83 @@ void main() {
     expect(c1, 1);
     expect(c2, 1);
   });
+
+  testWidgets('BatchMatrixScreen duplicate work save requires password and saves when valid', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final state = ProductionState();
+    final auth = AuthProvider();
+    await tester.runAsync(() async {
+      await state.initialize();
+      await auth.initialize();
+    });
+
+    final d1 = DateTime(2032, 1, 10);
+    final d2 = DateTime(2032, 1, 11);
+    await tester.runAsync(() => state.saveEntry(ProductionEntry(
+      date: d1,
+      createdAt: d1,
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: AppStrings.shiftDay,
+      operatorName: 'DUP_BASE_OP',
+      frame: '05',
+      threadBreakCount: 109,
+      totalStitch: 211232,
+      designNo: '1081',
+      heads: 23,
+      rate: 1.25,
+    )));
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ProductionState>.value(value: state),
+          ChangeNotifierProvider<AuthProvider>.value(value: auth),
+        ],
+        child: MaterialApp(home: BatchMatrixScreen(initialDate: d2)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fields = find.descendant(of: find.byType(ListView).first, matching: find.byType(TextField));
+    await tester.enterText(fields.at(0), 'NEW_DUP_OP');
+    await tester.enterText(fields.at(1), '05');
+    await tester.enterText(fields.at(2), '109');
+    await tester.enterText(fields.at(3), '224474');
+    await tester.enterText(fields.at(4), '1081');
+    await tester.pump();
+
+    final saveBtn = find.widgetWithText(ElevatedButton, AppStrings.btnSave).first;
+    await tester.ensureVisible(saveBtn);
+    await tester.tap(saveBtn);
+    await tester.pumpAndSettle();
+
+    // Password prompt opens with duplicate warning details
+    expect(find.text('Duplicate Entry — Password Required'), findsOneWidget);
+    expect(find.textContaining('Matched: Frame, T.Break, Design'), findsAtLeastNWidgets(1));
+
+    // Enter wrong password -> stays blocked
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'WRONG');
+    await tester.tap(find.text('Save Anyway'));
+    await tester.pumpAndSettle();
+    expect(find.text('Incorrect password. Update cancelled.'), findsOneWidget);
+    expect(state.entries.any((e) => e.operatorName == 'NEW_DUP_OP'), isFalse);
+
+    // Enter valid master password -> saves duplicate cleanly!
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'OMMAVTAR36');
+    await tester.tap(find.text('Save Anyway'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => state.reloadAll());
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+    final savedDup = state.entries.where((e) => e.designNo == '1081').map((e) => '${e.khataName}|${e.machineNo}|${e.operatorName}').toList();
+    expect(savedDup, anyElement(contains('NEW_DUP_OP')));
+  });
 }
 

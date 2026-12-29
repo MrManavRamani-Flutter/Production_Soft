@@ -241,42 +241,40 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     return list;
   }
 
-  ProductionEntry? _prepareSlotEntry(
-    MatrixSlot slot,
-    ProductionState state, {
-    required bool showFeedback,
-    List<String>? batchErrors,
-    List<ProductionEntry>? pendingDrafts,
-  }) {
-    if (slot.isLocked || slot.isSaving) return null;
-    final res = prepareMatrixSlotEntry(
-      slot,
-      state,
-      selectedDate: _selectedDate,
-      pendingDrafts: pendingDrafts,
-    );
-    if (res.entry != null) return res.entry;
-    if (res.errorMsg != null) {
-      if (res.isWarningOnly) {
-        if (showFeedback) AppSnackBar.showWarning(context, message: res.errorMsg!);
-      } else if (res.conflictEntry != null) {
-        _reportConflict(res.errorMsg!, res.conflictEntry!, showFeedback: showFeedback);
-      }
-      batchErrors?.add(res.errorMsg!);
-    }
-    return null;
-  }
-
   Future<bool> _saveSlot(
     MatrixSlot slot,
     ProductionState state, {
     bool showFeedback = true,
     List<String>? batchErrors,
   }) async {
-    final draft = _prepareSlotEntry(slot, state, showFeedback: showFeedback, batchErrors: batchErrors);
-    if (draft == null) return false;
+    if (slot.isLocked || slot.isSaving) return false;
+    final res = prepareMatrixSlotEntry(slot, state, selectedDate: _selectedDate);
+    final draft = res.entry;
+    if (draft == null) {
+      if (res.errorMsg != null) {
+        if (res.isWarningOnly) {
+          if (showFeedback) AppSnackBar.showWarning(context, message: res.errorMsg!);
+        } else if (res.conflictEntry != null) {
+          _reportConflict(res.errorMsg!, res.conflictEntry!, showFeedback: showFeedback);
+        }
+        batchErrors?.add(res.errorMsg!);
+      }
+      return false;
+    }
 
-    if (slot.saved != null) {
+    var passwordVerified = false;
+    if (res.allowPasswordOverride && res.conflictEntry != null) {
+      _reportConflict(res.errorMsg!, res.conflictEntry!, showFeedback: false);
+      final ok = await showPasswordConfirmDialog(
+        context,
+        title: 'Duplicate Entry — Password Required',
+        message: '${res.errorMsg!}\n\nEnter password to save anyway.',
+        confirmLabel: 'Save Anyway',
+        confirmColor: AppTheme.dangerRed,
+      );
+      if (!ok || !mounted) return false;
+      passwordVerified = true;
+    } else if (slot.saved != null && !passwordVerified) {
       final ok = await showPasswordConfirmDialog(
         context,
         title: 'Confirm Entry Update',
@@ -448,67 +446,77 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
     final errors = <String>[];
     String? firstConflictMsg;
     ProductionEntry? firstConflict;
-    final drafts = <ProductionEntry>[];
-    final draftSlots = <MatrixSlot>[];
+    final drafts = <ProductionEntry>[], draftSlots = <MatrixSlot>[];
+    final dupDrafts = <ProductionEntry>[], dupSlots = <MatrixSlot>[], dupErrors = <String>[];
     try {
       for (final s in pending) {
-        final draft = _prepareSlotEntry(
-          s,
-          state,
-          showFeedback: false,
-          batchErrors: errors,
-          pendingDrafts: drafts,
-        );
-        if (draft != null) {
-          drafts.add(draft);
+        if (s.isLocked || s.isSaving) continue;
+        final res = prepareMatrixSlotEntry(s, state, selectedDate: _selectedDate, pendingDrafts: drafts);
+        if (res.entry != null && !res.allowPasswordOverride) {
+          drafts.add(res.entry!);
           draftSlots.add(s);
-        } else if (firstConflict == null && _conflictEntry != null) {
-          firstConflict = _conflictEntry;
-          firstConflictMsg = _conflictMessage;
+        } else if (res.entry != null && res.allowPasswordOverride) {
+          dupDrafts.add(res.entry!);
+          dupSlots.add(s);
+          dupErrors.add(res.errorMsg!);
+          if (firstConflict == null && res.conflictEntry != null) {
+            firstConflict = res.conflictEntry;
+            firstConflictMsg = res.errorMsg;
+          }
+        } else if (res.errorMsg != null) {
+          errors.add(res.errorMsg!);
+          if (firstConflict == null && res.conflictEntry != null) {
+            firstConflict = res.conflictEntry;
+            firstConflictMsg = res.errorMsg;
+          }
+        }
+      }
+      var passwordVerified = false;
+      if (dupDrafts.isNotEmpty) {
+        final ok = await showPasswordConfirmDialog(
+          context,
+          title: 'Duplicate Entry — Password Required',
+          message: '${dupDrafts.length} duplicate row(s):\n${firstConflictMsg ?? ''}\n\nEnter password to save anyway.',
+          confirmLabel: 'Save Anyway',
+          confirmColor: AppTheme.dangerRed,
+        );
+        if (!mounted) return;
+        if (ok) {
+          drafts.addAll(dupDrafts);
+          draftSlots.addAll(dupSlots);
+          passwordVerified = true;
+          if (errors.isEmpty) { firstConflict = null; firstConflictMsg = null; }
+        } else {
+          errors.addAll(dupErrors);
         }
       }
       if (drafts.isNotEmpty) {
         final updateCount = draftSlots.where((s) => s.saved != null).length;
-        if (updateCount > 0) {
+        if (updateCount > 0 && !passwordVerified) {
           final ok = await showPasswordConfirmDialog(
             context,
             title: 'Confirm Batch Update',
-            message: 'Enter password to update $updateCount existing saved row${updateCount == 1 ? '' : 's'}.',
+            message: 'Enter password to update $updateCount existing saved row(s).',
             confirmLabel: 'Update',
           );
           if (!ok || !mounted) {
-            if (mounted) {
-              AppSnackBar.showInfo(
-                context,
-                message: 'Batch save cancelled. No rows were updated or saved.',
-              );
-            }
+            if (mounted) AppSnackBar.showInfo(context, message: 'Batch save cancelled. No rows were updated or saved.');
             return;
           }
         }
-        for (final s in draftSlots) {
-          s.isSaving = true;
-          s.tick.value++;
-        }
+        for (final s in draftSlots) { s.isSaving = true; s.tick.value++; }
         try {
           await state.saveEntriesBatch(drafts);
           saved = drafts.length;
         } finally {
-          for (final s in draftSlots) {
-            s.isSaving = false;
-          }
+          for (final s in draftSlots) { s.isSaving = false; }
         }
         if (!mounted) return;
-        if (_swapSource != null && draftSlots.contains(_swapSource)) {
-          setState(() => _swapSource = null);
-        }
+        if (_swapSource != null && draftSlots.contains(_swapSource)) setState(() => _swapSource = null);
         _syncFromProvider(preserveUnsaved: true);
       }
       if (firstConflict != null && mounted) {
-        setState(() {
-          _conflictEntry = firstConflict;
-          _conflictMessage = firstConflictMsg;
-        });
+        setState(() { _conflictEntry = firstConflict; _conflictMessage = firstConflictMsg; });
       } else if (errors.isEmpty && mounted) {
         setState(() => _matchAlert = null);
       }

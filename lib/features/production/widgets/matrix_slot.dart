@@ -237,10 +237,16 @@ void swapMatrixSlots(MatrixSlot a, MatrixSlot b, ProductionState state) {
   b.tick.value++;
 }
 
-/// Validates an unlocked [MatrixSlot] against DB state and optional intra-batch sets,
-/// returning either a ready-to-save [ProductionEntry] draft or a user-facing conflict/error.
-({ProductionEntry? entry, String? errorMsg, ProductionEntry? conflictEntry, bool isWarningOnly})
-    prepareMatrixSlotEntry(
+/// Validates an unlocked [MatrixSlot] against DB state and optional intra-batch drafts.
+/// For soft/work/Op+Design duplicates, returns both `entry` and `conflictEntry` with
+/// `allowPasswordOverride: true` so the caller can prompt for a password and save anyway.
+({
+  ProductionEntry? entry,
+  String? errorMsg,
+  ProductionEntry? conflictEntry,
+  bool isWarningOnly,
+  bool allowPasswordOverride,
+}) prepareMatrixSlotEntry(
   MatrixSlot slot,
   ProductionState state, {
   required DateTime selectedDate,
@@ -251,7 +257,13 @@ void swapMatrixSlots(MatrixSlot a, MatrixSlot b, ProductionState state) {
   final heads = slot.effectiveHeads();
   final rate = slot.effectiveRate();
   if (slot.rateCtrl.text.trim().isNotEmpty && rate <= 0) {
-    return (entry: null, errorMsg: AppStrings.errRequiredRate, conflictEntry: null, isWarningOnly: true);
+    return (
+      entry: null,
+      errorMsg: AppStrings.errRequiredRate,
+      conflictEntry: null,
+      isWarningOnly: true,
+      allowPasswordOverride: false,
+    );
   }
   final tBreak = slot.tBreakCtrl.text.trim().isEmpty ? 0 : (int.tryParse(slot.tBreakCtrl.text.trim()) ?? 0);
   final dateIso = DateParseUtils.formatIso(selectedDate);
@@ -264,6 +276,7 @@ void swapMatrixSlots(MatrixSlot a, MatrixSlot b, ProductionState state) {
       errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateSlot, intraSlotDup),
       conflictEntry: intraSlotDup,
       isWarningOnly: false,
+      allowPasswordOverride: false,
     );
   }
 
@@ -281,8 +294,12 @@ void swapMatrixSlots(MatrixSlot a, MatrixSlot b, ProductionState state) {
       errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateSlot, dupSlot),
       conflictEntry: dupSlot,
       isWarningOnly: false,
+      allowPasswordOverride: false,
     );
   }
+
+  String? dupMsg;
+  ProductionEntry? dupEntry;
 
   if (!slot.isBreakdown) {
     final opName = slot.operatorCtrl.text.trim();
@@ -296,31 +313,24 @@ void swapMatrixSlots(MatrixSlot a, MatrixSlot b, ProductionState state) {
           d.designNo.trim().toUpperCase() == designNo.toUpperCase() &&
           DateParseUtils.formatIso(d.date) == dateIso).firstOrNull;
       if (intraOpDup != null) {
-        return (
-          entry: null,
-          errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, intraOpDup),
-          conflictEntry: intraOpDup,
-          isWarningOnly: false,
+        dupMsg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, intraOpDup);
+        dupEntry = intraOpDup;
+      } else {
+        final dupOp = state.findDuplicateOpDesign(
+          excludeId: slot.saved?.id,
+          date: selectedDate,
+          shift: slot.shift,
+          operatorName: opName,
+          designNo: designNo,
+          isSample: slot.isSample,
         );
-      }
-      final dupOp = state.findDuplicateOpDesign(
-        excludeId: slot.saved?.id,
-        date: selectedDate,
-        shift: slot.shift,
-        operatorName: opName,
-        designNo: designNo,
-        isSample: slot.isSample,
-      );
-      if (dupOp != null) {
-        return (
-          entry: null,
-          errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp),
-          conflictEntry: dupOp,
-          isWarningOnly: false,
-        );
+        if (dupOp != null) {
+          dupMsg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateOpDesign, dupOp);
+          dupEntry = dupOp;
+        }
       }
     }
-    if (stitch > 0 || meter > 0 || slot.frameCtrl.text.trim().isNotEmpty) {
+    if (dupEntry == null && (stitch > 0 || meter > 0 || slot.frameCtrl.text.trim().isNotEmpty)) {
       if (pendingDrafts != null) {
         final f = slot.frameCtrl.text.trim().toLowerCase();
         final dno = designNo.toLowerCase();
@@ -341,36 +351,31 @@ void swapMatrixSlots(MatrixSlot a, MatrixSlot b, ProductionState state) {
               if (tbPosHit || (e.threadBreakCount == tBreak && frameHit && (stitchHit || meterHit))) 'T.Break',
               if (designHit) 'Design',
             ];
-            return (
-              entry: null,
-              errorMsg: AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, e, matchedFields: fields),
-              conflictEntry: e,
-              isWarningOnly: false,
-            );
+            dupMsg = AppStrings.formatDuplicateMatch(AppStrings.errDuplicateWork, e, matchedFields: fields);
+            dupEntry = e;
+            break;
           }
         }
       }
-      final dupWork = state.findDuplicateWork(
-        excludeId: slot.saved?.id,
-        threadBreak: tBreak,
-        totalStitch: stitch,
-        frame: slot.frameCtrl.text.trim(),
-        designNo: designNo,
-        meter: meter,
-        isMeter: slot.isMeter,
-        isSample: slot.isSample,
-      );
-      if (dupWork != null) {
-        return (
-          entry: null,
-          errorMsg: AppStrings.formatDuplicateMatch(
+      if (dupEntry == null) {
+        final dupWork = state.findDuplicateWork(
+          excludeId: slot.saved?.id,
+          threadBreak: tBreak,
+          totalStitch: stitch,
+          frame: slot.frameCtrl.text.trim(),
+          designNo: designNo,
+          meter: meter,
+          isMeter: slot.isMeter,
+          isSample: slot.isSample,
+        );
+        if (dupWork != null) {
+          dupMsg = AppStrings.formatDuplicateMatch(
             AppStrings.errDuplicateWork,
             dupWork.entry,
             matchedFields: dupWork.matchedFields,
-          ),
-          conflictEntry: dupWork.entry,
-          isWarningOnly: false,
-        );
+          );
+          dupEntry = dupWork.entry;
+        }
       }
     }
   }
@@ -397,5 +402,11 @@ void swapMatrixSlots(MatrixSlot a, MatrixSlot b, ProductionState state) {
     isSample: slot.isSample,
     notes: slot.isBreakdown && slot.notesCtrl.text.trim().isEmpty ? 'MACHINE OFF' : slot.notesCtrl.text.trim().toUpperCase(),
   );
-  return (entry: entry, errorMsg: null, conflictEntry: null, isWarningOnly: false);
+  return (
+    entry: entry,
+    errorMsg: dupMsg,
+    conflictEntry: dupEntry,
+    isWarningOnly: false,
+    allowPasswordOverride: dupEntry != null,
+  );
 }
