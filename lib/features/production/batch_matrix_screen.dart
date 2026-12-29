@@ -268,8 +268,8 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
       final ok = await showPasswordConfirmDialog(
         context,
         title: 'Duplicate Entry — Password Required',
-        message: '${res.errorMsg!}\n\nEnter password to save anyway.',
-        confirmLabel: 'Save Anyway',
+        message: '${res.errorMsg!}\n\nOld entry will NOT be replaced. Enter password to add this as a new entry.',
+        confirmLabel: 'Add New Entry',
         confirmColor: AppTheme.dangerRed,
       );
       if (!ok || !mounted) return false;
@@ -476,8 +476,8 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
         final ok = await showPasswordConfirmDialog(
           context,
           title: 'Duplicate Entry — Password Required',
-          message: '${dupDrafts.length} duplicate row(s):\n${firstConflictMsg ?? ''}\n\nEnter password to save anyway.',
-          confirmLabel: 'Save Anyway',
+          message: '${dupDrafts.length} duplicate row(s):\n${firstConflictMsg ?? ''}\n\nOld entries will NOT be replaced. Enter password to add as new entries.',
+          confirmLabel: 'Add New Entry',
           confirmColor: AppTheme.dangerRed,
         );
         if (!mounted) return;

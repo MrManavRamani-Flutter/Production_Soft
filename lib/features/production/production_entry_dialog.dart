@@ -301,8 +301,8 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
         final ok = await showPasswordConfirmDialog(
           context,
           title: 'Duplicate Entry — Password Required',
-          message: '$dupMsg\n\nEnter password to save anyway.',
-          confirmLabel: 'Save Anyway',
+          message: '$dupMsg\n\nOld entry will NOT be replaced. Enter password to add this as a new entry.',
+          confirmLabel: 'Add New Entry',
           confirmColor: AppTheme.dangerRed,
         );
         if (!ok || !mounted) return;

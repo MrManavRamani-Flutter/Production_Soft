@@ -2901,14 +2901,14 @@ void main() {
 
     // Enter wrong password -> stays blocked
     await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'WRONG');
-    await tester.tap(find.text('Save Anyway'));
+    await tester.tap(find.text('Add New Entry'));
     await tester.pumpAndSettle();
     expect(find.text('Incorrect password. Update cancelled.'), findsOneWidget);
     expect(state.entries.any((e) => e.operatorName == 'NEW_DUP_OP'), isFalse);
 
-    // Enter valid master password -> saves duplicate cleanly!
+    // Enter valid master password -> adds as NEW entry without replacing original!
     await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'OMMAVTAR36');
-    await tester.tap(find.text('Save Anyway'));
+    await tester.tap(find.text('Add New Entry'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
     await tester.pumpAndSettle();
@@ -2917,7 +2917,7 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(tester.takeException(), isNull);
     final savedDup = state.entries.where((e) => e.designNo == '1081').map((e) => '${e.khataName}|${e.machineNo}|${e.operatorName}').toList();
-    expect(savedDup, anyElement(contains('NEW_DUP_OP')));
+    expect(savedDup, containsAll(['Beads|M-01|DUP_BASE_OP', 'Beads|M-01|NEW_DUP_OP']));
   });
 }
 
