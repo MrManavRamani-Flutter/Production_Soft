@@ -13,6 +13,13 @@ abstract final class GoogleDriveConfig {
     defaultValue: '',
   );
 
+  /// Dedicated authorized Gmail account for Production Pulse Google Drive Sync.
+  /// Any other Gmail account is rejected immediately on Desktop & Mobile.
+  static const String allowedDriveEmail = 'productionpulsee@gmail.com';
+
+  static bool isAllowedEmail(String? email) =>
+      email != null && email.trim().toLowerCase() == allowedDriveEmail.toLowerCase();
+
   /// Least-privilege scope: access only files/folders created by Production Pulse.
   static const List<String> scopes = [
     'https://www.googleapis.com/auth/drive.file',

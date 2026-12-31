@@ -164,12 +164,26 @@ class GoogleDriveAuthService {
     await _writeKey(_keyLastBackupBy, by.trim());
   }
 
+  Future<void> _enforceAllowedAccount(String? email) async {
+    if (!GoogleDriveConfig.isAllowedEmail(email)) {
+      await signOut();
+      throw StateError(
+        'Only ${GoogleDriveConfig.allowedDriveEmail} is allowed for Google Drive Sync. '
+        'Selected account (${email ?? "unknown"}) was disconnected.',
+      );
+    }
+  }
+
   Future<bool> restoreSession() async {
     try {
       _connectedEmail = await _readKey(_keyConnectedEmail);
       if (isMobilePlatform) {
         final account = await _googleSignIn.signInSilently();
         if (account == null) return false;
+        if (!GoogleDriveConfig.isAllowedEmail(account.email)) {
+          await signOut();
+          return false;
+        }
         _connectedEmail = account.email;
         _activeClient ??= _DynamicBearerAuthClient(http.Client(), _mobileAuthHeaders);
         await _writeKey(_keyConnectedEmail, account.email);
@@ -199,6 +213,10 @@ class GoogleDriveAuthService {
       if (_connectedEmail == null || _connectedEmail == 'Connected Google Account') {
         await _fetchAndPersistDesktopEmail(autoClient);
       }
+      if (!GoogleDriveConfig.isAllowedEmail(_connectedEmail)) {
+        await signOut();
+        return false;
+      }
       return true;
     } catch (e) {
       debugPrint('GoogleDriveAuthService restoreSession error: $e');
@@ -212,6 +230,7 @@ class GoogleDriveAuthService {
       if (account == null) {
         throw StateError('Google sign-in cancelled.');
       }
+      await _enforceAllowedAccount(account.email);
       _connectedEmail = account.email;
       await _writeKey(_keyConnectedEmail, account.email);
       _activeClient ??= _DynamicBearerAuthClient(http.Client(), _mobileAuthHeaders);
@@ -236,11 +255,10 @@ class GoogleDriveAuthService {
       },
     );
     _activeClient = authClient;
+    await _fetchAndPersistDesktopEmail(authClient);
+    await _enforceAllowedAccount(_connectedEmail);
     await _persistDesktopCreds(authClient.credentials);
     authClient.credentialUpdates.listen((updated) => _persistDesktopCreds(updated));
-    await _fetchAndPersistDesktopEmail(authClient);
-    _connectedEmail ??= 'Connected Google Account';
-    await _writeKey(_keyConnectedEmail, _connectedEmail!);
     return authClient;
   }
 
