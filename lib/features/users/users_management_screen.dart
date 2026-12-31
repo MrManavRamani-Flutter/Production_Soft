@@ -11,8 +11,13 @@ import '../../models/user_activity_log.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
 
-/// Dedicated Desktop Users section for managing all accounts, roles, permissions,
-/// device locks, and viewing synced Mobile profile/password update history.
+/// Dedicated Desktop Users Tab Screen with separate role-wise tabs:
+/// - Owner Admin
+/// - Desktop Operator
+/// - Mobile Viewer (All Khatas)
+/// - Mobile Khata Viewer
+/// - Disabled
+/// - Activity Logs
 class UsersManagementScreen extends StatefulWidget {
   const UsersManagementScreen({super.key});
 
@@ -23,14 +28,27 @@ class UsersManagementScreen extends StatefulWidget {
 class _UsersManagementScreenState extends State<UsersManagementScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   final DateFormat _dtFmt = DateFormat('dd-MM-yyyy hh:mm a');
-  String _roleFilter = 'ALL';
-  bool _showLogs = true;
   bool _busy = false;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  List<AuthUser> _filterUsers(List<AuthUser> users, String tabKey) {
+    final query = _searchCtrl.text.trim().toLowerCase();
+    return users.where((u) {
+      if (tabKey == 'DISABLED') {
+        if (u.isActive) return false;
+      } else if (tabKey != 'ALL') {
+        if (u.normalizedRole != tabKey) return false;
+      }
+      if (query.isEmpty) return true;
+      return u.username.toLowerCase().contains(query) ||
+          u.displayName.toLowerCase().contains(query) ||
+          (u.lastUpdateSummary ?? '').toLowerCase().contains(query);
+    }).toList();
   }
 
   @override
@@ -42,196 +60,187 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
     final users = auth.users;
-
-    final query = _searchCtrl.text.trim().toLowerCase();
-    final filtered = users.where((u) {
-      if (_roleFilter == 'DISABLED' && u.isActive) return false;
-      if (_roleFilter != 'ALL' && _roleFilter != 'DISABLED' && u.normalizedRole != _roleFilter) {
-        return false;
-      }
-      if (query.isEmpty) return true;
-      return u.username.toLowerCase().contains(query) ||
-          u.displayName.toLowerCase().contains(query) ||
-          (u.lastUpdateSummary ?? '').toLowerCase().contains(query);
-    }).toList();
-
-    final activeCount = users.where((u) => u.isActive).length;
-    final disabledCount = users.length - activeCount;
-    final mobileCount = users
-        .where((u) => u.normalizedRole == UserRoles.mobileViewer || u.normalizedRole == UserRoles.mobileKhataViewer)
-        .length;
-    final updatedCount = users.where((u) => u.lastUpdateSummary != null && u.lastUpdateSummary!.isNotEmpty).length;
     final logs = sync.activityLogs;
 
-    return Scaffold(
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Icon(Icons.manage_accounts_rounded, color: accent, size: 24),
-                const Text('Users & Profile Updates', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-                const SizedBox(width: 12),
-                OutlinedButton.icon(
-                  onPressed: (_busy || !sync.isConnected) ? null : () => _syncChanges(auth, sync),
-                  icon: _busy
-                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.sync_rounded, size: 16),
-                  label: Text(sync.isConnected ? 'Sync Users & Changes' : 'Drive Not Connected'),
-                ),
-                ElevatedButton.icon(
-                  onPressed: () => _openUserDialog(context, state, auth),
-                  style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
-                  icon: const Icon(Icons.person_add_rounded, size: 16),
-                  label: const Text('Add User'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                _statCard('Total Users', '${users.length}', Icons.group_rounded, accent, border),
-                _statCard('Active', '$activeCount', Icons.verified_user_rounded, AppTheme.successGreen, border),
-                _statCard('Disabled', '$disabledCount', Icons.block_rounded, AppTheme.dangerRed, border),
-                _statCard('Mobile Viewers', '$mobileCount', Icons.phone_android_rounded, AppTheme.infoBlue, border),
-                _statCard('Profile Updates', '$updatedCount', Icons.edit_note_rounded, AppTheme.warningAmber, border),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                SizedBox(
-                  width: 240,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      hintText: 'Search username, name, update...',
-                      prefixIcon: Icon(Icons.search_rounded, size: 18),
-                      isDense: true,
-                      border: OutlineInputBorder(),
+    final admins = users.where((u) => u.normalizedRole == UserRoles.ownerAdmin).length;
+    final desktops = users.where((u) => u.normalizedRole == UserRoles.desktopOperator).length;
+    final mobileAll = users.where((u) => u.normalizedRole == UserRoles.mobileViewer).length;
+    final mobileKhata = users.where((u) => u.normalizedRole == UserRoles.mobileKhataViewer).length;
+    final disabled = users.where((u) => !u.isActive).length;
+
+    return DefaultTabController(
+      length: 7,
+      child: Scaffold(
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Icon(Icons.manage_accounts_rounded, color: accent, size: 24),
+                  const Text('Users', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                  SizedBox(
+                    width: 240,
+                    child: TextField(
+                      controller: _searchCtrl,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        hintText: 'Filter name, username, update...',
+                        prefixIcon: Icon(Icons.search_rounded, size: 18),
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
                     ),
                   ),
-                ),
-                ...[
-                  ('ALL', 'All'),
-                  (UserRoles.ownerAdmin, 'Admin'),
-                  (UserRoles.desktopOperator, 'Desktop'),
-                  (UserRoles.mobileViewer, 'Mobile All'),
-                  (UserRoles.mobileKhataViewer, 'Khata Viewer'),
-                  ('DISABLED', 'Disabled'),
-                ].map(
-                  (f) => ChoiceChip(
-                    label: Text(f.$2, style: const TextStyle(fontSize: 12)),
-                    selected: _roleFilter == f.$1,
-                    onSelected: (_) => setState(() => _roleFilter = f.$1),
+                  OutlinedButton.icon(
+                    onPressed: (_busy || !sync.isConnected) ? null : () => _syncChanges(auth, sync),
+                    icon: _busy
+                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.sync_rounded, size: 16),
+                    label: Text(sync.isConnected ? 'Sync Updates' : 'Drive Offline'),
                   ),
-                ),
-                TextButton.icon(
-                  onPressed: () => setState(() => _showLogs = !_showLogs),
-                  icon: Icon(_showLogs ? Icons.visibility_off_outlined : Icons.history_rounded, size: 16),
-                  label: Text(_showLogs ? 'Hide Change Logs' : 'Show Change Logs (${logs.length})'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final listPane = filtered.isEmpty
-                      ? const Center(child: Text('No users match the current filter.'))
-                      : ListView.builder(
-                          itemCount: filtered.length,
-                          itemBuilder: (_, i) => _buildUserCard(context, state, auth, filtered[i], border, accent),
-                        );
-                  if (!_showLogs) return listPane;
-                  final logsPane = Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: border),
-                      borderRadius: BorderRadius.circular(10),
+                  ElevatedButton.icon(
+                    onPressed: () => _openUserDialog(context, state, auth),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: AppTheme.contrastText(accent),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Recent Profile & Login Activity (${logs.length})',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                        ),
-                        const SizedBox(height: 8),
-                        Expanded(
-                          child: logs.isEmpty
-                              ? Text(
-                                  sync.isConnected
-                                      ? 'No logs yet. Click "Sync Users & Changes" to load latest Mobile updates.'
-                                      : 'Connect Google Drive in Settings → Cloud Sync to see Mobile profile updates.',
-                                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs)),
-                                )
-                              : ListView.builder(
-                                  itemCount: logs.length,
-                                  itemBuilder: (_, i) => _buildLogRow(context, logs[i], border, accent),
-                                ),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (constraints.maxWidth < 860) {
-                    return Column(
-                      children: [
-                        Expanded(flex: 3, child: listPane),
-                        const SizedBox(height: 10),
-                        Expanded(flex: 2, child: logsPane),
-                      ],
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(flex: 3, child: listPane),
-                      const SizedBox(width: 12),
-                      Expanded(flex: 2, child: logsPane),
-                    ],
-                  );
-                },
+                    icon: const Icon(Icons.person_add_rounded, size: 16),
+                    label: const Text('Add User'),
+                  ),
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 10),
+              TabBar(
+                isScrollable: true,
+                indicatorColor: accent,
+                tabs: [
+                  Tab(text: 'All (${users.length})'),
+                  Tab(text: 'Owner Admin ($admins)'),
+                  Tab(text: 'Desktop Operator ($desktops)'),
+                  Tab(text: 'Mobile All ($mobileAll)'),
+                  Tab(text: 'Khata Viewer ($mobileKhata)'),
+                  Tab(text: 'Disabled ($disabled)'),
+                  Tab(text: 'Activity Logs (${logs.length})'),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    _buildUserList(context, state, auth, _filterUsers(users, 'ALL'), border, accent, groupByRole: true),
+                    _buildUserList(context, state, auth, _filterUsers(users, UserRoles.ownerAdmin), border, accent),
+                    _buildUserList(context, state, auth, _filterUsers(users, UserRoles.desktopOperator), border, accent),
+                    _buildUserList(context, state, auth, _filterUsers(users, UserRoles.mobileViewer), border, accent),
+                    _buildUserList(context, state, auth, _filterUsers(users, UserRoles.mobileKhataViewer), border, accent),
+                    _buildUserList(context, state, auth, _filterUsers(users, 'DISABLED'), border, accent),
+                    _buildLogsTab(context, sync, logs, border, accent),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _statCard(String label, String value, IconData icon, Color color, Color border) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        border: Border.all(color: border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: color, size: 18),
-          const SizedBox(width: 8),
-          Column(
+  Widget _buildUserList(
+    BuildContext context,
+    ProductionState state,
+    AuthProvider auth,
+    List<AuthUser> list,
+    Color border,
+    Color accent, {
+    bool groupByRole = false,
+  }) {
+    if (list.isEmpty) {
+      return const Center(child: Text('No users found in this tab.'));
+    }
+    if (!groupByRole) {
+      return ListView.builder(
+        itemCount: list.length,
+        itemBuilder: (_, i) => _buildUserCard(context, state, auth, list[i], border, accent),
+      );
+    }
+
+    final children = <Widget>[];
+    for (final role in UserRoles.all) {
+      final group = list.where((u) => u.normalizedRole == role).toList();
+      if (group.isEmpty) continue;
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 6),
+          child: Text(
+            '${UserRoles.label(role)} (${group.length})',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: accent),
+          ),
+        ),
+      );
+      for (final u in group) {
+        children.add(_buildUserCard(context, state, auth, u, border, accent));
+      }
+    }
+    return ListView(children: children);
+  }
+
+  Widget _buildLogsTab(
+    BuildContext context,
+    DriveSyncManager sync,
+    List<UserActivityLog> logs,
+    Color border,
+    Color accent,
+  ) {
+    final prefs = context.read<ProductionState>().prefs;
+    if (logs.isEmpty) {
+      return Center(
+        child: Text(
+          sync.isConnected
+              ? 'No logs yet. Click "Sync Updates" to fetch Mobile activity.'
+              : 'Connect Google Drive in Settings → Drive Sync to view activity logs.',
+          style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary(context, prefs)),
+        ),
+      );
+    }
+    return ListView.builder(
+      itemCount: logs.length,
+      itemBuilder: (_, i) {
+        final l = logs[i];
+        final isProfileChange = l.eventType == ActivityEventTypes.profileUpdated ||
+            l.eventType == ActivityEventTypes.passwordChanged;
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: isProfileChange ? AppTheme.warningAmber.withValues(alpha: 0.12) : null,
+            border: Border.all(color: isProfileChange ? AppTheme.warningAmber : border),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(value, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-              Text(label, style: const TextStyle(fontSize: 11)),
+              Text(
+                '${l.username} • ${l.eventType}',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12.5,
+                  color: isProfileChange ? AppTheme.warningAmber : accent,
+                ),
+              ),
+              if (l.details.isNotEmpty)
+                Text(l.details, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              Text(
+                '${l.platform.toUpperCase()} • ${l.deviceName} • ${_dtFmt.format(l.lastActiveAt)}',
+                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, prefs)),
+              ),
             ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -264,38 +273,38 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
               Icon(
                 u.isActive ? Icons.verified_user_rounded : Icons.block_rounded,
                 color: u.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
-                size: 20,
+                size: 19,
               ),
-              Text('${u.username} (${u.displayName})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              Text('${u.displayName} (@${u.username})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
               _badge(UserRoles.label(u.role), accent),
               if (u.canViewUsers) _badge('Can View Users', AppTheme.infoBlue),
               if (!u.isActive) _badge('Disabled', AppTheme.dangerRed),
-              if (u.boundDeviceId != null) _badge('Locked: ${u.deviceName ?? u.boundDeviceId}', AppTheme.warningAmber),
+              if (u.boundDeviceId != null) _badge('Device: ${u.deviceName ?? u.boundDeviceId}', AppTheme.warningAmber),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           Text(
-            '${u.isMobileKhataScoped ? 'Allowed Khatas: ${u.allowedKhatas.isEmpty ? "None" : u.allowedKhatas.join(", ")}  •  ' : ''}'
+            '${u.isMobileKhataScoped ? 'Khatas: ${u.allowedKhatas.isEmpty ? "None" : u.allowedKhatas.join(", ")}  •  ' : ''}'
             'Last Login: ${u.lastLogin != null ? _dtFmt.format(u.lastLogin!) : "Never"}'
-            '${u.lastActiveAt != null ? '  •  Last Active: ${_dtFmt.format(u.lastActiveAt!)}' : ''}',
+            '${u.lastActiveAt != null ? '  •  Active: ${_dtFmt.format(u.lastActiveAt!)}' : ''}',
             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, state.prefs)),
           ),
           if (hasUpdate) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 5),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
                 color: AppTheme.warningAmber.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                'Last Update: ${u.lastUpdateSummary!}${u.updatedAt != null ? '  (${_dtFmt.format(u.updatedAt!)})' : ''}',
+                'Last Update: ${u.lastUpdateSummary!}${u.updatedAt != null ? ' (${_dtFmt.format(u.updatedAt!)})' : ''}',
                 style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
               ),
             ),
           ],
           if (!isOwner) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             Wrap(
               spacing: 6,
               children: [
@@ -306,7 +315,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                     if (context.mounted) {
                       AppSnackBar.showInfo(
                         context,
-                        message: '${u.username} ${wasActive ? 'disabled' : 'enabled'}. Upload backup to sync Mobile.',
+                        message: '${u.username} ${wasActive ? 'disabled' : 'enabled'}. Backup to sync Mobile.',
                       );
                     }
                   },
@@ -346,39 +355,6 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
               ],
             ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLogRow(BuildContext context, UserActivityLog l, Color border, Color accent) {
-    final isProfileChange = l.eventType == ActivityEventTypes.profileUpdated ||
-        l.eventType == ActivityEventTypes.passwordChanged;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: isProfileChange ? AppTheme.warningAmber.withValues(alpha: 0.12) : null,
-        border: Border.all(color: isProfileChange ? AppTheme.warningAmber : border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${l.username} • ${l.eventType}',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 12,
-              color: isProfileChange ? AppTheme.warningAmber : accent,
-            ),
-          ),
-          if (l.details.isNotEmpty)
-            Text(l.details, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-          Text(
-            '${l.platform.toUpperCase()} • ${l.deviceName} • ${_dtFmt.format(l.lastActiveAt)}',
-            style: const TextStyle(fontSize: 10.5),
-          ),
         ],
       ),
     );
@@ -451,7 +427,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
                     initialValue: role,
-                    decoration: const InputDecoration(labelText: 'Role', isDense: true),
+                    decoration: const InputDecoration(labelText: 'Data Access Scope', isDense: true),
                     items: UserRoles.all
                         .map((r) => DropdownMenuItem(value: r, child: Text(UserRoles.label(r))))
                         .toList(),
@@ -459,7 +435,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                   ),
                   if (role == UserRoles.mobileKhataViewer) ...[
                     const SizedBox(height: 10),
-                    const Text('Allowed Khatas:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    const Text('Allowed Khatas (DB fetches only these):', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                     const SizedBox(height: 4),
                     Wrap(
                       spacing: 6,
@@ -487,7 +463,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                     value: canViewUsers,
                     onChanged: (v) => setDlg(() => canViewUsers = v),
                     title: const Text('Allow viewing Users list on Mobile', style: TextStyle(fontSize: 13)),
-                    subtitle: const Text('Owner Admin and Desktop Operator always have access.', style: TextStyle(fontSize: 11)),
+                    subtitle: const Text('Role labels stay hidden from Mobile users.', style: TextStyle(fontSize: 11)),
                   ),
                   if (err != null) ...[
                     const SizedBox(height: 8),
@@ -522,7 +498,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                       changes.add('Name: "${existing.displayName}" → "${nameCtrl.text.trim()}"');
                     }
                     if (existing.normalizedRole != role) {
-                      changes.add('Role: ${UserRoles.label(role)}');
+                      changes.add('Access updated');
                     }
                     if (newPass.isNotEmpty) {
                       changes.add('Password reset by Admin');
@@ -555,4 +531,3 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
     passCtrl.dispose();
   }
 }
-

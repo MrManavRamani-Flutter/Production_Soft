@@ -251,6 +251,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                 onChanged: (v) async {
                   setState(() => _autoBackup12h = v);
                   await sync.authService.setAutoBackupEnabled(v);
+                  if (v) await sync.setSkipAutoRestore(false);
                   if (context.mounted) {
                     AppSnackBar.showInfo(
                       context,
@@ -336,11 +337,12 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                             confirmColor: AppTheme.dangerRed,
                           );
                           if (!authed) return;
+                          await sync.setSkipAutoRestore(true);
                           await state.clearLocalData();
                           if (context.mounted) {
                             AppSnackBar.showSuccess(
                               context,
-                              message: 'Local app data cleared. Google Drive backups are untouched.',
+                              message: 'Local app data cleared. Auto-backup/restore paused until you restore manually.',
                             );
                           }
                         }),
@@ -746,6 +748,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
     if (action == null || !context.mounted) return;
     if (action == 'backup') {
       await _run(() async {
+        await sync.setSkipAutoRestore(false);
         await sync.uploadDesktopBackup(
           state: state,
           auth: auth,
@@ -758,6 +761,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
       });
     } else if (action == 'smart') {
       await _run(() async {
+        await sync.setSkipAutoRestore(false);
         await sync.uploadDesktopBackup(
           state: state,
           auth: auth,

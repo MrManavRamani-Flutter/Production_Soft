@@ -38,6 +38,7 @@ class GoogleDriveAuthService {
   static const String _keyAutoBackupEnabled = 'pp_gdrive_auto_sync_12h_v1';
   static const String _keyPendingUserBackup = 'pp_pending_user_backup_v1';
   static const String _keyPendingLogs = 'pp_pending_activity_logs_v1';
+  static const String _keySkipAutoRestore = 'pp_skip_auto_restore_v1';
 
   final FlutterSecureStorage _storage;
   final GoogleSignIn _googleSignIn;
@@ -145,6 +146,23 @@ class GoogleDriveAuthService {
       await _storage.write(key: _keyPendingLogs, value: jsonEncode(logs));
     } catch (e) {
       debugPrint('SecureStorage pendingLogs write error: $e');
+    }
+  }
+
+  Future<bool> getSkipAutoRestore() async {
+    try {
+      final v = await _storage.read(key: _keySkipAutoRestore);
+      return v == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setSkipAutoRestore(bool skip) async {
+    try {
+      await _storage.write(key: _keySkipAutoRestore, value: skip ? 'true' : 'false');
+    } catch (e) {
+      debugPrint('SecureStorage skipAutoRestore write error: $e');
     }
   }
 

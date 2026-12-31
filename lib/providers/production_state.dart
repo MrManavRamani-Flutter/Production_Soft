@@ -112,11 +112,28 @@ class ProductionState extends ChangeNotifier {
     notifyListeners();
   }
 
+  List<String>? _allowedKhataScope;
+
+  /// Restricts SQLite fetches to only the specified Khatas (null = all Khatas).
+  /// Used on Mobile so a Khata-scoped user never loads unauthorized rows from DB.
+  Future<void> setAllowedKhataScope(List<String>? allowedKhatas) async {
+    final next = allowedKhatas?.map((k) => k.trim()).where((k) => k.isNotEmpty).toList();
+    if (_allowedKhataScope == null && next == null) return;
+    if (_allowedKhataScope != null &&
+        next != null &&
+        _allowedKhataScope!.length == next.length &&
+        _allowedKhataScope!.toSet().containsAll(next)) {
+      return;
+    }
+    _allowedKhataScope = next;
+    await reloadAll();
+  }
+
   Future<void> reloadAll() async {
-    _khatas = await _db.getKhatas();
-    _machines = await _db.getMachines();
+    _khatas = await _db.getKhatas(allowedKhatas: _allowedKhataScope);
+    _machines = await _db.getMachines(allowedKhatas: _allowedKhataScope);
     _operators = await _db.getOperators();
-    _entries = await _db.getProductionEntries();
+    _entries = await _db.getProductionEntries(allowedKhatas: _allowedKhataScope);
     _trash = await _db.getTrashItems();
     _prefs = await _db.getPreferences();
     _rebuildIndexes();

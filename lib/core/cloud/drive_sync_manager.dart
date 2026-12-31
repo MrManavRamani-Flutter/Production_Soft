@@ -56,6 +56,7 @@ class DriveSyncManager extends ChangeNotifier {
   bool _syncing = false;
   bool _isOffline = false;
   bool _hasPendingUserBackup = false;
+  bool _skipAutoRestore = false;
   int _pendingLogsCount = 0;
   String? _lastError;
   DateTime? _lastSyncAt;
@@ -68,6 +69,7 @@ class DriveSyncManager extends ChangeNotifier {
   bool get isSyncing => _syncing;
   bool get isOffline => _isOffline;
   bool get hasPendingUserBackup => _hasPendingUserBackup;
+  bool get skipAutoRestore => _skipAutoRestore;
   int get pendingLogsCount => _pendingLogsCount;
   String? get lastError => _lastError;
   DateTime? get lastSyncAt => _lastSyncAt;
@@ -167,8 +169,17 @@ class DriveSyncManager extends ChangeNotifier {
     return allDone;
   }
 
+  /// Blocks automatic restore/auto-backup after a manual Clear Local Data until
+  /// the user explicitly triggers Restore or re-enables Auto Backup & Sync.
+  Future<void> setSkipAutoRestore(bool skip) async {
+    _skipAutoRestore = skip;
+    await authService.setSkipAutoRestore(skip);
+    notifyListeners();
+  }
+
   Future<bool> init() async {
     _hasPendingUserBackup = await authService.getPendingUserBackup();
+    _skipAutoRestore = await authService.getSkipAutoRestore();
     _pendingLogsCount = (await authService.getPendingActivityLogs()).length;
     await checkOnline();
     final ok = await authService.restoreSession();
@@ -367,6 +378,10 @@ class DriveSyncManager extends ChangeNotifier {
       await state.restoreBackupJson(backupJson, merge: false, allowWhenReadOnly: true);
       if (_remoteMeta != null && _remoteMeta!.updatedAt.isNotEmpty) {
         await authService.setLastRestoredMetaUpdatedAt(_remoteMeta!.updatedAt);
+      }
+      if (_skipAutoRestore) {
+        _skipAutoRestore = false;
+        await authService.setSkipAutoRestore(false);
       }
       _lastSyncAt = DateTime.now();
       return true;

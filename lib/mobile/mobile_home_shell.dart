@@ -82,6 +82,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
     if (!online || !sync.isConnected) return;
     // Always push pending Mobile profile/password updates BEFORE pulling remote backup
     await sync.flushPendingMobileBackup(auth);
+    if (sync.skipAutoRestore) return;
     final restored = await sync.pullLatestFromDrive(
       state: state,
       auth: auth,
@@ -106,14 +107,17 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
       final online = await sync.checkOnline();
       if (online) {
         await sync.flushPendingMobileBackup(auth);
-        await sync.pullLatestFromDrive(
-          state: state,
-          auth: auth,
-          onlyIfNewer: state.entries.isNotEmpty,
-        );
+        if (!sync.skipAutoRestore) {
+          await sync.pullLatestFromDrive(
+            state: state,
+            auth: auth,
+            onlyIfNewer: state.entries.isNotEmpty,
+          );
+        }
       }
       if (mounted) {
         setState(() {
+          _clearedNotice = sync.skipAutoRestore;
           _needsLogin = true;
           _booting = false;
         });
@@ -122,6 +126,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
     }
     if (mounted) {
       setState(() {
+        _clearedNotice = sync.skipAutoRestore;
         _needsLogin = false;
         _booting = false;
       });
@@ -228,7 +233,15 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (_needsLogin || (sync.isConnected && !auth.isAuthenticated)) {
-      return MobileLoginScreen(onLoggedIn: () => setState(() => _needsLogin = false));
+      return MobileLoginScreen(onLoggedIn: () async {
+        final loggedUser = auth.currentUser;
+        await state.setAllowedKhataScope(
+          loggedUser != null && loggedUser.isMobileKhataScoped
+              ? loggedUser.allowedKhatas
+              : null,
+        );
+        if (mounted) setState(() => _needsLogin = false);
+      });
     }
 
     final user = auth.currentUser;
@@ -330,11 +343,11 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                           ],
                         ),
                       ),
-                    if (_clearedNotice)
+                    if (_clearedNotice || sync.skipAutoRestore)
                       Padding(
                         padding: EdgeInsets.only(top: (sync.isOffline || sync.hasPendingUserBackup) ? 4 : 0),
                         child: const Text(
-                          'Local data cleared — Pull down to refresh and restore from Google Drive.',
+                          'Local data cleared — Auto-restore is paused. Pull down to refresh when you want to restore from Google Drive.',
                           style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                         ),
                       ),

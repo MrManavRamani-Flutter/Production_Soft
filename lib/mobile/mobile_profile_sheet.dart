@@ -206,17 +206,19 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
   Future<void> _clearLocalData() async {
     final state = context.read<ProductionState>();
     final auth = context.read<AuthProvider>();
+    final sync = context.read<DriveSyncManager>();
     final ok = await showConfirmDialog(
       context,
       title: 'Clear Local App Data?',
       message:
-          'This removes only the local data stored on this phone. Google Drive backups and user accounts will NOT be changed or deleted.',
+          'This removes only the local data stored on this phone. Auto-restore will stay paused until you manually restore from Google Drive. Google Drive backups are NOT changed or deleted.',
       confirmLabel: 'Clear Data',
       confirmColor: AppTheme.dangerRed,
     );
     if (!ok || !mounted) return;
     setState(() => _busy = true);
     try {
+      await sync.setSkipAutoRestore(true);
       await state.clearLocalData();
       await auth.logout();
       if (!mounted) return;
@@ -224,7 +226,7 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
       widget.onDataCleared();
       AppSnackBar.showSuccess(
         context,
-        message: 'Local app data cleared. Google Drive is untouched.',
+        message: 'Local app data cleared. Auto-restore is paused until you restore manually.',
       );
     } catch (e) {
       if (mounted) {
@@ -271,11 +273,11 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        user.username,
+                        user.displayName,
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                       ),
                       Text(
-                        UserRoles.label(user.role),
+                        '@${user.username}',
                         style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs)),
                       ),
                     ],
@@ -457,11 +459,11 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${u.username} (${u.displayName})',
+                                    '${u.displayName} (@${u.username})',
                                     style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
                                   ),
                                   Text(
-                                    UserRoles.label(u.role),
+                                    u.isActive ? 'Active' : 'Disabled',
                                     style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, prefs)),
                                   ),
                                 ],

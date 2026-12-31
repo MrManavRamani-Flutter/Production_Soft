@@ -118,7 +118,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       onTick: () async {
         if (!mounted) return;
         final sync = context.read<DriveSyncManager>();
-        if (!sync.isConnected) return;
+        if (!sync.isConnected || sync.skipAutoRestore) return;
         final autoOn = await sync.authService.getAutoBackupEnabled();
         if (!autoOn || !mounted) return;
         await sync.uploadDesktopBackup(

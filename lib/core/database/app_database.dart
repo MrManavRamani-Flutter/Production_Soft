@@ -400,8 +400,20 @@ class AppDatabase {
   }
 
   // --- Khatas ---
-  Future<List<KhataAccount>> getKhatas() async {
+  Future<List<KhataAccount>> getKhatas({List<String>? allowedKhatas}) async {
     final db = await database;
+    if (allowedKhatas != null) {
+      final norm = allowedKhatas.map((k) => k.trim().toLowerCase()).where((k) => k.isNotEmpty).toList();
+      if (norm.isEmpty) return const [];
+      final placeholders = List.filled(norm.length, '?').join(', ');
+      final rows = await db.query(
+        DbTables.khatas,
+        where: 'LOWER(${KhataCols.name}) IN ($placeholders)',
+        whereArgs: norm,
+        orderBy: '${KhataCols.displayOrder} ASC, ${KhataCols.name} ASC',
+      );
+      return rows.map(KhataAccount.fromMap).toList();
+    }
     final rows = await db.query(
       DbTables.khatas,
       orderBy: '${KhataCols.displayOrder} ASC, ${KhataCols.name} ASC',
@@ -543,8 +555,20 @@ class AppDatabase {
   }
 
   // --- Machines ---
-  Future<List<MachineUnit>> getMachines() async {
+  Future<List<MachineUnit>> getMachines({List<String>? allowedKhatas}) async {
     final db = await database;
+    if (allowedKhatas != null) {
+      final norm = allowedKhatas.map((k) => k.trim().toLowerCase()).where((k) => k.isNotEmpty).toList();
+      if (norm.isEmpty) return const [];
+      final placeholders = List.filled(norm.length, '?').join(', ');
+      final rows = await db.query(
+        DbTables.machines,
+        where: 'LOWER(${MachineCols.khataName}) IN ($placeholders)',
+        whereArgs: norm,
+        orderBy: '${MachineCols.khataName} ASC, ${MachineCols.machineNo} ASC',
+      );
+      return rows.map(MachineUnit.fromMap).toList();
+    }
     final rows = await db.query(
       DbTables.machines,
       orderBy: '${MachineCols.khataName} ASC, ${MachineCols.machineNo} ASC',
@@ -736,8 +760,20 @@ class AppDatabase {
   }
 
   // --- Production Entries ---
-  Future<List<ProductionEntry>> getProductionEntries() async {
+  Future<List<ProductionEntry>> getProductionEntries({List<String>? allowedKhatas}) async {
     final db = await database;
+    if (allowedKhatas != null) {
+      final norm = allowedKhatas.map((k) => k.trim().toLowerCase()).where((k) => k.isNotEmpty).toList();
+      if (norm.isEmpty) return const [];
+      final placeholders = List.filled(norm.length, '?').join(', ');
+      final rows = await db.query(
+        DbTables.production,
+        where: 'LOWER(${ProductionCols.khataName}) IN ($placeholders)',
+        whereArgs: norm,
+        orderBy: '${ProductionCols.date} DESC, ${ProductionCols.khataName} ASC, ${ProductionCols.machineNo} ASC, ${ProductionCols.id} DESC',
+      );
+      return rows.map(ProductionEntry.fromMap).toList();
+    }
     final rows = await db.query(
       DbTables.production,
       orderBy: '${ProductionCols.date} DESC, ${ProductionCols.khataName} ASC, ${ProductionCols.machineNo} ASC, ${ProductionCols.id} DESC',

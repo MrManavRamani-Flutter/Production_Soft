@@ -328,9 +328,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.textContaining('Registered Users'), findsNothing);
+    expect(find.textContaining('Mobile Viewer'), findsNothing);
     expect(find.text('Clear Local Data'), findsOneWidget);
 
-    // Now grant permission and verify Registered Users appears cleanly
+    // Now grant permission and verify Registered Users appears cleanly (still NO role labels shown)
     await tester.runAsync(() async {
       final v = auth.users.firstWhere((u) => u.username == 'VIEWER_NO_LIST');
       await auth.updateUser(v.copyWith(canViewUsers: true));
@@ -338,8 +339,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.textContaining('Registered Users'), findsOneWidget);
+    expect(find.textContaining('Owner Admin'), findsNothing);
+    expect(find.textContaining('Mobile Viewer'), findsNothing);
 
     await tester.runAsync(() => AppDatabase.instance.closeForTest());
+  });
+
+  test('ProductionState.setAllowedKhataScope filters SQLite fetches strictly by authorized Khatas', () async {
+    AppDatabase.instance.configureTestPath(inMemoryDatabasePath);
+    await AppDatabase.instance.closeForTest();
+
+    final state = ProductionState();
+    await state.initialize();
+    await state.clearLocalData();
+    final today = DateTime(2026, 12, 31);
+    await state.saveEntry(ProductionEntry(
+      date: today,
+      createdAt: today,
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: 'Day',
+      operatorName: 'OP1',
+      totalStitch: 100000,
+    ));
+    await state.saveEntry(ProductionEntry(
+      date: today,
+      createdAt: today,
+      khataName: '400',
+      machineNo: 'M-02',
+      shift: 'Day',
+      operatorName: 'OP2',
+      totalStitch: 200000,
+    ));
+    expect(state.entries.length, 2);
+
+    await state.setAllowedKhataScope(const ['Beads']);
+    expect(state.entries.length, 1);
+    expect(state.entries.first.khataName, 'Beads');
+
+    await state.setAllowedKhataScope(const []);
+    expect(state.entries, isEmpty);
+
+    await state.setAllowedKhataScope(null);
+    expect(state.entries.length, 2);
+
+    await AppDatabase.instance.closeForTest();
   });
 }
 
