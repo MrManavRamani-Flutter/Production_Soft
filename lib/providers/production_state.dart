@@ -515,6 +515,7 @@ class ProductionState extends ChangeNotifier {
   }
 
   Future<void> saveEntry(ProductionEntry draft) => _serializedWrite(() async {
+        _assertWritable();
         final calc = CalculationEngine.calculate(
           totalStitch: draft.totalStitch,
           rate: draft.rate,
@@ -536,6 +537,7 @@ class ProductionState extends ChangeNotifier {
 
   /// Saves multiple entries in one database transaction and triggers a single [reloadAll].
   Future<void> saveEntriesBatch(List<ProductionEntry> drafts) => _serializedWrite(() async {
+        _assertWritable();
         if (drafts.isEmpty) return;
         final computedList = <ProductionEntry>[
           for (final draft in drafts)
@@ -562,32 +564,51 @@ class ProductionState extends ChangeNotifier {
       });
 
   Future<void> deleteEntry(ProductionEntry entry) => _serializedWrite(() async {
+        _assertWritable();
         await _db.deleteProductionEntry(entry);
         await reloadAll();
       });
 
   Future<void> restoreFromTrash(int trashId) => _serializedWrite(() async {
+        _assertWritable();
         await _db.restoreTrashItem(trashId);
         await reloadAll();
       });
 
   Future<void> deleteTrashItem(int trashId) => _serializedWrite(() async {
+        _assertWritable();
         await _db.deleteTrashItem(trashId);
         await reloadAll();
       });
 
   Future<int> restoreAllFromTrash() async {
+    _assertWritable();
     final count = await _db.restoreAllTrashItems();
     await reloadAll();
     return count;
   }
 
   Future<void> emptyTrash() async {
+    _assertWritable();
     await _db.emptyTrash();
     await reloadAll();
   }
 
+  bool get isReadOnlyMode => _db.isReadOnlyMode;
+
+  void setReadOnlyMode(bool readOnly) {
+    _db.isReadOnlyMode = readOnly;
+    notifyListeners();
+  }
+
+  void _assertWritable() {
+    if (_db.isReadOnlyMode) {
+      throw StateError('Mobile Viewer is Read-Only. Edit data on Desktop Master.');
+    }
+  }
+
   Future<void> saveKhata(KhataAccount k) async {
+    _assertWritable();
     await _db.saveKhata(k);
     await reloadAll();
   }
@@ -598,6 +619,7 @@ class ProductionState extends ChangeNotifier {
     bool deleteProductionEntries = false,
   }) =>
       _serializedWrite(() async {
+        _assertWritable();
         final removed = await _db.deleteKhata(
           id,
           deleteMachines: deleteMachines,
@@ -608,22 +630,26 @@ class ProductionState extends ChangeNotifier {
       });
 
   Future<void> saveMachine(MachineUnit m) async {
+    _assertWritable();
     await _db.saveMachine(m);
     await reloadAll();
   }
 
   Future<int> deleteMachine(int id, {bool deleteProductionEntries = false}) => _serializedWrite(() async {
+        _assertWritable();
         final removed = await _db.deleteMachine(id, deleteProductionEntries: deleteProductionEntries);
         await reloadAll();
         return removed;
       });
 
   Future<void> saveOperator(OperatorProfile o) async {
+    _assertWritable();
     await _db.saveOperator(o);
     await reloadAll();
   }
 
   Future<int> deleteOperator(int id, {bool deleteProductionEntries = false}) => _serializedWrite(() async {
+        _assertWritable();
         final removed = await _db.deleteOperator(id, deleteProductionEntries: deleteProductionEntries);
         await reloadAll();
         return removed;
@@ -640,9 +666,22 @@ class ProductionState extends ChangeNotifier {
     await _db.savePreferences(next);
   }
 
-  Future<void> restoreBackupJson(String json, {required bool merge}) async {
-    await _backupService.restoreFromJson(json, merge: merge);
-    await reloadAll();
+  Future<void> restoreBackupJson(
+    String json, {
+    required bool merge,
+    bool allowWhenReadOnly = false,
+  }) async {
+    final prev = _db.isReadOnlyMode;
+    if (allowWhenReadOnly && prev) {
+      _db.isReadOnlyMode = false;
+    }
+    try {
+      _assertWritable();
+      await _backupService.restoreFromJson(json, merge: merge);
+      await reloadAll();
+    } finally {
+      _db.isReadOnlyMode = prev;
+    }
   }
 }
 

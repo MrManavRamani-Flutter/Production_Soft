@@ -1,8 +1,12 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import 'core/cloud/auto_backup_scheduler.dart';
+import 'core/cloud/drive_sync_manager.dart';
 import 'core/constants/app_strings.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/hotkey_catalog.dart';
@@ -17,6 +21,7 @@ import 'features/rankings/rankings_screen.dart';
 import 'features/settings/hotkey_settings_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/splash/splash_screen.dart';
+import 'mobile/mobile_home_shell.dart';
 import 'models/app_preferences.dart';
 import 'providers/auth_provider.dart';
 import 'providers/production_state.dart';
@@ -28,6 +33,7 @@ void main() {
       providers: [
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => ProductionState()),
+        ChangeNotifierProvider(create: (_) => DriveSyncManager()),
       ],
       child: const ProductionPulseApp(),
     ),
@@ -63,13 +69,15 @@ class _ProductionPulseAppState extends State<ProductionPulseApp> {
       ),
       home: !_booted
           ? SplashScreen(onReady: () => setState(() => _booted = true))
-          : auth.isLoading
-              ? const Scaffold(
-                  body: Center(child: CircularProgressIndicator()),
-                )
-              : !auth.isAuthenticated
-                  ? const LoginScreen()
-                  : const MainShell(),
+          : (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+              ? const MobileHomeShell()
+              : auth.isLoading
+                  ? const Scaffold(
+                      body: Center(child: CircularProgressIndicator()),
+                    )
+                  : !auth.isAuthenticated
+                      ? const LoginScreen()
+                      : const MainShell(),
     );
   }
 }
@@ -84,6 +92,7 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   int _index = 0;
   final Set<int> _visitedTabs = {0};
+  AutoBackupScheduler? _autoBackup;
 
   static const List<Widget> _pages = [
     ProductionSheetScreen(),
@@ -99,10 +108,24 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _autoBackup = AutoBackupScheduler(
+      onTick: () async {
+        if (!mounted) return;
+        final sync = context.read<DriveSyncManager>();
+        if (!sync.isConnected) return;
+        await sync.uploadDesktopBackup(
+          state: context.read<ProductionState>(),
+          auth: context.read<AuthProvider>(),
+          mergeRemoteFirst: false,
+          includeArchives: true,
+        );
+      },
+    )..start();
   }
 
   @override
   void dispose() {
+    _autoBackup?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

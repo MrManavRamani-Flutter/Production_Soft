@@ -19,6 +19,7 @@ class AuthProvider extends ChangeNotifier {
   int _sessionTimeoutMinutes = 5;
   bool _isLoading = true;
   DateTime? _lastPausedAt;
+  String? _lastLoginError;
 
   AuthProvider({AppDatabase? db}) : _db = db ?? AppDatabase.instance {
     initialize();
@@ -29,6 +30,7 @@ class AuthProvider extends ChangeNotifier {
   AuthUser? get currentUser => _currentUser;
   List<AuthUser> get users => List.unmodifiable(_users);
   int get sessionTimeoutMinutes => _sessionTimeoutMinutes;
+  String? get lastLoginError => _lastLoginError;
 
   String get masterPassword {
     final master = _users.firstWhere(
@@ -151,25 +153,49 @@ class AuthProvider extends ChangeNotifier {
     String username,
     String password, {
     bool rememberMe = true,
+    String? deviceId,
+    String? deviceName,
   }) async {
+    _lastLoginError = null;
     final cleanUser = username.trim().toUpperCase();
     final cleanPass = password.trim();
 
-    final matched = _users.where(
-      (u) =>
-          u.username.trim().toUpperCase() == cleanUser &&
-          PasswordHasher.verify(cleanPass, u.password) &&
-          u.isActive,
-    );
-
-    if (matched.isEmpty) return false;
-
-    final user = matched.first.copyWith(lastLogin: DateTime.now());
-    final idx = _users.indexWhere((u) => u.id == user.id);
-    if (idx != -1) {
-      _users[idx] = user;
-      await _saveUsers();
+    final idx = _users.indexWhere((u) => u.username.trim().toUpperCase() == cleanUser);
+    if (idx == -1) {
+      _lastLoginError = 'User not found.';
+      return false;
     }
+    final candidate = _users[idx];
+    if (!candidate.isActive) {
+      _lastLoginError = 'Account disabled by Admin.';
+      return false;
+    }
+    if (!PasswordHasher.verify(cleanPass, candidate.password)) {
+      _lastLoginError = 'Incorrect password.';
+      return false;
+    }
+    if (deviceId != null && deviceId.trim().isNotEmpty) {
+      final cleanDev = deviceId.trim();
+      final bound = candidate.boundDeviceId?.trim();
+      if (bound != null && bound.isNotEmpty && bound != cleanDev) {
+        _lastLoginError = 'This account is locked to another device.';
+        return false;
+      }
+    }
+
+    final now = DateTime.now();
+    final user = candidate.copyWith(
+      lastLogin: now,
+      lastActiveAt: now,
+      boundDeviceId: (deviceId != null && deviceId.trim().isNotEmpty && (candidate.boundDeviceId == null || candidate.boundDeviceId!.isEmpty))
+          ? deviceId.trim()
+          : candidate.boundDeviceId,
+      deviceName: (deviceName != null && deviceName.trim().isNotEmpty)
+          ? deviceName.trim()
+          : candidate.deviceName,
+    );
+    _users[idx] = user;
+    await _saveUsers();
 
     _currentUser = user;
     if (rememberMe) {
@@ -177,6 +203,133 @@ class AuthProvider extends ChangeNotifier {
     }
     notifyListeners();
     return true;
+  }
+
+  /// Adds a new user (case-insensitive duplicate username guard).
+  Future<void> addUser({
+    required String username,
+    required String password,
+    required String displayName,
+    required String role,
+    List<String> allowedKhatas = const [],
+    bool isActive = true,
+  }) async {
+    final cleanUser = username.trim().toUpperCase();
+    if (cleanUser.isEmpty) throw StateError('Username cannot be empty.');
+    if (password.trim().length < 4) throw StateError('Password must be at least 4 characters.');
+    if (_users.any((u) => u.username.trim().toUpperCase() == cleanUser)) {
+      throw StateError('Username "$cleanUser" already exists.');
+    }
+    final user = AuthUser(
+      id: 'user_${DateTime.now().microsecondsSinceEpoch}',
+      username: cleanUser,
+      password: PasswordHasher.hash(password.trim()),
+      displayName: displayName.trim().isEmpty ? cleanUser : displayName.trim(),
+      role: UserRoles.normalize(role),
+      allowedKhatas: allowedKhatas,
+      isActive: isActive,
+      createdAt: DateTime.now(),
+    );
+    _users = [..._users, user];
+    await _saveUsers();
+    notifyListeners();
+  }
+
+  Future<void> updateUser(AuthUser updated, {String? newPlainPassword}) async {
+    final idx = _users.indexWhere((u) => u.id == updated.id);
+    if (idx == -1) return;
+    final cleanUser = updated.username.trim().toUpperCase();
+    if (_users.any((u) => u.id != updated.id && u.username.trim().toUpperCase() == cleanUser)) {
+      throw StateError('Username "$cleanUser" already exists.');
+    }
+    final next = updated.copyWith(
+      username: cleanUser,
+      role: UserRoles.normalize(updated.role),
+      password: (newPlainPassword != null && newPlainPassword.trim().length >= 4)
+          ? PasswordHasher.hash(newPlainPassword.trim())
+          : _users[idx].password,
+    );
+    _users[idx] = next;
+    if (_currentUser?.id == next.id) {
+      if (!next.isActive) {
+        await logout();
+        return;
+      }
+      _currentUser = next;
+      await _db.setAuthValue(_keySession, jsonEncode(next.toJson()));
+    }
+    await _saveUsers();
+    notifyListeners();
+  }
+
+  Future<void> toggleUserActive(String userId) async {
+    final idx = _users.indexWhere((u) => u.id == userId);
+    if (idx == -1) return;
+    if (_users[idx].username.toUpperCase() == defaultUsername) {
+      throw StateError('Master owner account cannot be disabled.');
+    }
+    await updateUser(_users[idx].copyWith(isActive: !_users[idx].isActive));
+  }
+
+  Future<void> resetUserDeviceLock(String userId) async {
+    final idx = _users.indexWhere((u) => u.id == userId);
+    if (idx == -1) return;
+    await updateUser(_users[idx].copyWith(clearBoundDevice: true));
+  }
+
+  Future<void> deleteUser(String userId) async {
+    final idx = _users.indexWhere((u) => u.id == userId);
+    if (idx == -1) return;
+    if (_users[idx].username.toUpperCase() == defaultUsername) {
+      throw StateError('Master owner account cannot be deleted.');
+    }
+    _users = _users.where((u) => u.id != userId).toList();
+    if (_currentUser?.id == userId) {
+      await logout();
+    }
+    await _saveUsers();
+    notifyListeners();
+  }
+
+  /// Syncs remote user registry on Mobile and kicks out active session if disabled.
+  Future<void> replaceUsersFromSync(List<AuthUser> synced) async {
+    if (synced.isEmpty) return;
+    _users = synced.map((u) => PasswordHasher.isHashed(u.password) ? u : u.copyWith(password: PasswordHasher.hash(u.password))).toList();
+    await _saveUsers();
+    if (_currentUser != null) {
+      final match = _users.where((u) => u.id == _currentUser!.id || u.username.toUpperCase() == _currentUser!.username.toUpperCase()).firstOrNull;
+      if (match == null || !match.isActive) {
+        await logout();
+        return;
+      }
+      _currentUser = match;
+      await _db.setAuthValue(_keySession, jsonEncode(match.toJson()));
+    }
+    notifyListeners();
+  }
+
+  /// Records synced Mobile device binding & last active time onto Desktop user registry.
+  Future<void> recordSyncedDevice(
+    String username,
+    String deviceId,
+    String deviceName,
+    DateTime activeAt,
+  ) async {
+    final clean = username.trim().toUpperCase();
+    final idx = _users.indexWhere((u) => u.username.trim().toUpperCase() == clean);
+    if (idx == -1) return;
+    final u = _users[idx];
+    final nextActive = (u.lastActiveAt == null || activeAt.isAfter(u.lastActiveAt!)) ? activeAt : u.lastActiveAt;
+    final nextBound = (u.boundDeviceId == null || u.boundDeviceId!.isEmpty) ? deviceId : u.boundDeviceId;
+    final nextDevName = deviceName.trim().isNotEmpty ? deviceName.trim() : u.deviceName;
+    if (nextActive == u.lastActiveAt && nextBound == u.boundDeviceId && nextDevName == u.deviceName) return;
+    _users[idx] = u.copyWith(
+      boundDeviceId: nextBound,
+      deviceName: nextDevName,
+      lastActiveAt: nextActive,
+    );
+    await _saveUsers();
+    notifyListeners();
   }
 
   Future<void> logout() async {

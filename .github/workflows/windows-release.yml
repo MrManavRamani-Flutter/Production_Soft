@@ -33,7 +33,13 @@ jobs:
           flutter test
 
       - name: Build Windows Release
-        run: flutter build windows --release
+        env:
+          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: >
+          flutter build windows --release
+          --dart-define=GOOGLE_DESKTOP_CLIENT_ID=${{ env.GOOGLE_DESKTOP_CLIENT_ID }}
+          --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=${{ env.GOOGLE_DESKTOP_CLIENT_SECRET }}
 
       - name: Package Portable ZIP
         shell: pwsh

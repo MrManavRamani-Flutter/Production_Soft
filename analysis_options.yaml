@@ -7,3 +7,5 @@ analyzer:
     - build/**
     - macos/**
     - windows/**
+    - android/**
+    - ios/**

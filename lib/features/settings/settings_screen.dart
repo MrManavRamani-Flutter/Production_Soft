@@ -13,6 +13,7 @@ import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
+import 'cloud_sync_users_screen.dart';
 import 'hotkey_settings_screen.dart';
 
 /// Upgraded Theme & Settings Studio with 9 curated themes, live global font scaling,
@@ -241,6 +242,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               const Spacer(),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const CloudSyncUsersScreen()),
+                ),
+                icon: const Icon(Icons.cloud_sync_rounded, size: 16),
+                label: const Text('Drive Sync & Users'),
+              ),
+              const SizedBox(width: 8),
               ElevatedButton.icon(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const HotkeySettingsScreen()),

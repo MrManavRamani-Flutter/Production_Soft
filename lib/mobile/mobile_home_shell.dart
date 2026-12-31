@@ -1,0 +1,339 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:provider/provider.dart';
+
+import '../core/cloud/drive_sync_manager.dart';
+import '../core/theme/app_theme.dart';
+import '../core/widgets/app_snack_bar.dart';
+import '../models/user_activity_log.dart';
+import '../providers/auth_provider.dart';
+import '../providers/production_state.dart';
+import 'mobile_analytics.dart';
+import 'mobile_login_screen.dart';
+import 'mobile_machines_tab.dart';
+import 'mobile_overview_tab.dart';
+import 'mobile_reports_tab.dart';
+
+/// Root Android/iOS Read-Only Viewer Shell implementing:
+/// - Always-on Read-Only DB enforcement
+/// - Google Drive connect banner when disconnected -> auto-restore -> MobileLoginScreen
+/// - When Drive IS connected across restarts -> auto-restore newer backup + ALWAYS require MobileLoginScreen
+/// - 3-Tab high-density viewer (`Overview`, `Machines`, `Reports`)
+class MobileHomeShell extends StatefulWidget {
+  const MobileHomeShell({super.key});
+
+  @override
+  State<MobileHomeShell> createState() => _MobileHomeShellState();
+}
+
+class _MobileHomeShellState extends State<MobileHomeShell> {
+  int _tab = 0;
+  bool _booting = true;
+  bool _needsLogin = false;
+  MobileDatePreset _preset = MobileDatePreset.today;
+  DateTime? _pickedDate;
+  DateTime? _pickedMonth;
+  String _khataFilter = 'All';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _startup());
+  }
+
+  Future<void> _startup() async {
+    final state = context.read<ProductionState>();
+    final auth = context.read<AuthProvider>();
+    final sync = context.read<DriveSyncManager>();
+    state.setReadOnlyMode(true);
+
+    final connected = await sync.init();
+    if (connected) {
+      await sync.pullLatestFromDrive(state: state, auth: auth, onlyIfNewer: false);
+      if (mounted) {
+        setState(() {
+          _needsLogin = true;
+          _booting = false;
+        });
+        return;
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _needsLogin = false;
+        _booting = false;
+      });
+    }
+  }
+
+  Future<void> _connectDrive() async {
+    final state = context.read<ProductionState>();
+    final auth = context.read<AuthProvider>();
+    final sync = context.read<DriveSyncManager>();
+    try {
+      await sync.connectGoogleDrive();
+      await sync.pullLatestFromDrive(state: state, auth: auth);
+      if (mounted) {
+        setState(() => _needsLogin = true);
+      }
+    } catch (e) {
+      if (mounted) AppSnackBar.showError(context, message: 'Drive connect failed: $e');
+    }
+  }
+
+  Future<void> _pullRefresh() async {
+    final state = context.read<ProductionState>();
+    final auth = context.read<AuthProvider>();
+    final sync = context.read<DriveSyncManager>();
+    if (!sync.isConnected) {
+      if (mounted) AppSnackBar.showWarning(context, message: 'Connect Google Drive first to sync.');
+      return;
+    }
+    await sync.pullLatestFromDrive(state: state, auth: auth);
+    final user = auth.currentUser;
+    if (user != null) {
+      final devId = await const FlutterSecureStorage().read(key: 'pp_mobile_device_id_v1') ?? 'mobile';
+      final now = DateTime.now();
+      await sync.writeActivityLog(UserActivityLog(
+        id: '${now.microsecondsSinceEpoch}',
+        userId: user.id,
+        username: user.username,
+        role: user.normalizedRole,
+        eventType: ActivityEventTypes.heartbeatActive,
+        deviceId: devId,
+        deviceName: '${Platform.operatingSystem.toUpperCase()} Phone',
+        platform: Platform.operatingSystem,
+        loginAt: user.lastLogin ?? now,
+        lastActiveAt: now,
+      ));
+    }
+    if (!auth.isAuthenticated && mounted) {
+      setState(() => _needsLogin = true);
+    }
+  }
+
+  Future<void> _logExport(String detail) async {
+    final auth = context.read<AuthProvider>();
+    final sync = context.read<DriveSyncManager>();
+    final user = auth.currentUser;
+    if (user == null || !sync.isConnected) return;
+    final devId = await const FlutterSecureStorage().read(key: 'pp_mobile_device_id_v1') ?? 'mobile';
+    final now = DateTime.now();
+    await sync.writeActivityLog(UserActivityLog(
+      id: '${now.microsecondsSinceEpoch}',
+      userId: user.id,
+      username: user.username,
+      role: user.normalizedRole,
+      eventType: ActivityEventTypes.exportReport,
+      deviceId: devId,
+      deviceName: '${Platform.operatingSystem.toUpperCase()} Phone',
+      platform: Platform.operatingSystem,
+      loginAt: user.lastLogin ?? now,
+      lastActiveAt: now,
+      details: detail,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<ProductionState>();
+    final auth = context.watch<AuthProvider>();
+    final sync = context.watch<DriveSyncManager>();
+    final prefs = state.prefs;
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final border = AppTheme.border(context, prefs);
+
+    if (_booting) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (_needsLogin || (sync.isConnected && !auth.isAuthenticated)) {
+      return MobileLoginScreen(onLoggedIn: () => setState(() => _needsLogin = false));
+    }
+
+    final user = auth.currentUser;
+    final availableKhatas = <String>[
+      'All',
+      ...state.activeKhatas
+          .map((k) => k.name)
+          .where((name) => user == null || user.canAccessKhata(name)),
+    ];
+    if (!availableKhatas.contains(_khataFilter)) {
+      _khataFilter = 'All';
+    }
+
+    final range = MobileDateRange.resolve(
+      _preset,
+      pickedDate: _pickedDate,
+      pickedMonth: _pickedMonth,
+    );
+    final snapshot = MobileSnapshot.build(
+      allEntries: state.entries,
+      activeMachines: state.activeMachines,
+      range: range,
+      khataFilter: _khataFilter,
+      lowStitchThreshold: prefs.lowStitchThreshold,
+      user: user,
+    );
+
+    final filterHeader = _buildFilterHeader(context, availableKhatas);
+    final connectBanner = !sync.isConnected
+        ? Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.warningAmber.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(prefs.borderRadius),
+              border: Border.all(color: AppTheme.warningAmber),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Connect Google Drive to Sync Latest Backup', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                const SizedBox(height: 6),
+                ElevatedButton.icon(
+                  onPressed: sync.isSyncing ? null : _connectDrive,
+                  icon: const Icon(Icons.cloud_sync_rounded, size: 16),
+                  label: const Text('Connect Google Drive'),
+                ),
+              ],
+            ),
+          )
+        : null;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Production Pulse (View Only)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        actions: [
+          IconButton(
+            tooltip: 'Sync Now',
+            icon: sync.isSyncing
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.sync_rounded),
+            onPressed: sync.isSyncing ? null : _pullRefresh,
+          ),
+          if (auth.isAuthenticated)
+            IconButton(
+              tooltip: 'Sign Out',
+              icon: const Icon(Icons.logout_rounded),
+              onPressed: () async {
+                await auth.logout();
+                if (mounted) setState(() => _needsLogin = true);
+              },
+            ),
+        ],
+      ),
+      body: IndexedStack(
+        index: _tab,
+        children: [
+          MobileOverviewTab(
+            snapshot: snapshot,
+            prefs: prefs,
+            accent: accent,
+            border: border,
+            filterHeader: filterHeader,
+            onRefresh: _pullRefresh,
+            topBanner: connectBanner,
+          ),
+          MobileMachinesTab(
+            snapshot: snapshot,
+            prefs: prefs,
+            accent: accent,
+            border: border,
+            filterHeader: filterHeader,
+            onRefresh: _pullRefresh,
+          ),
+          MobileReportsTab(
+            snapshot: snapshot,
+            prefs: prefs,
+            accent: accent,
+            border: border,
+            filterHeader: filterHeader,
+            onRefresh: _pullRefresh,
+            onExportLogged: _logExport,
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.dashboard_rounded), label: 'Overview'),
+          NavigationDestination(icon: Icon(Icons.precision_manufacturing_rounded), label: 'Machines'),
+          NavigationDestination(icon: Icon(Icons.assessment_rounded), label: 'Reports'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterHeader(BuildContext context, List<String> khatas) {
+    final presets = <(MobileDatePreset, String)>[
+      (MobileDatePreset.today, 'Today'),
+      (MobileDatePreset.yesterday, 'Yesterday'),
+      (MobileDatePreset.thisMonth, 'This Month'),
+      (MobileDatePreset.prevMonth, 'Prev Month'),
+      (MobileDatePreset.pickMonth, 'Pick Month'),
+      (MobileDatePreset.selectDate, 'Select Date'),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: presets.map((p) {
+            return ChoiceChip(
+              label: Text(p.$2, style: const TextStyle(fontSize: 11.5)),
+              selected: _preset == p.$1,
+              onSelected: (_) async {
+                if (p.$1 == MobileDatePreset.selectDate) {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _pickedDate ?? DateTime.now(),
+                    firstDate: DateTime(2015),
+                    lastDate: DateTime(2050),
+                  );
+                  if (picked != null && mounted) {
+                    setState(() {
+                      _pickedDate = picked;
+                      _preset = MobileDatePreset.selectDate;
+                    });
+                  }
+                  return;
+                }
+                if (p.$1 == MobileDatePreset.pickMonth) {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _pickedMonth ?? DateTime.now(),
+                    firstDate: DateTime(2015),
+                    lastDate: DateTime(2050),
+                  );
+                  if (picked != null && mounted) {
+                    setState(() {
+                      _pickedMonth = DateTime(picked.year, picked.month, 1);
+                      _preset = MobileDatePreset.pickMonth;
+                    });
+                  }
+                  return;
+                }
+                setState(() => _preset = p.$1);
+              },
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: khatas
+              .map((k) => ChoiceChip(
+                    label: Text(k, style: const TextStyle(fontSize: 11.5)),
+                    selected: _khataFilter == k,
+                    onSelected: (_) => setState(() => _khataFilter = k),
+                  ))
+              .toList(),
+        ),
+      ],
+    );
+  }
+}
+

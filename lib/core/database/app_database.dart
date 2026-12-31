@@ -24,6 +24,16 @@ class AppDatabase {
   Future<Database>? _openFuture;
   String? _overridePath;
 
+  /// When `true` (Mobile Viewer), direct local mutations throw [StateError].
+  /// Google Drive sync restores temporarily bypass this via [runAllowingRestore].
+  bool isReadOnlyMode = false;
+
+  void _assertWritable() {
+    if (isReadOnlyMode) {
+      throw StateError('Database is in Read-Only mode on Mobile Viewer.');
+    }
+  }
+
   /// Allows unit tests to isolate database storage into a temporary directory.
   void configureTestPath(String? path) {
     _overridePath = path;
@@ -400,6 +410,7 @@ class AppDatabase {
   }
 
   Future<int> saveKhata(KhataAccount khata) async {
+    _assertWritable();
     final db = await database;
     final cleanName = DbSchema.canonicalKhataName(khata.name.replaceAll(RegExp(r'\s+'), ' ').trim());
     final cleanKhata = khata.copyWith(name: cleanName);
@@ -483,6 +494,7 @@ class AppDatabase {
     bool deleteMachines = false,
     bool deleteProductionEntries = false,
   }) async {
+    _assertWritable();
     final db = await database;
     var removedMachines = 0;
     var removedEntries = 0;
@@ -541,6 +553,7 @@ class AppDatabase {
   }
 
   Future<int> saveMachine(MachineUnit machine) async {
+    _assertWritable();
     final db = await database;
     final cleanKhata = DbSchema.canonicalKhataName(machine.khataName.replaceAll(RegExp(r'\s+'), ' ').trim());
     final cleanNo = machine.machineNo.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase();
@@ -615,6 +628,7 @@ class AppDatabase {
   }
 
   Future<int> deleteMachine(int id, {bool deleteProductionEntries = false}) async {
+    _assertWritable();
     final db = await database;
     var removedEntries = 0;
     await db.transaction((txn) async {
@@ -642,6 +656,7 @@ class AppDatabase {
   }
 
   Future<int> saveOperator(OperatorProfile op) async {
+    _assertWritable();
     final db = await database;
     final cleanOpName = op.name.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase();
     final cleanOp = op.copyWith(name: cleanOpName);
@@ -700,6 +715,7 @@ class AppDatabase {
   }
 
   Future<int> deleteOperator(int id, {bool deleteProductionEntries = false}) async {
+    _assertWritable();
     final db = await database;
     var removedEntries = 0;
     await db.transaction((txn) async {
@@ -730,6 +746,7 @@ class AppDatabase {
   }
 
   Future<int> saveProductionEntry(ProductionEntry entry) async {
+    _assertWritable();
     final db = await database;
     final map = entry.toMap();
     if (entry.id == null) {
@@ -741,6 +758,7 @@ class AppDatabase {
 
   /// Inserts or updates multiple production entries inside a single SQLite transaction batch.
   Future<void> saveProductionEntriesBatch(List<ProductionEntry> entries) async {
+    _assertWritable();
     if (entries.isEmpty) return;
     final db = await database;
     await db.transaction((txn) async {
@@ -763,6 +781,7 @@ class AppDatabase {
   }
 
   Future<void> deleteProductionEntry(ProductionEntry entry) async {
+    _assertWritable();
     if (entry.id == null) return;
     final db = await database;
     await db.transaction((txn) async {
@@ -783,6 +802,7 @@ class AppDatabase {
   }
 
   Future<void> restoreTrashItem(int trashId) async {
+    _assertWritable();
     final db = await database;
     final rows = await db.query(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId], limit: 1);
     if (rows.isEmpty) return;
@@ -795,16 +815,19 @@ class AppDatabase {
   }
 
   Future<int> restoreAllTrashItems() async {
+    _assertWritable();
     final db = await database;
     return db.transaction(restoreAllTrashInTxn);
   }
 
   Future<void> deleteTrashItem(int trashId) async {
+    _assertWritable();
     final db = await database;
     await db.delete(DbTables.trash, where: '${TrashCols.id} = ?', whereArgs: [trashId]);
   }
 
   Future<void> emptyTrash() async {
+    _assertWritable();
     final db = await database;
     await db.delete(DbTables.trash);
   }

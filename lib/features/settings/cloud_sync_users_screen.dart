@@ -1,0 +1,571 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/cloud/drive_sync_manager.dart';
+import '../../core/cloud/google_drive_config.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/confirm_dialog.dart';
+import '../../models/auth_user.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/production_state.dart';
+
+/// Desktop-only admin screen with 3 tabs:
+/// 1. Google Drive Sync & Tiered Archives
+/// 2. Registered Users, Roles & Device Locks
+/// 3. Mobile Login & Active-User Audit Logs
+class CloudSyncUsersScreen extends StatefulWidget {
+  const CloudSyncUsersScreen({super.key});
+
+  @override
+  State<CloudSyncUsersScreen> createState() => _CloudSyncUsersScreenState();
+}
+
+class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
+  final TextEditingController _passphraseCtrl = TextEditingController();
+  bool _mergeBeforeUpload = false;
+  bool _includeArchives = true;
+  bool _busy = false;
+  final DateFormat _dtFmt = DateFormat('dd-MM-yyyy hh:mm a');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final sync = context.read<DriveSyncManager>();
+      _passphraseCtrl.text = await sync.authService.getSyncPassphrase();
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _passphraseCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<ProductionState>();
+    final auth = context.watch<AuthProvider>();
+    final sync = context.watch<DriveSyncManager>();
+    final prefs = state.prefs;
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final border = AppTheme.border(context, prefs);
+
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Cloud Sync, Users & Audit Logs'),
+          bottom: TabBar(
+            indicatorColor: accent,
+            tabs: const [
+              Tab(icon: Icon(Icons.cloud_sync_rounded, size: 18), text: 'Google Drive Sync'),
+              Tab(icon: Icon(Icons.manage_accounts_rounded, size: 18), text: 'Users & Roles'),
+              Tab(icon: Icon(Icons.history_rounded, size: 18), text: 'Mobile Audit Logs'),
+            ],
+          ),
+        ),
+        body: TabBarView(
+          children: [
+            _buildSyncTab(context, state, auth, sync, border, accent),
+            _buildUsersTab(context, state, auth, border, accent),
+            _buildAuditTab(context, auth, sync, border, accent),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSyncTab(
+    BuildContext context,
+    ProductionState state,
+    AuthProvider auth,
+    DriveSyncManager sync,
+    Color border,
+    Color accent,
+  ) {
+    final prefs = state.prefs;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _card(
+          context,
+          border,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    sync.isConnected ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
+                    color: sync.isConnected ? AppTheme.successGreen : AppTheme.warningAmber,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      sync.isConnected
+                          ? 'Connected: ${sync.connectedEmail ?? 'Dedicated Google Drive'}'
+                          : 'Google Drive Not Connected',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                    ),
+                  ),
+                  if (!sync.isConnected)
+                    ElevatedButton.icon(
+                      onPressed: _busy ? null : () => _run(() async {
+                        await sync.connectGoogleDrive();
+                        if (context.mounted) AppSnackBar.showSuccess(context, message: 'Google Drive connected.');
+                      }),
+                      icon: const Icon(Icons.login_rounded, size: 16),
+                      label: const Text('Connect Google Drive'),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : () => _run(() async {
+                        await sync.disconnectGoogleDrive();
+                        if (context.mounted) AppSnackBar.showInfo(context, message: 'Google Drive disconnected.');
+                      }),
+                      icon: const Icon(Icons.logout_rounded, size: 16),
+                      label: const Text('Disconnect'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Root folder: ${GoogleDriveConfig.rootFolderName}/  •  Scope: drive.file (non-destructive, zero deletes)',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs)),
+              ),
+              if (!GoogleDriveConfig.hasDesktopCredentials) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warningAmber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'Note: Desktop OAuth credentials not embedded in this build. Pass --dart-define=GOOGLE_DESKTOP_CLIENT_ID=... and GOOGLE_DESKTOP_CLIENT_SECRET=... when building.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+              if (sync.lastError != null) ...[
+                const SizedBox(height: 8),
+                Text('Last error: ${sync.lastError}', style: const TextStyle(color: AppTheme.dangerRed, fontSize: 12)),
+              ],
+              if (sync.lastSyncAt != null) ...[
+                const SizedBox(height: 6),
+                Text('Last Sync: ${_dtFmt.format(sync.lastSyncAt!)}', style: const TextStyle(fontSize: 12, color: AppTheme.successGreen)),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _card(
+          context,
+          border,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Backup Encryption Key', style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _passphraseCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Sync Encryption Passphrase',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: () async {
+                      final key = _passphraseCtrl.text.trim();
+                      if (key.length < 6) {
+                        AppSnackBar.showWarning(context, message: 'Use at least 6 characters.');
+                        return;
+                      }
+                      await sync.authService.setSyncPassphrase(key);
+                      if (context.mounted) AppSnackBar.showSuccess(context, message: 'Encryption passphrase saved securely.');
+                    },
+                    child: const Text('Save Key'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _mergeBeforeUpload,
+                onChanged: (v) => setState(() => _mergeBeforeUpload = v ?? false),
+                title: const Text('Smart Merge remote LiveSync backup before uploading'),
+              ),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _includeArchives,
+                onChanged: (v) => setState(() => _includeArchives = v ?? true),
+                title: const Text('Also upload Daily / Weekly / Monthly / Yearly archives'),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: (_busy || !sync.isConnected)
+                        ? null
+                        : () => _run(() async {
+                              await sync.uploadDesktopBackup(
+                                state: state,
+                                auth: auth,
+                                mergeRemoteFirst: _mergeBeforeUpload,
+                                includeArchives: _includeArchives,
+                              );
+                              if (context.mounted) AppSnackBar.showSuccess(context, message: 'Encrypted backup & users uploaded to Google Drive.');
+                            }),
+                    style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
+                    icon: const Icon(Icons.cloud_upload_rounded, size: 17),
+                    label: Text(_busy ? 'Working...' : 'Upload Now (Desktop Master)'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: (_busy || !sync.isConnected)
+                        ? null
+                        : () => _run(() async {
+                              final ok = await sync.pullLatestFromDrive(state: state, auth: auth);
+                              if (context.mounted) {
+                                AppSnackBar.showInfo(
+                                  context,
+                                  message: ok ? 'Latest Drive backup restored.' : 'No backup found on Drive.',
+                                );
+                              }
+                            }),
+                    icon: const Icon(Icons.cloud_download_rounded, size: 17),
+                    label: const Text('Restore Latest from Drive'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUsersTab(
+    BuildContext context,
+    ProductionState state,
+    AuthProvider auth,
+    Color border,
+    Color accent,
+  ) {
+    final users = auth.users;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Text('Registered Users (${users.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              const Spacer(),
+              ElevatedButton.icon(
+                onPressed: () => _openUserDialog(context, state, auth),
+                icon: const Icon(Icons.person_add_rounded, size: 16),
+                label: const Text('Add User'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            itemCount: users.length,
+            itemBuilder: (_, i) {
+              final u = users[i];
+              final isOwner = u.username.toUpperCase() == AuthProvider.defaultUsername;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.cardBg(context, state.prefs),
+                  border: Border.all(color: border),
+                  borderRadius: BorderRadius.circular(state.prefs.borderRadius),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Icon(u.isActive ? Icons.verified_user_rounded : Icons.block_rounded,
+                        color: u.isActive ? AppTheme.successGreen : AppTheme.dangerRed, size: 20),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${u.username} (${u.displayName})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        Text(
+                          '${UserRoles.label(u.role)}'
+                          '${u.isMobileKhataScoped ? ' • Khatas: ${u.allowedKhatas.join(", ")}' : ''}'
+                          '${u.boundDeviceId != null ? ' • Locked: ${u.deviceName ?? u.boundDeviceId}' : ''}',
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, state.prefs)),
+                        ),
+                      ],
+                    ),
+                    if (!isOwner) ...[
+                      TextButton(
+                        onPressed: () async {
+                          await auth.toggleUserActive(u.id);
+                          if (context.mounted) {
+                            AppSnackBar.showInfo(context, message: '${u.username} ${u.isActive ? 'disabled' : 'enabled'}. Upload backup to sync Mobile.');
+                          }
+                        },
+                        child: Text(u.isActive ? 'Disable' : 'Enable'),
+                      ),
+                      if (u.boundDeviceId != null)
+                        TextButton(
+                          onPressed: () async {
+                            await auth.resetUserDeviceLock(u.id);
+                            if (context.mounted) AppSnackBar.showInfo(context, message: 'Device lock reset for ${u.username}.');
+                          },
+                          child: const Text('Reset Device'),
+                        ),
+                      IconButton(
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        onPressed: () => _openUserDialog(context, state, auth, existing: u),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, size: 18, color: AppTheme.dangerRed),
+                        onPressed: () async {
+                          final ok = await showConfirmDialog(
+                            context,
+                            title: 'Delete User?',
+                            message: 'Remove user "${u.username}"?',
+                            confirmLabel: 'Delete',
+                            confirmColor: AppTheme.dangerRed,
+                          );
+                          if (ok) await auth.deleteUser(u.id);
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAuditTab(
+    BuildContext context,
+    AuthProvider auth,
+    DriveSyncManager sync,
+    Color border,
+    Color accent,
+  ) {
+    final logs = sync.activityLogs;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Text('Mobile Login & Active Audit (${logs.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              const Spacer(),
+              ElevatedButton.icon(
+                onPressed: (_busy || !sync.isConnected)
+                    ? null
+                    : () => _run(() async {
+                          final fetched = await sync.refreshActivityLogs(bindDevicesTo: auth);
+                          if (context.mounted) AppSnackBar.showInfo(context, message: 'Loaded ${fetched.length} activity logs.');
+                        }),
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: const Text('Refresh Logs'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: logs.isEmpty
+              ? const Center(child: Text('No Mobile activity logs synced yet.'))
+              : ListView.builder(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  itemCount: logs.length,
+                  itemBuilder: (_, i) {
+                    final l = logs[i];
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: border),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.phone_android_rounded, size: 18, color: accent),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('${l.username} • ${l.eventType}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                Text('${l.platform} • ${l.deviceName} (${l.deviceId})', style: const TextStyle(fontSize: 11.5)),
+                                Text('Login: ${_dtFmt.format(l.loginAt)}  •  Active: ${_dtFmt.format(l.lastActiveAt)}', style: const TextStyle(fontSize: 11)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openUserDialog(
+    BuildContext context,
+    ProductionState state,
+    AuthProvider auth, {
+    AuthUser? existing,
+  }) async {
+    final userCtrl = TextEditingController(text: existing?.username ?? '');
+    final nameCtrl = TextEditingController(text: existing?.displayName ?? '');
+    final passCtrl = TextEditingController();
+    var role = existing?.normalizedRole ?? UserRoles.mobileViewer;
+    final selectedKhatas = <String>{...(existing?.allowedKhatas ?? const [])};
+    String? err;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(existing == null ? 'Add User' : 'Edit User'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(controller: userCtrl, decoration: const InputDecoration(labelText: 'Username', isDense: true)),
+                  const SizedBox(height: 8),
+                  TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Display Name', isDense: true)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: existing == null ? 'Password (min 4 chars)' : 'New Password (optional)',
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: role,
+                    decoration: const InputDecoration(labelText: 'Role', isDense: true),
+                    items: UserRoles.all
+                        .map((r) => DropdownMenuItem(value: r, child: Text(UserRoles.label(r))))
+                        .toList(),
+                    onChanged: (v) => setDlg(() => role = v ?? UserRoles.mobileViewer),
+                  ),
+                  if (role == UserRoles.mobileKhataViewer) ...[
+                    const SizedBox(height: 10),
+                    const Text('Allowed Khatas:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: state.khatas.map((k) {
+                        final on = selectedKhatas.contains(k.name);
+                        return FilterChip(
+                          label: Text(k.name),
+                          selected: on,
+                          onSelected: (v) => setDlg(() {
+                            if (v) {
+                              selectedKhatas.add(k.name);
+                            } else {
+                              selectedKhatas.remove(k.name);
+                            }
+                          }),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(err!, style: const TextStyle(color: AppTheme.dangerRed, fontSize: 12)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                try {
+                  if (existing == null) {
+                    await auth.addUser(
+                      username: userCtrl.text,
+                      password: passCtrl.text,
+                      displayName: nameCtrl.text,
+                      role: role,
+                      allowedKhatas: selectedKhatas.toList(),
+                    );
+                  } else {
+                    await auth.updateUser(
+                      existing.copyWith(
+                        username: userCtrl.text,
+                        displayName: nameCtrl.text,
+                        role: role,
+                        allowedKhatas: selectedKhatas.toList(),
+                      ),
+                      newPlainPassword: passCtrl.text,
+                    );
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx);
+                } catch (e) {
+                  setDlg(() => err = e.toString().replaceFirst('Bad state: ', ''));
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    userCtrl.dispose();
+    nameCtrl.dispose();
+    passCtrl.dispose();
+  }
+
+  Widget _card(BuildContext context, Color border, {required Widget child}) => Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          border: Border.all(color: border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: child,
+      );
+
+  Future<void> _run(Future<void> Function() task) async {
+    setState(() => _busy = true);
+    try {
+      await task();
+    } catch (e) {
+      if (mounted) AppSnackBar.showError(context, message: e.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+}

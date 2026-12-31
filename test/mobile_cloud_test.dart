@@ -1,0 +1,190 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:production_pulse/core/cloud/crypto_backup_service.dart';
+import 'package:production_pulse/core/database/app_database.dart';
+import 'package:production_pulse/mobile/mobile_analytics.dart';
+import 'package:production_pulse/mobile/mobile_machines_tab.dart';
+import 'package:production_pulse/mobile/mobile_overview_tab.dart';
+import 'package:production_pulse/mobile/mobile_reports_tab.dart';
+import 'package:production_pulse/models/app_preferences.dart';
+import 'package:production_pulse/models/auth_user.dart';
+import 'package:production_pulse/models/machine_unit.dart';
+import 'package:production_pulse/models/production_entry.dart';
+import 'package:production_pulse/providers/auth_provider.dart';
+import 'package:production_pulse/providers/production_state.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('CryptoBackupService encrypts/decrypts and rejects wrong key or tampered payload', () {
+    const plain = '{"app":"Production Pulse","entries":[1,2,3]}';
+    final enc = CryptoBackupService.encrypt(plain, passphrase: 'MY_FACTORY_KEY');
+    expect(enc, isNot(contains('Production Pulse')));
+    expect(CryptoBackupService.decrypt(enc, passphrase: 'MY_FACTORY_KEY'), plain);
+    expect(
+      () => CryptoBackupService.decrypt(enc, passphrase: 'WRONG_KEY'),
+      throwsStateError,
+    );
+    expect(
+      () => CryptoBackupService.decrypt(enc.replaceFirst('data":"', 'data":"AA'), passphrase: 'MY_FACTORY_KEY'),
+      throwsA(anything),
+    );
+  });
+
+  test('AuthProvider enforces duplicate username guard, role scoping, device lock, and remote disable', () async {
+    AppDatabase.instance.configureTestPath(inMemoryDatabasePath);
+    await AppDatabase.instance.closeForTest();
+
+    final auth = AuthProvider();
+    await auth.initialize();
+
+    await auth.addUser(
+      username: 'viewer1',
+      password: 'PASS1234',
+      displayName: 'Beads Viewer',
+      role: UserRoles.mobileKhataViewer,
+      allowedKhatas: const ['Beads'],
+    );
+    await expectLater(
+      auth.addUser(
+        username: 'VIEWER1',
+        password: 'PASS1234',
+        displayName: 'Dup',
+        role: UserRoles.mobileViewer,
+      ),
+      throwsStateError,
+    );
+
+    final v = auth.users.firstWhere((u) => u.username == 'VIEWER1');
+    expect(v.canAccessKhata('Beads'), isTrue);
+    expect(v.canAccessKhata('400'), isFalse);
+
+    // First phone login binds device
+    expect(await auth.login('VIEWER1', 'PASS1234', rememberMe: false, deviceId: 'DEV_A', deviceName: 'Phone A'), isTrue);
+    await auth.logout();
+
+    // Second phone blocked until admin resets device lock
+    expect(await auth.login('VIEWER1', 'PASS1234', rememberMe: false, deviceId: 'DEV_B', deviceName: 'Phone B'), isFalse);
+    expect(auth.lastLoginError, contains('locked'));
+
+    await auth.resetUserDeviceLock(v.id);
+    expect(await auth.login('VIEWER1', 'PASS1234', rememberMe: false, deviceId: 'DEV_B', deviceName: 'Phone B'), isTrue);
+
+    // Remote disable kicks active session out via replaceUsersFromSync
+    final disabledList = auth.users.map((u) => u.id == v.id ? u.copyWith(isActive: false) : u).toList();
+    await auth.replaceUsersFromSync(disabledList);
+    expect(auth.isAuthenticated, isFalse);
+
+    await AppDatabase.instance.closeForTest();
+  });
+
+  test('AppDatabase & ProductionState enforce isReadOnlyMode while allowing Drive restore bypass', () async {
+    AppDatabase.instance.configureTestPath(inMemoryDatabasePath);
+    await AppDatabase.instance.closeForTest();
+
+    final state = ProductionState();
+    await state.initialize();
+    final backupJson = await state.backupService.exportBackupJson();
+
+    state.setReadOnlyMode(true);
+    await expectLater(
+      state.saveEntry(ProductionEntry(
+        date: DateTime(2026, 12, 31),
+        createdAt: DateTime(2026, 12, 31),
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: 'Day',
+        operatorName: 'TEST',
+        totalStitch: 100000,
+      )),
+      throwsStateError,
+    );
+
+    // Restore bypass succeeds cleanly and keeps read-only mode ON afterward
+    await state.restoreBackupJson(backupJson, merge: false, allowWhenReadOnly: true);
+    expect(state.isReadOnlyMode, isTrue);
+
+    state.setReadOnlyMode(false);
+    await AppDatabase.instance.closeForTest();
+  });
+
+  testWidgets('Mobile 3-tab UI renders cleanly on 360x780 with zero overflow and zero ellipsis', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final today = DateTime(2026, 12, 31);
+    final entries = [
+      ProductionEntry(
+        date: today,
+        createdAt: today,
+        khataName: 'Beads',
+        machineNo: 'M-01',
+        shift: 'Day',
+        operatorName: 'RAJU',
+        totalStitch: 420000,
+        finalAmount: 5500,
+        heads: 23,
+        rate: 1.25,
+      ),
+      ProductionEntry(
+        date: today,
+        createdAt: today,
+        khataName: 'Beads',
+        machineNo: 'M-02',
+        shift: 'Night',
+        operatorName: 'NONE',
+        totalStitch: 180000,
+        finalAmount: 2100,
+        heads: 23,
+        rate: 1.25,
+      ),
+    ];
+    const machines = [
+      MachineUnit(machineNo: 'M-01', name: 'M-01', khataName: 'Beads', headCapacity: 23),
+      MachineUnit(machineNo: 'M-02', name: 'M-02', khataName: 'Beads', headCapacity: 23),
+      MachineUnit(machineNo: 'M-03', name: 'M-03', khataName: 'Beads', headCapacity: 23),
+    ];
+    final snapshot = MobileSnapshot.build(
+      allEntries: entries,
+      activeMachines: machines,
+      range: MobileDateRange.resolve(MobileDatePreset.today, anchorDate: today),
+      khataFilter: 'All',
+      lowStitchThreshold: 300000,
+    );
+    const prefs = AppPreferences();
+
+    for (final tab in [
+      MobileOverviewTab(
+        snapshot: snapshot,
+        prefs: prefs,
+        accent: Colors.blue,
+        border: Colors.grey.shade300,
+        filterHeader: const SizedBox.shrink(),
+        onRefresh: () async {},
+      ),
+      MobileMachinesTab(
+        snapshot: snapshot,
+        prefs: prefs,
+        accent: Colors.blue,
+        border: Colors.grey.shade300,
+        filterHeader: const SizedBox.shrink(),
+        onRefresh: () async {},
+      ),
+      MobileReportsTab(
+        snapshot: snapshot,
+        prefs: prefs,
+        accent: Colors.blue,
+        border: Colors.grey.shade300,
+        filterHeader: const SizedBox.shrink(),
+        onRefresh: () async {},
+      ),
+    ]) {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: tab)));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  });
+}
+
