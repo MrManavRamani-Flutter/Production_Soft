@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../core/cloud/drive_sync_manager.dart';
@@ -296,36 +297,70 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
               ],
             ),
           )
-        : (sync.isOffline || sync.hasPendingUserBackup || _clearedNotice)
+        : (sync.isOffline || sync.hasPendingUserBackup || _clearedNotice || sync.newBackupNotice != null)
             ? Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: (sync.isOffline || sync.hasPendingUserBackup
                           ? AppTheme.warningAmber
-                          : AppTheme.infoBlue)
+                          : sync.newBackupNotice != null
+                              ? AppTheme.successGreen
+                              : AppTheme.infoBlue)
                       .withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(prefs.borderRadius),
                   border: Border.all(
                     color: sync.isOffline || sync.hasPendingUserBackup
                         ? AppTheme.warningAmber
-                        : AppTheme.infoBlue,
+                        : sync.newBackupNotice != null
+                            ? AppTheme.successGreen
+                            : AppTheme.infoBlue,
                   ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (sync.isOffline)
-                      const Row(
+                    if (sync.newBackupNotice != null) ...[
+                      Row(
                         children: [
-                          Icon(Icons.wifi_off_rounded, size: 16, color: AppTheme.warningAmber),
-                          SizedBox(width: 6),
+                          const Icon(Icons.notifications_active_rounded, size: 16, color: AppTheme.successGreen),
+                          const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              'Offline — No internet connection.',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                              () {
+                                final n = sync.newBackupNotice!;
+                                final parsed = DateTime.tryParse(n.updatedAt);
+                                final when = parsed != null ? DateFormat('dd-MM-yyyy hh:mm a').format(parsed) : n.updatedAt;
+                                final by = n.updatedBy.isNotEmpty ? n.updatedBy : 'Desktop';
+                                return 'New Backup Synced • By: $by • $when (${n.entryCount} entries)';
+                              }(),
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                             ),
                           ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            onPressed: sync.dismissNewBackupNotice,
+                          ),
                         ],
+                      ),
+                    ],
+                    if (sync.isOffline)
+                      Padding(
+                        padding: EdgeInsets.only(top: sync.newBackupNotice != null ? 4 : 0),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.wifi_off_rounded, size: 16, color: AppTheme.warningAmber),
+                            SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Offline — No internet connection.',
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     if (sync.hasPendingUserBackup)
                       Padding(

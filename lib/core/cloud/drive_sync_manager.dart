@@ -16,6 +16,7 @@ import 'google_drive_service.dart';
 class DriveSyncMeta {
   final String version;
   final String updatedAt;
+  final String updatedBy;
   final int entryCount;
   final int khataCount;
   final int machineCount;
@@ -24,6 +25,7 @@ class DriveSyncMeta {
   const DriveSyncMeta({
     required this.version,
     required this.updatedAt,
+    this.updatedBy = '',
     required this.entryCount,
     required this.khataCount,
     required this.machineCount,
@@ -33,6 +35,7 @@ class DriveSyncMeta {
   Map<String, dynamic> toJson() => {
         'version': version,
         'updatedAt': updatedAt,
+        'updatedBy': updatedBy,
         'entryCount': entryCount,
         'khataCount': khataCount,
         'machineCount': machineCount,
@@ -42,6 +45,7 @@ class DriveSyncMeta {
   factory DriveSyncMeta.fromJson(Map<String, dynamic> json) => DriveSyncMeta(
         version: (json['version'] ?? '').toString(),
         updatedAt: (json['updatedAt'] ?? '').toString(),
+        updatedBy: (json['updatedBy'] ?? '').toString(),
         entryCount: (json['entryCount'] as num?)?.toInt() ?? 0,
         khataCount: (json['khataCount'] as num?)?.toInt() ?? 0,
         machineCount: (json['machineCount'] as num?)?.toInt() ?? 0,
@@ -52,6 +56,8 @@ class DriveSyncMeta {
 /// Coordinates Desktop Master uploads (LiveSync + Daily/Weekly/Monthly/Yearly archives)
 /// and Mobile Read-Only restores + ActivityLogs writes.
 class DriveSyncManager extends ChangeNotifier {
+  static const Duration backupCooldown = Duration(minutes: 2);
+
   final GoogleDriveAuthService authService;
   bool _syncing = false;
   bool _isOffline = false;
@@ -60,7 +66,10 @@ class DriveSyncManager extends ChangeNotifier {
   int _pendingLogsCount = 0;
   String? _lastError;
   DateTime? _lastSyncAt;
+  String? _lastBackupBy;
+  DateTime? _cooldownUntil;
   DriveSyncMeta? _remoteMeta;
+  DriveSyncMeta? _newBackupNotice;
   List<UserActivityLog> _activityLogs = const [];
 
   DriveSyncManager({GoogleDriveAuthService? authService})
@@ -73,10 +82,35 @@ class DriveSyncManager extends ChangeNotifier {
   int get pendingLogsCount => _pendingLogsCount;
   String? get lastError => _lastError;
   DateTime? get lastSyncAt => _lastSyncAt;
+  String? get lastBackupBy => _lastBackupBy;
   DriveSyncMeta? get remoteMeta => _remoteMeta;
+  DriveSyncMeta? get newBackupNotice => _newBackupNotice;
   List<UserActivityLog> get activityLogs => List.unmodifiable(_activityLogs);
   bool get isConnected => authService.isConnected;
   String? get connectedEmail => authService.connectedEmail;
+
+  Duration get cooldownRemaining {
+    final until = _cooldownUntil;
+    if (until == null) return Duration.zero;
+    final rem = until.difference(DateTime.now());
+    return rem.isNegative ? Duration.zero : rem;
+  }
+
+  bool get isInCooldown => cooldownRemaining > Duration.zero;
+
+  Duration? get nextAutoBackupIn {
+    final base = _lastSyncAt;
+    if (base == null) return GoogleDriveConfig.autoBackupInterval;
+    final next = base.add(GoogleDriveConfig.autoBackupInterval);
+    final rem = next.difference(DateTime.now());
+    return rem.isNegative ? Duration.zero : rem;
+  }
+
+  void dismissNewBackupNotice() {
+    if (_newBackupNotice == null) return;
+    _newBackupNotice = null;
+    notifyListeners();
+  }
 
   /// Checks whether internet access is currently reachable for Google Drive.
   Future<bool> checkOnline() async {
@@ -180,6 +214,8 @@ class DriveSyncManager extends ChangeNotifier {
   Future<bool> init() async {
     _hasPendingUserBackup = await authService.getPendingUserBackup();
     _skipAutoRestore = await authService.getSkipAutoRestore();
+    _lastSyncAt = await authService.getLastBackupAt();
+    _lastBackupBy = await authService.getLastBackupBy();
     _pendingLogsCount = (await authService.getPendingActivityLogs()).length;
     await checkOnline();
     final ok = await authService.restoreSession();
@@ -265,9 +301,13 @@ class DriveSyncManager extends ChangeNotifier {
       final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
       final encUsers = CryptoBackupService.encrypt(usersJson, passphrase: passphrase);
       final now = DateTime.now();
+      final byUser = auth.currentUser?.displayName.isNotEmpty == true
+          ? '${auth.currentUser!.displayName} (@${auth.currentUser!.username})'
+          : (auth.currentUser?.username ?? 'Desktop');
       final meta = DriveSyncMeta(
         version: '1.2.0',
         updatedAt: now.toIso8601String(),
+        updatedBy: byUser,
         entryCount: state.entries.length,
         khataCount: state.khatas.length,
         machineCount: state.machines.length,
@@ -313,6 +353,9 @@ class DriveSyncManager extends ChangeNotifier {
 
       _remoteMeta = meta;
       _lastSyncAt = now;
+      _lastBackupBy = byUser;
+      _cooldownUntil = now.add(backupCooldown);
+      await authService.setLastBackupInfo(now, byUser);
     } catch (e) {
       _lastError = e.toString();
       rethrow;
@@ -384,6 +427,14 @@ class DriveSyncManager extends ChangeNotifier {
         await authService.setSkipAutoRestore(false);
       }
       _lastSyncAt = DateTime.now();
+      if (_remoteMeta != null) {
+        _lastBackupBy = _remoteMeta!.updatedBy;
+        await authService.setLastBackupInfo(
+          DateTime.tryParse(_remoteMeta!.updatedAt) ?? _lastSyncAt!,
+          _remoteMeta!.updatedBy,
+        );
+        _newBackupNotice = _remoteMeta;
+      }
       return true;
     } catch (e) {
       _lastError = e.toString();

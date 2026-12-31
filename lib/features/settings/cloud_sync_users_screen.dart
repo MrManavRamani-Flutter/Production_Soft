@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -29,11 +30,19 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
   bool _autoBackup12h = true;
   bool _busy = false;
   bool _usingCustomPassphrase = true;
+  Timer? _tickTimer;
   final DateFormat _dtFmt = DateFormat('dd-MM-yyyy hh:mm a');
 
   @override
   void initState() {
     super.initState();
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final sync = context.read<DriveSyncManager>();
+      if (sync.isInCooldown || _autoBackup12h) {
+        setState(() {});
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final sync = context.read<DriveSyncManager>();
@@ -46,8 +55,20 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
 
   @override
   void dispose() {
+    _tickTimer?.cancel();
     _passphraseCtrl.dispose();
     super.dispose();
+  }
+
+  String _formatDuration(Duration d) {
+    final total = d.inSeconds;
+    if (total <= 0) return 'now';
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    if (h > 0) return '${h}h ${m}m';
+    if (m > 0) return '${m}m ${s}s';
+    return '${s}s';
   }
 
   @override
@@ -184,7 +205,25 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
               ],
               if (sync.lastSyncAt != null) ...[
                 const SizedBox(height: 6),
-                Text('Last Sync: ${_dtFmt.format(sync.lastSyncAt!)}', style: const TextStyle(fontSize: 12, color: AppTheme.successGreen)),
+                Text(
+                  'Last Backup: ${_dtFmt.format(sync.lastSyncAt!)}'
+                  '${sync.lastBackupBy != null && sync.lastBackupBy!.isNotEmpty ? '  •  By: ${sync.lastBackupBy}' : ''}',
+                  style: const TextStyle(fontSize: 12, color: AppTheme.successGreen),
+                ),
+              ],
+              if (_autoBackup12h && sync.isConnected && !sync.skipAutoRestore) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Next Auto Backup in: ${_formatDuration(sync.nextAutoBackupIn ?? Duration.zero)}',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs)),
+                ),
+              ],
+              if (sync.isInCooldown) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Backup cooldown: ${_formatDuration(sync.cooldownRemaining)}',
+                  style: const TextStyle(fontSize: 11.5, color: AppTheme.warningAmber, fontWeight: FontWeight.w600),
+                ),
               ],
             ],
           ),
@@ -690,6 +729,11 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
     DriveSyncManager sync,
     Color accent,
   ) async {
+    final hasLocalData = state.entries.isNotEmpty || state.machines.isNotEmpty || state.khatas.isNotEmpty;
+    final hasRemoteBackup = sync.remoteMeta != null;
+    final inCooldown = sync.isInCooldown;
+    final canBackup = hasLocalData && !inCooldown;
+
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -707,32 +751,46 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                _autoBackup12h
-                    ? 'Auto Backup & Sync is ON (every 12 hours).'
+                _autoBackup12h && !sync.skipAutoRestore
+                    ? 'Auto Backup & Sync is ON (next in ${_formatDuration(sync.nextAutoBackupIn ?? Duration.zero)}).'
                     : 'Auto Backup & Sync is paused.',
                 style: const TextStyle(fontSize: 12),
               ),
+              if (inCooldown) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Please wait ${_formatDuration(sync.cooldownRemaining)} before next backup.',
+                  style: const TextStyle(fontSize: 11.5, color: AppTheme.warningAmber, fontWeight: FontWeight.w600),
+                ),
+              ],
+              if (!hasLocalData) ...[
+                const SizedBox(height: 4),
+                const Text(
+                  'No local data to back up yet.',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.warningAmber),
+                ),
+              ],
               const SizedBox(height: 12),
               ElevatedButton.icon(
-                onPressed: () => Navigator.pop(ctx, 'backup'),
+                onPressed: canBackup ? () => Navigator.pop(ctx, 'backup') : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: accent,
                   foregroundColor: AppTheme.contrastText(accent),
                 ),
                 icon: const Icon(Icons.cloud_upload_rounded, size: 18),
-                label: const Text('Backup Now (Upload to Drive)'),
+                label: Text(inCooldown ? 'Backup Cooldown (${_formatDuration(sync.cooldownRemaining)})' : 'Backup Now (Upload to Drive)'),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
-                onPressed: () => Navigator.pop(ctx, 'smart'),
+                onPressed: canBackup ? () => Navigator.pop(ctx, 'smart') : null,
                 icon: const Icon(Icons.sync_rounded, size: 18),
-                label: const Text('Smart Sync (Merge & Backup)'),
+                label: const Text('Smart Auto-Merge & Backup'),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
-                onPressed: () => Navigator.pop(ctx, 'restore'),
+                onPressed: (hasRemoteBackup || sync.isConnected) ? () => Navigator.pop(ctx, 'restore') : null,
                 icon: const Icon(Icons.cloud_download_rounded, size: 18),
-                label: const Text('Restore Latest from Drive'),
+                label: Text(hasRemoteBackup ? 'Restore Latest from Drive' : 'Restore Latest (Check Drive)'),
               ),
             ],
           ),

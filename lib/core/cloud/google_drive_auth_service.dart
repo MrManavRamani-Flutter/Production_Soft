@@ -39,6 +39,8 @@ class GoogleDriveAuthService {
   static const String _keyPendingUserBackup = 'pp_pending_user_backup_v1';
   static const String _keyPendingLogs = 'pp_pending_activity_logs_v1';
   static const String _keySkipAutoRestore = 'pp_skip_auto_restore_v1';
+  static const String _keyLastBackupAt = 'pp_gdrive_last_backup_at_v1';
+  static const String _keyLastBackupBy = 'pp_gdrive_last_backup_by_v1';
 
   final FlutterSecureStorage _storage;
   final GoogleSignIn _googleSignIn;
@@ -163,6 +165,33 @@ class GoogleDriveAuthService {
       await _storage.write(key: _keySkipAutoRestore, value: skip ? 'true' : 'false');
     } catch (e) {
       debugPrint('SecureStorage skipAutoRestore write error: $e');
+    }
+  }
+
+  Future<DateTime?> getLastBackupAt() async {
+    try {
+      final raw = await _storage.read(key: _keyLastBackupAt);
+      return (raw != null && raw.trim().isNotEmpty) ? DateTime.tryParse(raw.trim()) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> getLastBackupBy() async {
+    try {
+      final raw = await _storage.read(key: _keyLastBackupBy);
+      return (raw != null && raw.trim().isNotEmpty) ? raw.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setLastBackupInfo(DateTime at, String by) async {
+    try {
+      await _storage.write(key: _keyLastBackupAt, value: at.toIso8601String());
+      await _storage.write(key: _keyLastBackupBy, value: by.trim());
+    } catch (e) {
+      debugPrint('SecureStorage lastBackup write error: $e');
     }
   }
 
