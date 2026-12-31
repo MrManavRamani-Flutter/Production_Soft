@@ -42,6 +42,11 @@ class AuthUser {
   final String role;
   final bool isActive;
   final bool canViewUsers;
+  final bool canViewProduction;
+  final bool canViewMachines;
+  final bool canViewOperators;
+  final bool canViewAmounts;
+  final bool canViewReports;
   final List<String> allowedKhatas;
   final String? boundDeviceId;
   final String? deviceName;
@@ -61,6 +66,11 @@ class AuthUser {
     this.role = UserRoles.ownerAdmin,
     this.isActive = true,
     this.canViewUsers = false,
+    this.canViewProduction = true,
+    this.canViewMachines = true,
+    this.canViewOperators = true,
+    this.canViewAmounts = true,
+    this.canViewReports = true,
     this.allowedKhatas = const [],
     this.boundDeviceId,
     this.deviceName,
@@ -95,6 +105,11 @@ class AuthUser {
     String? role,
     bool? isActive,
     bool? canViewUsers,
+    bool? canViewProduction,
+    bool? canViewMachines,
+    bool? canViewOperators,
+    bool? canViewAmounts,
+    bool? canViewReports,
     List<String>? allowedKhatas,
     String? boundDeviceId,
     bool clearBoundDevice = false,
@@ -115,6 +130,11 @@ class AuthUser {
       role: role ?? this.role,
       isActive: isActive ?? this.isActive,
       canViewUsers: canViewUsers ?? this.canViewUsers,
+      canViewProduction: canViewProduction ?? this.canViewProduction,
+      canViewMachines: canViewMachines ?? this.canViewMachines,
+      canViewOperators: canViewOperators ?? this.canViewOperators,
+      canViewAmounts: canViewAmounts ?? this.canViewAmounts,
+      canViewReports: canViewReports ?? this.canViewReports,
       allowedKhatas: allowedKhatas ?? this.allowedKhatas,
       boundDeviceId: clearBoundDevice ? null : (boundDeviceId ?? this.boundDeviceId),
       deviceName: clearBoundDevice ? null : (deviceName ?? this.deviceName),
@@ -136,6 +156,11 @@ class AuthUser {
         'role': role,
         'isActive': isActive,
         'canViewUsers': canViewUsers,
+        'canViewProduction': canViewProduction,
+        'canViewMachines': canViewMachines,
+        'canViewOperators': canViewOperators,
+        'canViewAmounts': canViewAmounts,
+        'canViewReports': canViewReports,
         'allowedKhatas': allowedKhatas,
         'boundDeviceId': boundDeviceId,
         'deviceName': deviceName,
@@ -162,6 +187,11 @@ class AuthUser {
       role: (json['role'] as String?) ?? UserRoles.ownerAdmin,
       isActive: json['isActive'] as bool? ?? true,
       canViewUsers: json['canViewUsers'] as bool? ?? false,
+      canViewProduction: json['canViewProduction'] as bool? ?? true,
+      canViewMachines: json['canViewMachines'] as bool? ?? true,
+      canViewOperators: json['canViewOperators'] as bool? ?? true,
+      canViewAmounts: json['canViewAmounts'] as bool? ?? true,
+      canViewReports: json['canViewReports'] as bool? ?? true,
       allowedKhatas: khatas,
       boundDeviceId: (bound == null || bound.isEmpty) ? null : bound,
       deviceName: (json['deviceName'] as String?)?.trim(),

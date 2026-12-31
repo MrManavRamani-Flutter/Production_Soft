@@ -307,6 +307,109 @@ class UserDetailsScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
 
+                // Granular View Access Permissions (controlled by Owner Admin)
+                _sectionCard(
+                  cardBg,
+                  border,
+                  title: 'View Access Permissions',
+                  icon: Icons.visibility_outlined,
+                  color: accent,
+                  children: [
+                    Text(
+                      isOwner
+                          ? 'Master account always has full visibility across all sections.'
+                          : 'Choose exactly which sections this user can view. Operator names inside Khata-wise production remain visible for clarity.',
+                      style: TextStyle(fontSize: 12, color: textSec),
+                    ),
+                    const SizedBox(height: 8),
+                    _permSwitch(
+                      context,
+                      auth,
+                      user,
+                      label: 'Production Overview',
+                      subtitle: 'Allow viewing summary & Khata-wise production data',
+                      value: isOwner ? true : user.canViewProduction,
+                      enabled: !isOwner,
+                      accent: accent,
+                      onChanged: (v) => user.copyWith(
+                        canViewProduction: v,
+                        lastUpdateSummary: 'Production view ${v ? "enabled" : "hidden"} by Admin',
+                      ),
+                    ),
+                    _permSwitch(
+                      context,
+                      auth,
+                      user,
+                      label: 'Machines Section',
+                      subtitle: 'Allow viewing machine-wise production cards & details',
+                      value: isOwner ? true : user.canViewMachines,
+                      enabled: !isOwner,
+                      accent: accent,
+                      onChanged: (v) => user.copyWith(
+                        canViewMachines: v,
+                        lastUpdateSummary: 'Machines view ${v ? "enabled" : "hidden"} by Admin',
+                      ),
+                    ),
+                    _permSwitch(
+                      context,
+                      auth,
+                      user,
+                      label: 'Operators Section',
+                      subtitle: 'Allow viewing operator details (names still show inside Khata production)',
+                      value: isOwner ? true : user.canViewOperators,
+                      enabled: !isOwner,
+                      accent: accent,
+                      onChanged: (v) => user.copyWith(
+                        canViewOperators: v,
+                        lastUpdateSummary: 'Operators view ${v ? "enabled" : "hidden"} by Admin',
+                      ),
+                    ),
+                    _permSwitch(
+                      context,
+                      auth,
+                      user,
+                      label: 'Amount & Rate Values (₹)',
+                      subtitle: 'Show financial amounts & rates in dashboards and exports',
+                      value: isOwner ? true : user.canViewAmounts,
+                      enabled: !isOwner,
+                      accent: accent,
+                      onChanged: (v) => user.copyWith(
+                        canViewAmounts: v,
+                        lastUpdateSummary: 'Amounts view ${v ? "enabled" : "hidden"} by Admin',
+                      ),
+                    ),
+                    _permSwitch(
+                      context,
+                      auth,
+                      user,
+                      label: 'Reports & Export',
+                      subtitle: 'Allow viewing Reports tab and PDF/Excel export',
+                      value: isOwner ? true : user.canViewReports,
+                      enabled: !isOwner,
+                      accent: accent,
+                      onChanged: (v) => user.copyWith(
+                        canViewReports: v,
+                        lastUpdateSummary: 'Reports view ${v ? "enabled" : "hidden"} by Admin',
+                      ),
+                    ),
+                    _permSwitch(
+                      context,
+                      auth,
+                      user,
+                      label: 'Users List on Mobile',
+                      subtitle: 'Allow seeing other users (role labels stay hidden)',
+                      value: isOwner ? true : user.canViewUsers,
+                      enabled: !isOwner,
+                      accent: accent,
+                      onChanged: (v) => user.copyWith(
+                        canViewUsers: v,
+                        lastUpdateSummary: 'Users list view ${v ? "enabled" : "hidden"} by Admin',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
                 // User Activity History
                 _sectionCard(
                   cardBg,
@@ -409,6 +512,37 @@ class UserDetailsScreen extends StatelessWidget {
             ),
           ],
         ),
+      );
+
+  Widget _permSwitch(
+    BuildContext context,
+    AuthProvider auth,
+    AuthUser user, {
+    required String label,
+    required String subtitle,
+    required bool value,
+    required bool enabled,
+    required Color accent,
+    required AuthUser Function(bool next) onChanged,
+  }) =>
+      SwitchListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        activeThumbColor: accent,
+        value: value,
+        onChanged: enabled
+            ? (v) async {
+                await auth.updateUser(onChanged(v));
+                if (context.mounted) {
+                  AppSnackBar.showInfo(
+                    context,
+                    message: '$label updated for ${user.username}. Backup to sync Mobile.',
+                  );
+                }
+              }
+            : null,
+        title: Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        subtitle: Text(subtitle, style: const TextStyle(fontSize: 11)),
       );
 
   Widget _pill(String text, Color color) => Container(

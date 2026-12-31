@@ -392,6 +392,51 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
               )
             : null;
 
+    final canOverview = user?.canViewProduction ?? true;
+    final canMachines = user?.canViewMachines ?? true;
+    final canReports = user?.canViewReports ?? true;
+    final tabs = <({Widget view, NavigationDestination nav})>[
+      if (canOverview)
+        (
+          view: MobileOverviewTab(
+            snapshot: snapshot,
+            prefs: prefs,
+            accent: accent,
+            border: border,
+            filterHeader: filterHeader,
+            onRefresh: _pullRefresh,
+            topBanner: statusBanner,
+          ),
+          nav: const NavigationDestination(icon: Icon(Icons.dashboard_rounded), label: 'Overview'),
+        ),
+      if (canMachines)
+        (
+          view: MobileMachinesTab(
+            snapshot: snapshot,
+            prefs: prefs,
+            accent: accent,
+            border: border,
+            filterHeader: filterHeader,
+            onRefresh: _pullRefresh,
+          ),
+          nav: const NavigationDestination(icon: Icon(Icons.precision_manufacturing_rounded), label: 'Machines'),
+        ),
+      if (canReports)
+        (
+          view: MobileReportsTab(
+            snapshot: snapshot,
+            prefs: prefs,
+            accent: accent,
+            border: border,
+            filterHeader: filterHeader,
+            onRefresh: _pullRefresh,
+            onExportLogged: _logExport,
+          ),
+          nav: const NavigationDestination(icon: Icon(Icons.assessment_rounded), label: 'Reports'),
+        ),
+    ];
+    final safeTab = tabs.isEmpty ? 0 : _tab.clamp(0, tabs.length - 1);
+
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -441,46 +486,27 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
           ],
         ],
       ),
-      body: IndexedStack(
-        index: _tab,
-        children: [
-          MobileOverviewTab(
-            snapshot: snapshot,
-            prefs: prefs,
-            accent: accent,
-            border: border,
-            filterHeader: filterHeader,
-            onRefresh: _pullRefresh,
-            topBanner: statusBanner,
-          ),
-          MobileMachinesTab(
-            snapshot: snapshot,
-            prefs: prefs,
-            accent: accent,
-            border: border,
-            filterHeader: filterHeader,
-            onRefresh: _pullRefresh,
-          ),
-          MobileReportsTab(
-            snapshot: snapshot,
-            prefs: prefs,
-            accent: accent,
-            border: border,
-            filterHeader: filterHeader,
-            onRefresh: _pullRefresh,
-            onExportLogged: _logExport,
-          ),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_rounded), label: 'Overview'),
-          NavigationDestination(icon: Icon(Icons.precision_manufacturing_rounded), label: 'Machines'),
-          NavigationDestination(icon: Icon(Icons.assessment_rounded), label: 'Reports'),
-        ],
-      ),
+      body: tabs.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'No view sections are currently enabled for this account. Contact the administrator.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            )
+          : IndexedStack(
+              index: safeTab,
+              children: tabs.map((t) => t.view).toList(),
+            ),
+      bottomNavigationBar: tabs.length < 2
+          ? null
+          : NavigationBar(
+              selectedIndex: safeTab,
+              onDestinationSelected: (i) => setState(() => _tab = i),
+              destinations: tabs.map((t) => t.nav).toList(),
+            ),
     );
   }
 
