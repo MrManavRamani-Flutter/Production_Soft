@@ -1,0 +1,258 @@
+import 'package:flutter/material.dart';
+
+import '../core/theme/app_theme.dart';
+import '../core/utils/app_formatters.dart';
+import '../core/utils/date_parse_utils.dart';
+import '../models/app_preferences.dart';
+import '../models/production_entry.dart';
+import 'mobile_analytics.dart';
+import 'mobile_export_service.dart';
+
+/// Full-screen Excel-format read-only production sheet for Mobile Viewer.
+class MobileExcelSheetScreen extends StatefulWidget {
+  final MobileSnapshot snapshot;
+  final AppPreferences prefs;
+  final String? initialKhata;
+  final String? initialMachine;
+  final Future<void> Function(String detail)? onExportLogged;
+
+  const MobileExcelSheetScreen({
+    super.key,
+    required this.snapshot,
+    required this.prefs,
+    this.initialKhata,
+    this.initialMachine,
+    this.onExportLogged,
+  });
+
+  @override
+  State<MobileExcelSheetScreen> createState() => _MobileExcelSheetScreenState();
+}
+
+class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
+  final _searchCtrl = TextEditingController();
+  String _shiftFilter = 'All';
+  bool _sharing = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<ProductionEntry> _filtered() {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final khataLock = widget.initialKhata?.trim().toLowerCase();
+    final machineLock = widget.initialMachine?.trim().toUpperCase();
+    return widget.snapshot.entries.where((e) {
+      if (khataLock != null && e.khataName.trim().toLowerCase() != khataLock) return false;
+      if (machineLock != null && e.machineNo.trim().toUpperCase() != machineLock) return false;
+      if (_shiftFilter == 'Day' && e.shift.toLowerCase() != 'day') return false;
+      if (_shiftFilter == 'Night' && e.shift.toLowerCase() != 'night') return false;
+      if (_shiftFilter == 'OFF' && !e.isBreakdown) return false;
+      if (_shiftFilter == 'Low' && (e.isBreakdown || e.totalStitch >= widget.prefs.lowStitchThreshold)) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        final hit = e.machineNo.toLowerCase().contains(q) ||
+            e.khataName.toLowerCase().contains(q) ||
+            e.operatorName.toLowerCase().contains(q) ||
+            e.designNo.toLowerCase().contains(q) ||
+            e.frame.toLowerCase().contains(q);
+        if (!hit) return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  Future<void> _shareExcel() async {
+    setState(() => _sharing = true);
+    try {
+      await MobileExportService.shareExcelReport(snapshot: widget.snapshot, includeAmount: true);
+      await widget.onExportLogged?.call('Excel (.xlsx)');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Excel export failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = AppTheme.parseColor(widget.prefs.accentColorHex);
+    final border = AppTheme.border(context, widget.prefs);
+    final rows = _filtered();
+    final totalStitch = rows.fold<int>(0, (sum, e) => sum + e.totalStitch);
+    final totalAmount = rows.fold<double>(0, (sum, e) => sum + e.finalAmount);
+    final offCount = rows.where((e) => e.isBreakdown).length;
+    final title = widget.initialMachine != null
+        ? '${widget.initialKhata ?? ""} • ${widget.initialMachine} Excel'
+        : (widget.initialKhata != null ? '${widget.initialKhata} Excel Sheet' : 'Production Excel Sheet');
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(title),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilledButton.icon(
+              onPressed: _sharing ? null : _shareExcel,
+              style: FilledButton.styleFrom(backgroundColor: accent),
+              icon: const Icon(Icons.table_chart_rounded, size: 16),
+              label: const Text('Share .xlsx'),
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+            decoration: BoxDecoration(
+              color: AppTheme.cardBg(context, widget.prefs),
+              border: Border(bottom: BorderSide(color: border)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: 'Filter by M.No, Operator, Design, Frame...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(widget.prefs.borderRadius)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: const ['All', 'Day', 'Night', 'OFF', 'Low']
+                      .map((f) => ChoiceChip(
+                            label: Text(f, style: const TextStyle(fontSize: 11.5)),
+                            selected: _shiftFilter == f,
+                            onSelected: (_) => setState(() => _shiftFilter = f),
+                          ))
+                      .toList(),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  children: [
+                    _summaryChip('Rows: ${rows.length}', accent),
+                    _summaryChip('Stitch: ${AppFormatters.formatInt(totalStitch)}', AppTheme.infoBlue),
+                    _summaryChip(
+                      'Amt: ${widget.prefs.currencySymbol}${AppFormatters.formatAmount(totalAmount)}',
+                      AppTheme.successGreen,
+                    ),
+                    if (offCount > 0) _summaryChip('OFF: $offCount', AppTheme.dangerRed),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: rows.isEmpty
+                ? const Center(child: Text('No entries match your filter.'))
+                : Scrollbar(
+                    thumbVisibility: true,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.vertical,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: DataTable(
+                          headingRowHeight: 40,
+                          dataRowMinHeight: 38,
+                          dataRowMaxHeight: 52,
+                          columnSpacing: 14,
+                          horizontalMargin: 12,
+                          headingRowColor: WidgetStatePropertyAll(accent.withValues(alpha: 0.14)),
+                          border: TableBorder.all(color: border.withValues(alpha: 0.55), width: 0.7),
+                          columns: const [
+                            DataColumn(label: Text('#', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('Date', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('Khata', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('M.No', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('Shift', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('Operator', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('Design', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('Frame', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('T.Brk', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
+                            DataColumn(label: Text('Stitch', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
+                            DataColumn(label: Text('Amount', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
+                            DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
+                            DataColumn(label: Text('Notes', style: TextStyle(fontWeight: FontWeight.bold))),
+                          ],
+                          rows: [
+                            for (int i = 0; i < rows.length; i++)
+                              () {
+                                final e = rows[i];
+                                final isLow = !e.isBreakdown && e.totalStitch < widget.prefs.lowStitchThreshold;
+                                final status = e.isBreakdown ? 'OFF' : (isLow ? 'LOW' : 'OK');
+                                final statusColor = e.isBreakdown
+                                    ? AppTheme.dangerRed
+                                    : (isLow ? AppTheme.warningAmber : AppTheme.successGreen);
+                                return DataRow(
+                                  color: WidgetStatePropertyAll(
+                                    i.isEven ? Colors.transparent : border.withValues(alpha: 0.12),
+                                  ),
+                                  cells: [
+                                    DataCell(Text('${i + 1}')),
+                                    DataCell(Text(DateParseUtils.formatDmy(e.date))),
+                                    DataCell(Text(e.khataName, style: const TextStyle(fontWeight: FontWeight.w600))),
+                                    DataCell(Text(e.machineNo, style: TextStyle(fontWeight: FontWeight.bold, color: accent))),
+                                    DataCell(Text(e.shift)),
+                                    DataCell(Text(e.operatorName.isEmpty ? '-' : e.operatorName)),
+                                    DataCell(Text(e.designNo.isEmpty ? '-' : e.designNo)),
+                                    DataCell(Text(e.frame.isEmpty ? '-' : e.frame)),
+                                    DataCell(Text('${e.threadBreakCount}')),
+                                    DataCell(Text(AppFormatters.formatInt(e.totalStitch), style: const TextStyle(fontWeight: FontWeight.w600))),
+                                    DataCell(Text(
+                                      '${widget.prefs.currencySymbol}${AppFormatters.formatAmount(e.finalAmount)}',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.successGreen),
+                                    )),
+                                    DataCell(
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: statusColor.withValues(alpha: 0.15),
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          status,
+                                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: statusColor),
+                                        ),
+                                      ),
+                                    ),
+                                    DataCell(Text(e.notes.isEmpty ? '-' : e.notes)),
+                                  ],
+                                );
+                              }(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryChip(String label, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.13),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
+        child: Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: color)),
+      );
+}
+

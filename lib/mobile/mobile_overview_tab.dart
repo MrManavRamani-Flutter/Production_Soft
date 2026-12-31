@@ -5,9 +5,12 @@ import '../core/utils/app_formatters.dart';
 import '../core/utils/date_parse_utils.dart';
 import '../models/app_preferences.dart';
 import 'mobile_analytics.dart';
+import 'mobile_excel_sheet_screen.dart';
+import 'mobile_machine_detail_screen.dart';
+import 'mobile_pdf_preview_screen.dart';
 
-/// Mobile Tab 1: High-density Read-Only Overview with zero ellipsis, zero horizontal scroll,
-/// and full pull-to-refresh support.
+/// Mobile Tab 1: Executive Read-Only Overview with KPI grid, charts, Khata drilldown,
+/// quick Excel/PDF Preview buttons, zero ellipsis, zero horizontal scroll, and pull-to-refresh.
 class MobileOverviewTab extends StatelessWidget {
   final MobileSnapshot snapshot;
   final AppPreferences prefs;
@@ -31,10 +34,21 @@ class MobileOverviewTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = snapshot;
+    final cardBg = AppTheme.cardBg(context, prefs);
+    final textSec = AppTheme.textSecondary(context, prefs);
     final pct = (s.capacityRatio * 100).round();
     final deltaPositive = s.stitchDelta >= 0;
     final totalShiftStitch = (s.dayStitch + s.nightStitch).clamp(1, 1 << 30);
     final dayShare = s.dayStitch / totalShiftStitch;
+    final dayPct = s.totalStitch <= 0 ? 0 : (dayShare * 100).round();
+    final nightPct = s.totalStitch <= 0 ? 0 : (100 - dayPct);
+
+    final totalMachines = s.machineRows.length;
+    final idleMachines = s.machineRows.where((r) => r.isIdle).length;
+    final runningMachines = (totalMachines - idleMachines).clamp(0, totalMachines);
+    final activeShifts = s.entries.where((e) => !e.isBreakdown).length;
+    final avgStitch = activeShifts == 0 ? 0 : (s.totalStitch / activeShifts).round();
+
     final trendEntries = s.dailyStitch.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
     final recentTrend = trendEntries.length > 7 ? trendEntries.sublist(trendEntries.length - 7) : trendEntries;
     final maxDaily = recentTrend.isEmpty
@@ -50,35 +64,51 @@ class MobileOverviewTab extends StatelessWidget {
           if (topBanner != null) ...[topBanner!, const SizedBox(height: 10)],
           filterHeader,
           const SizedBox(height: 12),
-          // Hero Production Card
+          // Hero Executive Production Card
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(15),
             decoration: BoxDecoration(
-              color: AppTheme.cardBg(context, prefs),
-              borderRadius: BorderRadius.circular(prefs.borderRadius),
-              border: Border.all(color: border),
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: accent.withValues(alpha: 0.4)),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [accent.withValues(alpha: 0.14), cardBg],
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${s.range.label} Production (${DateParseUtils.formatDmy(s.range.start)}'
-                  '${s.range.dayCount > 1 ? ' to ${DateParseUtils.formatDmy(s.range.end)}' : ''})',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary(context, prefs)),
-                ),
-                const SizedBox(height: 6),
                 Wrap(
-                  spacing: 12,
-                  runSpacing: 6,
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '${s.range.label} Production (${DateParseUtils.formatDmy(s.range.start)}'
+                      '${s.range.dayCount > 1 ? ' to ${DateParseUtils.formatDmy(s.range.end)}' : ''})',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSec),
+                    ),
+                    _badge(
+                      '$pct% Capacity',
+                      pct >= 85 ? AppTheme.successGreen : (pct >= 50 ? AppTheme.warningAmber : AppTheme.dangerRed),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.end,
                   children: [
                     Text(
                       '${prefs.currencySymbol}${AppFormatters.formatAmount(s.totalAmount)}',
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppTheme.successGreen),
+                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: AppTheme.successGreen),
                     ),
                     Text(
                       '${AppFormatters.formatInt(s.totalStitch)} Stitch',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: accent),
+                      style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: accent),
                     ),
                   ],
                 ),
@@ -92,19 +122,19 @@ class MobileOverviewTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Capacity: ${s.entries.length}/${s.expectedSlots} slots ($pct%) • Missing: ${s.missingSlots} • OFF: ${s.offCount} • Samples: ${s.sampleCount}',
+                  '${s.entries.length} of ${s.expectedSlots} shifts filled • Missing: ${s.missingSlots} • OFF: ${s.offCount} • Samples: ${s.sampleCount}',
                   style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                   decoration: BoxDecoration(
                     color: (deltaPositive ? AppTheme.successGreen : AppTheme.dangerRed).withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    'vs Previous: ${deltaPositive ? '+' : ''}${AppFormatters.formatInt(s.stitchDelta)} stitch '
+                    'vs Previous Period: ${deltaPositive ? '+' : ''}${AppFormatters.formatInt(s.stitchDelta)} stitch '
                     '(${s.amountDelta >= 0 ? '+' : ''}${prefs.currencySymbol}${AppFormatters.formatAmount(s.amountDelta)})',
                     style: TextStyle(
                       fontSize: 11.5,
@@ -113,22 +143,98 @@ class MobileOverviewTab extends StatelessWidget {
                     ),
                   ),
                 ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => MobileExcelSheetScreen(snapshot: s, prefs: prefs)),
+                      ),
+                      style: FilledButton.styleFrom(backgroundColor: accent),
+                      icon: const Icon(Icons.table_chart_rounded, size: 16),
+                      label: const Text('Excel Sheet'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => MobilePdfPreviewScreen(snapshot: s, prefs: prefs)),
+                      ),
+                      icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
+                      label: const Text('Preview PDF'),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
           const SizedBox(height: 12),
-          // Day vs Night Proportional Bar
+          // 2x2 Informative KPI Grid
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const gap = 8.0;
+              final tileW = (constraints.maxWidth - gap) / 2;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  _kpiCard(
+                    width: tileW,
+                    cardBg: cardBg,
+                    border: border,
+                    icon: Icons.precision_manufacturing_rounded,
+                    color: AppTheme.infoBlue,
+                    title: 'Active Machines',
+                    value: '$runningMachines / $totalMachines',
+                    subtitle: '$idleMachines machines idle',
+                  ),
+                  _kpiCard(
+                    width: tileW,
+                    cardBg: cardBg,
+                    border: border,
+                    icon: Icons.speed_rounded,
+                    color: accent,
+                    title: 'Avg Stitch / Shift',
+                    value: AppFormatters.formatInt(avgStitch),
+                    subtitle: '$activeShifts working shifts',
+                  ),
+                  _kpiCard(
+                    width: tileW,
+                    cardBg: cardBg,
+                    border: border,
+                    icon: Icons.wb_sunny_outlined,
+                    color: AppTheme.warningAmber,
+                    title: 'Shift Mix (D / N)',
+                    value: '$dayPct% / $nightPct%',
+                    subtitle: '${s.dayCount} Day • ${s.nightCount} Night',
+                  ),
+                  _kpiCard(
+                    width: tileW,
+                    cardBg: cardBg,
+                    border: border,
+                    icon: Icons.warning_amber_rounded,
+                    color: s.attentionRows.isEmpty ? AppTheme.successGreen : AppTheme.dangerRed,
+                    title: 'Attention / OFF',
+                    value: '${s.attentionRows.length}',
+                    subtitle: '${s.offCount} OFF • ${s.missingSlots} missing',
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          // Day vs Night Visual Comparison Card
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
-              color: AppTheme.cardBg(context, prefs),
-              borderRadius: BorderRadius.circular(prefs.borderRadius),
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Day vs Night Split', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                const Text('Day vs Night Output Split', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                 const SizedBox(height: 8),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(6),
@@ -145,33 +251,86 @@ class MobileOverviewTab extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 12,
-                  runSpacing: 4,
+                  runSpacing: 6,
                   children: [
-                    Text('Day (${s.dayCount}): ${AppFormatters.formatInt(s.dayStitch)}', style: const TextStyle(fontSize: 11.5, color: AppTheme.infoBlue, fontWeight: FontWeight.w600)),
-                    Text('Night (${s.nightCount}): ${AppFormatters.formatInt(s.nightStitch)}', style: const TextStyle(fontSize: 11.5, color: AppTheme.warningAmber, fontWeight: FontWeight.w600)),
+                    Text(
+                      'Day (${s.dayCount} shifts • $dayPct%): ${AppFormatters.formatInt(s.dayStitch)} stitch',
+                      style: const TextStyle(fontSize: 11.5, color: AppTheme.infoBlue, fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      'Night (${s.nightCount} shifts • $nightPct%): ${AppFormatters.formatInt(s.nightStitch)} stitch',
+                      style: const TextStyle(fontSize: 11.5, color: AppTheme.warningAmber, fontWeight: FontWeight.w600),
+                    ),
                   ],
                 ),
               ],
             ),
           ),
           const SizedBox(height: 12),
-          // Daily Production Trend
-          if (recentTrend.isNotEmpty)
+          // Daily Production Trend Chart
+          if (recentTrend.isNotEmpty) ...[
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(13),
               decoration: BoxDecoration(
-                color: AppTheme.cardBg(context, prefs),
-                borderRadius: BorderRadius.circular(prefs.borderRadius),
+                color: cardBg,
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Daily Production Trend', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                  const SizedBox(height: 8),
+                  const Text('Daily Production Chart', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  const SizedBox(height: 10),
+                  if (recentTrend.length > 1) ...[
+                    SizedBox(
+                      height: 110,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          for (final e in recentTrend)
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 3),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      '${(e.value / 1000).round()}k',
+                                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: textSec),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Expanded(
+                                      child: Align(
+                                        alignment: Alignment.bottomCenter,
+                                        child: FractionallySizedBox(
+                                          heightFactor: (e.value / maxDaily).clamp(0.08, 1.0),
+                                          child: Container(
+                                            width: double.infinity,
+                                            decoration: BoxDecoration(
+                                              color: accent,
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${e.key.day}/${e.key.month}',
+                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 18),
+                  ],
                   for (final e in recentTrend)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
@@ -196,59 +355,69 @@ class MobileOverviewTab extends StatelessWidget {
                 ],
               ),
             ),
-          const SizedBox(height: 12),
-          // Khata Progress Bars
+            const SizedBox(height: 12),
+          ],
+          // Khata-wise Progress (Tap to open Khata Excel Sheet)
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
-              color: AppTheme.cardBg(context, prefs),
-              borderRadius: BorderRadius.circular(prefs.borderRadius),
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Khata Progress', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                Text('Khata Progress (Tap for Excel)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                 const SizedBox(height: 8),
                 if (s.khataStats.isEmpty)
                   const Text('No Khata records in this period.', style: TextStyle(fontSize: 12))
                 else
                   for (final k in s.khataStats)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 2,
-                            children: [
-                              Text('${k.khataName}: ${k.entries}/${k.expectedSlots} slots', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                              Text('${prefs.currencySymbol}${AppFormatters.formatAmount(k.totalAmount)}', style: const TextStyle(fontSize: 12, color: AppTheme.successGreen, fontWeight: FontWeight.w600)),
-                              Text('${AppFormatters.formatInt(k.totalStitch)} stitch', style: TextStyle(fontSize: 11.5, color: accent)),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          LinearProgressIndicator(
-                            value: k.capacityRatio,
-                            minHeight: 7,
-                            borderRadius: BorderRadius.circular(4),
-                            color: k.capacityRatio >= 0.85 ? AppTheme.successGreen : (k.capacityRatio >= 0.5 ? AppTheme.warningAmber : AppTheme.dangerRed),
-                            backgroundColor: border.withValues(alpha: 0.35),
-                          ),
-                        ],
+                    InkWell(
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MobileExcelSheetScreen(snapshot: s, prefs: prefs, initialKhata: k.khataName),
+                        ),
+                      ),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 2,
+                              children: [
+                                Text('${k.khataName}: ${k.entries}/${k.expectedSlots} slots', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                                Text('${prefs.currencySymbol}${AppFormatters.formatAmount(k.totalAmount)}', style: const TextStyle(fontSize: 12, color: AppTheme.successGreen, fontWeight: FontWeight.w600)),
+                                Text('${AppFormatters.formatInt(k.totalStitch)} stitch', style: TextStyle(fontSize: 11.5, color: accent)),
+                                if (k.offCount > 0) Text('OFF: ${k.offCount}', style: const TextStyle(fontSize: 11.5, color: AppTheme.dangerRed, fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            LinearProgressIndicator(
+                              value: k.capacityRatio,
+                              minHeight: 7,
+                              borderRadius: BorderRadius.circular(4),
+                              color: k.capacityRatio >= 0.85 ? AppTheme.successGreen : (k.capacityRatio >= 0.5 ? AppTheme.warningAmber : AppTheme.dangerRed),
+                              backgroundColor: border.withValues(alpha: 0.35),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
               ],
             ),
           ),
           const SizedBox(height: 12),
-          // Attention List: Missing / Idle / Low
+          // Attention Needed List (Tap to open Full-Screen Machine Detail)
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
-              color: AppTheme.cardBg(context, prefs),
-              borderRadius: BorderRadius.circular(prefs.borderRadius),
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: border),
             ),
             child: Column(
@@ -260,31 +429,24 @@ class MobileOverviewTab extends StatelessWidget {
                   const Text('All machines running cleanly in this period.', style: TextStyle(fontSize: 12, color: AppTheme.successGreen))
                 else
                   for (final r in s.attentionRows)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 2,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: (r.isLow ? AppTheme.warningAmber : AppTheme.dangerRed).withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              r.statusTag,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.bold,
-                                color: r.isLow ? AppTheme.warningAmber : AppTheme.dangerRed,
-                              ),
-                            ),
-                          ),
-                          Text('${r.machine.khataName} • ${r.machine.machineNo}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                          Text('${AppFormatters.formatInt(r.totalStitch)} stitch', style: const TextStyle(fontSize: 11.5)),
-                        ],
+                    InkWell(
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MobileMachineDetailScreen(row: r, snapshot: s, prefs: prefs),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _badge(r.statusTag, r.isLow ? AppTheme.warningAmber : AppTheme.dangerRed),
+                            Text('${r.machine.khataName} • ${r.machine.machineNo}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                            Text('${AppFormatters.formatInt(r.totalStitch)} stitch', style: const TextStyle(fontSize: 11.5)),
+                          ],
+                        ),
                       ),
                     ),
               ],
@@ -294,5 +456,49 @@ class MobileOverviewTab extends StatelessWidget {
       ),
     );
   }
-}
 
+  Widget _badge(String text, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(text, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: color)),
+      );
+
+  Widget _kpiCard({
+    required double width,
+    required Color cardBg,
+    required Color border,
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String value,
+    required String subtitle,
+  }) =>
+      Container(
+        width: width,
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 15, color: color),
+                const SizedBox(width: 5),
+                Expanded(child: Text(title, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
+              ],
+            ),
+            const SizedBox(height: 5),
+            Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color)),
+            const SizedBox(height: 2),
+            Text(subtitle, style: const TextStyle(fontSize: 10.5)),
+          ],
+        ),
+      );
+}

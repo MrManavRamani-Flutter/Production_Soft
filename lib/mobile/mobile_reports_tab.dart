@@ -4,10 +4,13 @@ import '../core/theme/app_theme.dart';
 import '../core/utils/app_formatters.dart';
 import '../models/app_preferences.dart';
 import 'mobile_analytics.dart';
+import 'mobile_excel_sheet_screen.dart';
 import 'mobile_export_service.dart';
+import 'mobile_machine_detail_screen.dart';
+import 'mobile_pdf_preview_screen.dart';
 
 /// Mobile Tab 3: Interactive Report View Switcher (`Period Summary`, `Khata Breakdown`, `Idle & Shortfall`)
-/// plus PDF (With/Without Amount) and Excel (`.xlsx`) sharing.
+/// plus live PDF Preview (With/Without Amount), Excel Sheet viewer, and Share actions.
 class MobileReportsTab extends StatefulWidget {
   final MobileSnapshot snapshot;
   final AppPreferences prefs;
@@ -52,6 +55,19 @@ class _MobileReportsTabState extends State<MobileReportsTab> {
     }
   }
 
+  void _openPdfPreview(bool includeAmount) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MobilePdfPreviewScreen(
+          snapshot: widget.snapshot,
+          prefs: widget.prefs,
+          initialIncludeAmount: includeAmount,
+          onExportLogged: widget.onExportLogged,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = widget.snapshot;
@@ -76,26 +92,59 @@ class _MobileReportsTabState extends State<MobileReportsTab> {
           ),
           const SizedBox(height: 10),
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
               color: AppTheme.cardBg(context, widget.prefs),
               border: Border.all(color: widget.border),
-              borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
+              borderRadius: BorderRadius.circular(12),
             ),
-            child: _buildActiveView(s),
+            child: _buildActiveView(context, s),
           ),
           const SizedBox(height: 12),
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
               color: AppTheme.cardBg(context, widget.prefs),
               border: Border.all(color: widget.border),
-              borderRadius: BorderRadius.circular(widget.prefs.borderRadius),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Export & Share Report', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                const Text('PDF Preview & Excel Sheet', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => _openPdfPreview(true),
+                      style: FilledButton.styleFrom(backgroundColor: widget.accent),
+                      icon: const Icon(Icons.visibility_rounded, size: 16),
+                      label: const Text('Preview PDF (With Amt)'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _openPdfPreview(false),
+                      icon: const Icon(Icons.visibility_outlined, size: 16),
+                      label: const Text('Preview PDF (No Amt)'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MobileExcelSheetScreen(
+                            snapshot: s,
+                            prefs: widget.prefs,
+                            onExportLogged: widget.onExportLogged,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.table_view_rounded, size: 16),
+                      label: const Text('Open Excel Table'),
+                    ),
+                  ],
+                ),
+                const Divider(height: 20),
+                const Text('Quick Share Files', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -141,7 +190,7 @@ class _MobileReportsTabState extends State<MobileReportsTab> {
     );
   }
 
-  Widget _buildActiveView(MobileSnapshot s) {
+  Widget _buildActiveView(BuildContext context, MobileSnapshot s) {
     if (_view == 'Khata Breakdown') {
       if (s.khataStats.isEmpty) return const Text('No Khata data in this period.');
       return Column(
@@ -150,14 +199,30 @@ class _MobileReportsTabState extends State<MobileReportsTab> {
           const Text('Khata Breakdown', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
           const Divider(height: 16),
           for (final k in s.khataStats)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('${k.khataName} (${k.entries}/${k.expectedSlots} slots)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  Text('Stitch: ${AppFormatters.formatInt(k.totalStitch)} • Amount: ${widget.prefs.currencySymbol}${AppFormatters.formatAmount(k.totalAmount)} • OFF: ${k.offCount}', style: const TextStyle(fontSize: 12)),
-                ],
+            InkWell(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => MobileExcelSheetScreen(snapshot: s, prefs: widget.prefs, initialKhata: k.khataName),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${k.khataName} (${k.entries}/${k.expectedSlots} slots)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(height: 3),
+                    Text('Stitch: ${AppFormatters.formatInt(k.totalStitch)} • Amount: ${widget.prefs.currencySymbol}${AppFormatters.formatAmount(k.totalAmount)} • OFF: ${k.offCount}', style: const TextStyle(fontSize: 12)),
+                    const SizedBox(height: 4),
+                    LinearProgressIndicator(
+                      value: k.capacityRatio,
+                      minHeight: 6,
+                      borderRadius: BorderRadius.circular(4),
+                      color: k.capacityRatio >= 0.85 ? AppTheme.successGreen : AppTheme.warningAmber,
+                      backgroundColor: widget.border.withValues(alpha: 0.35),
+                    ),
+                  ],
+                ),
               ),
             ),
         ],
@@ -174,11 +239,18 @@ class _MobileReportsTabState extends State<MobileReportsTab> {
           Text('Idle & Shortfall (${s.attentionRows.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
           const Divider(height: 16),
           for (final r in s.attentionRows)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                '${r.statusTag}: ${r.machine.khataName} • ${r.machine.machineNo} — Stitch: ${AppFormatters.formatInt(r.totalStitch)}',
-                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            InkWell(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => MobileMachineDetailScreen(row: r, snapshot: s, prefs: widget.prefs),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  '${r.statusTag}: ${r.machine.khataName} • ${r.machine.machineNo} — Stitch: ${AppFormatters.formatInt(r.totalStitch)}',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
               ),
             ),
         ],
@@ -201,4 +273,3 @@ class _MobileReportsTabState extends State<MobileReportsTab> {
     );
   }
 }
-

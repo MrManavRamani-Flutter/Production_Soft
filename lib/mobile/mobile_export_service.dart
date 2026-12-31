@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -9,22 +10,35 @@ import '../core/utils/production_pdf_builder.dart';
 import '../models/app_preferences.dart';
 import 'mobile_analytics.dart';
 
-/// Generates and shares read-only PDF & Excel reports from Mobile Viewer.
+/// Generates, previews, and shares read-only PDF & Excel reports from Mobile Viewer.
 abstract final class MobileExportService {
+  static Future<Uint8List> buildPdfBytes({
+    required MobileSnapshot snapshot,
+    required AppPreferences prefs,
+    required bool includeAmount,
+  }) {
+    final config = PdfReportConfig(
+      includeAmount: includeAmount,
+      headerTitle: 'Production Report (${snapshot.range.label})',
+      headerSubtitle:
+          '${DateParseUtils.formatDmy(snapshot.range.start)} to ${DateParseUtils.formatDmy(snapshot.range.end)}',
+    );
+    return ProductionPdfBuilder.build(
+      rows: snapshot.entries,
+      prefs: prefs,
+      config: config,
+    );
+  }
+
   static Future<void> sharePdfReport({
     required MobileSnapshot snapshot,
     required AppPreferences prefs,
     required bool includeAmount,
   }) async {
-    final config = PdfReportConfig(
-      includeAmount: includeAmount,
-      headerTitle: 'Production Report (${snapshot.range.label})',
-      headerSubtitle: '${DateParseUtils.formatDmy(snapshot.range.start)} to ${DateParseUtils.formatDmy(snapshot.range.end)}',
-    );
-    final bytes = await ProductionPdfBuilder.build(
-      rows: snapshot.entries,
+    final bytes = await buildPdfBytes(
+      snapshot: snapshot,
       prefs: prefs,
-      config: config,
+      includeAmount: includeAmount,
     );
     final dir = await getTemporaryDirectory();
     final tag = includeAmount ? 'with_amount' : 'no_amount';
@@ -51,6 +65,8 @@ abstract final class MobileExportService {
       TextCellValue('Shift'),
       TextCellValue('Operator'),
       TextCellValue('Design'),
+      TextCellValue('Frame'),
+      TextCellValue('T.Break'),
       TextCellValue('Stitch'),
       if (includeAmount) TextCellValue('Amount'),
       TextCellValue('Status'),
@@ -66,6 +82,8 @@ abstract final class MobileExportService {
         TextCellValue(e.shift),
         TextCellValue(e.operatorName),
         TextCellValue(e.designNo),
+        TextCellValue(e.frame),
+        IntCellValue(e.threadBreakCount),
         IntCellValue(e.totalStitch),
         if (includeAmount) DoubleCellValue(e.finalAmount),
         TextCellValue(e.isBreakdown ? 'OFF' : (e.isSample ? 'SAMPLE' : 'OK')),

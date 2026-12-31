@@ -12,19 +12,23 @@ import '../models/user_activity_log.dart';
 import '../providers/auth_provider.dart';
 import '../providers/production_state.dart';
 
-/// Opens the Mobile Profile, Password, Optional Users List & Clear Local Data sheet.
+/// Opens the Mobile Profile, Password, Optional Users List & Clear Local Data page (full-screen).
 Future<void> showMobileProfileSheet(
   BuildContext context, {
   required VoidCallback onDataCleared,
   bool promptCompleteProfile = false,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (_) => MobileProfileSheet(
-      onDataCleared: onDataCleared,
-      promptCompleteProfile: promptCompleteProfile,
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('Profile & Sync Settings')),
+        body: SafeArea(
+          child: MobileProfileSheet(
+            onDataCleared: onDataCleared,
+            promptCompleteProfile: promptCompleteProfile,
+          ),
+        ),
+      ),
     ),
   );
 }
