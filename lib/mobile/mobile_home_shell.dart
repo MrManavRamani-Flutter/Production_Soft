@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -28,11 +29,12 @@ class MobileHomeShell extends StatefulWidget {
   State<MobileHomeShell> createState() => _MobileHomeShellState();
 }
 
-class _MobileHomeShellState extends State<MobileHomeShell> {
+class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingObserver {
   int _tab = 0;
   bool _booting = true;
   bool _needsLogin = false;
   bool _clearedNotice = false;
+  Timer? _retryTimer;
   MobileDatePreset _preset = MobileDatePreset.today;
   DateTime? _pickedDate;
   DateTime? _pickedMonth;
@@ -41,7 +43,56 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _startup());
+    _retryTimer = Timer.periodic(const Duration(seconds: 30), (_) => _retryIfPendingOrOffline());
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      _autoSyncOnOpenOrResume();
+    }
+  }
+
+  Future<void> _retryIfPendingOrOffline() async {
+    if (!mounted) return;
+    final sync = context.read<DriveSyncManager>();
+    if (!sync.isOffline && !sync.hasPendingUserBackup && sync.pendingLogsCount == 0) return;
+    final online = await sync.checkOnline();
+    if (online && sync.isConnected && (sync.hasPendingUserBackup || sync.pendingLogsCount > 0)) {
+      await _autoSyncOnOpenOrResume();
+    }
+  }
+
+  Future<void> _autoSyncOnOpenOrResume() async {
+    if (!mounted) return;
+    final state = context.read<ProductionState>();
+    final auth = context.read<AuthProvider>();
+    final sync = context.read<DriveSyncManager>();
+    final online = await sync.checkOnline();
+    if (!online || !sync.isConnected) return;
+    // Always push pending Mobile profile/password updates BEFORE pulling remote backup
+    await sync.flushPendingMobileBackup(auth);
+    final restored = await sync.pullLatestFromDrive(
+      state: state,
+      auth: auth,
+      onlyIfNewer: state.entries.isNotEmpty,
+    );
+    if (restored && mounted && _clearedNotice) {
+      setState(() => _clearedNotice = false);
+    }
+    if (!auth.isAuthenticated && mounted) {
+      setState(() => _needsLogin = true);
+    }
   }
 
   Future<void> _startup() async {
@@ -52,11 +103,15 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
 
     final connected = await sync.init();
     if (connected) {
-      await sync.pullLatestFromDrive(
-        state: state,
-        auth: auth,
-        onlyIfNewer: state.entries.isNotEmpty,
-      );
+      final online = await sync.checkOnline();
+      if (online) {
+        await sync.flushPendingMobileBackup(auth);
+        await sync.pullLatestFromDrive(
+          state: state,
+          auth: auth,
+          onlyIfNewer: state.entries.isNotEmpty,
+        );
+      }
       if (mounted) {
         setState(() {
           _needsLogin = true;
@@ -99,6 +154,19 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
       if (mounted) AppSnackBar.showWarning(context, message: 'Connect Google Drive first to sync.');
       return;
     }
+    final online = await sync.checkOnline();
+    if (!online) {
+      if (mounted) {
+        AppSnackBar.showWarning(
+          context,
+          message: sync.hasPendingUserBackup
+              ? 'Offline — Backup pending. Will auto-sync when internet returns.'
+              : 'Offline — No internet connection.',
+        );
+      }
+      return;
+    }
+    await sync.flushPendingMobileBackup(auth);
     final restored = await sync.pullLatestFromDrive(state: state, auth: auth);
     if (restored && mounted && _clearedNotice) {
       setState(() => _clearedNotice = false);
@@ -189,7 +257,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
     );
 
     final filterHeader = _buildFilterHeader(context, availableKhatas);
-    final connectBanner = !sync.isConnected
+    final statusBanner = !sync.isConnected
         ? Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -215,17 +283,62 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
               ],
             ),
           )
-        : _clearedNotice
+        : (sync.isOffline || sync.hasPendingUserBackup || _clearedNotice)
             ? Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: AppTheme.infoBlue.withValues(alpha: 0.14),
+                  color: (sync.isOffline || sync.hasPendingUserBackup
+                          ? AppTheme.warningAmber
+                          : AppTheme.infoBlue)
+                      .withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(prefs.borderRadius),
-                  border: Border.all(color: AppTheme.infoBlue),
+                  border: Border.all(
+                    color: sync.isOffline || sync.hasPendingUserBackup
+                        ? AppTheme.warningAmber
+                        : AppTheme.infoBlue,
+                  ),
                 ),
-                child: const Text(
-                  'Local data cleared — Pull down to refresh and restore from Google Drive.',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (sync.isOffline)
+                      const Row(
+                        children: [
+                          Icon(Icons.wifi_off_rounded, size: 16, color: AppTheme.warningAmber),
+                          SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Offline — No internet connection.',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (sync.hasPendingUserBackup)
+                      Padding(
+                        padding: EdgeInsets.only(top: sync.isOffline ? 4 : 0),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.cloud_upload_outlined, size: 16, color: AppTheme.warningAmber),
+                            SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Backup pending — Your profile/password change will auto-backup when internet returns.',
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (_clearedNotice)
+                      Padding(
+                        padding: EdgeInsets.only(top: (sync.isOffline || sync.hasPendingUserBackup) ? 4 : 0),
+                        child: const Text(
+                          'Local data cleared — Pull down to refresh and restore from Google Drive.',
+                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                        ),
+                      ),
+                  ],
                 ),
               )
             : null;
@@ -278,7 +391,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
             border: border,
             filterHeader: filterHeader,
             onRefresh: _pullRefresh,
-            topBanner: connectBanner,
+            topBanner: statusBanner,
           ),
           MobileMachinesTab(
             snapshot: snapshot,

@@ -67,15 +67,14 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
     super.dispose();
   }
 
-  Future<void> _logProfileEvent(
-    DriveSyncManager sync,
+  Future<UserActivityLog> _buildProfileEvent(
     AuthUser user, {
     required String eventType,
     required String details,
   }) async {
     final devId = await const FlutterSecureStorage().read(key: 'pp_mobile_device_id_v1') ?? 'mobile';
     final now = DateTime.now();
-    await sync.writeActivityLog(UserActivityLog(
+    return UserActivityLog(
       id: '${now.microsecondsSinceEpoch}',
       userId: user.id,
       username: user.username,
@@ -87,7 +86,7 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
       loginAt: user.lastLogin ?? now,
       lastActiveAt: now,
       details: details,
-    ));
+    );
   }
 
   Future<void> _saveName() async {
@@ -100,27 +99,38 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
     });
     try {
       await auth.updateOwnProfile(displayName: _nameCtrl.text);
+      final updated = auth.currentUser;
+      final log = updated == null
+          ? null
+          : await _buildProfileEvent(
+              updated,
+              eventType: ActivityEventTypes.profileUpdated,
+              details: 'Display Name: "$oldName" → "${updated.displayName}"',
+            );
       var synced = false;
-      if (sync.isConnected) {
-        synced = await sync.uploadUsersOnly(auth);
-        final updated = auth.currentUser;
-        if (synced && updated != null) {
-          await _logProfileEvent(
-            sync,
-            updated,
-            eventType: ActivityEventTypes.profileUpdated,
-            details: 'Display Name: "$oldName" → "${updated.displayName}"',
-          );
+      final online = await sync.checkOnline();
+      if (online && sync.isConnected) {
+        try {
+          synced = await sync.uploadUsersOnly(auth);
+          if (synced && log != null) {
+            await sync.writeActivityLog(log);
+          }
+        } catch (_) {
+          synced = false;
         }
+      }
+      if (!synced) {
+        await sync.markPendingUserBackup(true);
+        if (log != null) await sync.queuePendingActivityLog(log);
       }
       if (!mounted) return;
       setState(() {
-        _statusIsError = !synced && sync.isConnected;
+        _statusIsError = !synced;
         _statusMsg = synced
-            ? 'Profile name saved and synced to Google Drive.'
-            : sync.isConnected
-                ? 'Profile name saved locally, but Drive sync is unavailable right now.'
-                : 'Profile name saved locally.';
+            ? 'Profile name saved and auto-backed up to Google Drive.'
+            : !online
+                ? 'Offline — Profile saved locally. Backup pending (will auto-sync when internet returns).'
+                : 'Profile saved locally. Backup pending (will auto-retry on next sync).';
       });
     } catch (e) {
       if (!mounted) return;
@@ -146,30 +156,41 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
         newPassword: _newPassCtrl.text,
         confirmPassword: _confirmPassCtrl.text,
       );
+      final updated = auth.currentUser;
+      final log = updated == null
+          ? null
+          : await _buildProfileEvent(
+              updated,
+              eventType: ActivityEventTypes.passwordChanged,
+              details: 'Password changed on Mobile',
+            );
       var synced = false;
-      if (sync.isConnected) {
-        synced = await sync.uploadUsersOnly(auth);
-        final updated = auth.currentUser;
-        if (synced && updated != null) {
-          await _logProfileEvent(
-            sync,
-            updated,
-            eventType: ActivityEventTypes.passwordChanged,
-            details: 'Password changed on Mobile',
-          );
+      final online = await sync.checkOnline();
+      if (online && sync.isConnected) {
+        try {
+          synced = await sync.uploadUsersOnly(auth);
+          if (synced && log != null) {
+            await sync.writeActivityLog(log);
+          }
+        } catch (_) {
+          synced = false;
         }
+      }
+      if (!synced) {
+        await sync.markPendingUserBackup(true);
+        if (log != null) await sync.queuePendingActivityLog(log);
       }
       _oldPassCtrl.clear();
       _newPassCtrl.clear();
       _confirmPassCtrl.clear();
       if (!mounted) return;
       setState(() {
-        _statusIsError = !synced && sync.isConnected;
+        _statusIsError = !synced;
         _statusMsg = synced
-            ? 'Password updated and backed up to Google Drive.'
-            : sync.isConnected
-                ? 'Password updated locally, but Drive sync is unavailable right now.'
-                : 'Password updated locally.';
+            ? 'Password updated and auto-backed up to Google Drive.'
+            : !online
+                ? 'Offline — Password saved locally. Backup pending (will auto-sync when internet returns).'
+                : 'Password saved locally. Backup pending (will auto-retry on next sync).';
       });
     } catch (e) {
       if (!mounted) return;
@@ -221,6 +242,7 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final state = context.watch<ProductionState>();
+    final sync = context.watch<DriveSyncManager>();
     final user = auth.currentUser;
     if (user == null) {
       return const Padding(
@@ -271,6 +293,26 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
               Text(
                 'Allowed Khatas: ${user.allowedKhatas.isEmpty ? "None" : user.allowedKhatas.join(", ")}',
                 style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs)),
+              ),
+            ],
+            if (sync.isOffline || sync.hasPendingUserBackup) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.warningAmber.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.warningAmber),
+                ),
+                child: Text(
+                  sync.isOffline
+                      ? (sync.hasPendingUserBackup
+                          ? 'Offline — Backup pending. Will auto-sync when internet returns.'
+                          : 'Offline — No internet connection.')
+                      : 'Backup pending — Will auto-sync when online.',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
               ),
             ],
             if (_statusMsg != null) ...[

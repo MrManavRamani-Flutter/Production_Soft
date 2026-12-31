@@ -54,6 +54,9 @@ class DriveSyncMeta {
 class DriveSyncManager extends ChangeNotifier {
   final GoogleDriveAuthService authService;
   bool _syncing = false;
+  bool _isOffline = false;
+  bool _hasPendingUserBackup = false;
+  int _pendingLogsCount = 0;
   String? _lastError;
   DateTime? _lastSyncAt;
   DriveSyncMeta? _remoteMeta;
@@ -63,6 +66,9 @@ class DriveSyncManager extends ChangeNotifier {
       : authService = authService ?? GoogleDriveAuthService();
 
   bool get isSyncing => _syncing;
+  bool get isOffline => _isOffline;
+  bool get hasPendingUserBackup => _hasPendingUserBackup;
+  int get pendingLogsCount => _pendingLogsCount;
   String? get lastError => _lastError;
   DateTime? get lastSyncAt => _lastSyncAt;
   DriveSyncMeta? get remoteMeta => _remoteMeta;
@@ -70,7 +76,101 @@ class DriveSyncManager extends ChangeNotifier {
   bool get isConnected => authService.isConnected;
   String? get connectedEmail => authService.connectedEmail;
 
+  /// Checks whether internet access is currently reachable for Google Drive.
+  Future<bool> checkOnline() async {
+    if (kIsWeb) {
+      _isOffline = false;
+      return true;
+    }
+    try {
+      final result = await InternetAddress.lookup('www.googleapis.com')
+          .timeout(const Duration(seconds: 3));
+      final online = result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+      if (_isOffline != !online) {
+        _isOffline = !online;
+        notifyListeners();
+      }
+      return online;
+    } catch (_) {
+      if (!_isOffline) {
+        _isOffline = true;
+        notifyListeners();
+      }
+      return false;
+    }
+  }
+
+  /// Marks that a local user profile/password update still needs to sync to Drive.
+  Future<void> markPendingUserBackup(bool pending) async {
+    _hasPendingUserBackup = pending;
+    await authService.setPendingUserBackup(pending);
+    notifyListeners();
+  }
+
+  /// Queues a Mobile activity log when offline so it uploads automatically when online.
+  Future<void> queuePendingActivityLog(UserActivityLog log) async {
+    final existing = await authService.getPendingActivityLogs();
+    final next = [...existing, log.toJson()];
+    final trimmed = next.length > 50 ? next.sublist(next.length - 50) : next;
+    await authService.setPendingActivityLogs(trimmed);
+    _pendingLogsCount = trimmed.length;
+    notifyListeners();
+  }
+
+  /// Flushes any pending Mobile user profile/password backup and queued activity logs.
+  /// Returns `true` when there is nothing left pending.
+  Future<bool> flushPendingMobileBackup(AuthProvider auth) async {
+    final pendingUsers = _hasPendingUserBackup || await authService.getPendingUserBackup();
+    final pendingLogs = await authService.getPendingActivityLogs();
+    _hasPendingUserBackup = pendingUsers;
+    _pendingLogsCount = pendingLogs.length;
+
+    if (!pendingUsers && pendingLogs.isEmpty) {
+      return true;
+    }
+    final online = await checkOnline();
+    if (!online || !isConnected) {
+      notifyListeners();
+      return false;
+    }
+
+    var allDone = true;
+    if (pendingUsers) {
+      try {
+        final ok = await uploadUsersOnly(auth);
+        if (ok) {
+          _hasPendingUserBackup = false;
+          await authService.setPendingUserBackup(false);
+        } else {
+          allDone = false;
+        }
+      } catch (e) {
+        _lastError = e.toString();
+        allDone = false;
+      }
+    }
+
+    if (pendingLogs.isNotEmpty) {
+      final remaining = <Map<String, dynamic>>[];
+      for (final raw in pendingLogs) {
+        try {
+          await writeActivityLog(UserActivityLog.fromJson(raw));
+        } catch (_) {
+          remaining.add(raw);
+        }
+      }
+      await authService.setPendingActivityLogs(remaining);
+      _pendingLogsCount = remaining.length;
+      if (remaining.isNotEmpty) allDone = false;
+    }
+    notifyListeners();
+    return allDone;
+  }
+
   Future<bool> init() async {
+    _hasPendingUserBackup = await authService.getPendingUserBackup();
+    _pendingLogsCount = (await authService.getPendingActivityLogs()).length;
+    await checkOnline();
     final ok = await authService.restoreSession();
     notifyListeners();
     return ok;
@@ -301,7 +401,11 @@ class DriveSyncManager extends ChangeNotifier {
         fileName: GoogleDriveConfig.usersFile,
         bytes: utf8.encode(encUsers),
       );
+      _isOffline = false;
+      _hasPendingUserBackup = false;
+      await authService.setPendingUserBackup(false);
       _lastError = null;
+      notifyListeners();
       return true;
     } catch (e) {
       _lastError = e.toString();

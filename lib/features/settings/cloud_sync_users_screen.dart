@@ -156,6 +156,28 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                   ),
                 ),
               ],
+              if (sync.isOffline) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warningAmber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: AppTheme.warningAmber),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.wifi_off_rounded, size: 15, color: AppTheme.warningAmber),
+                      SizedBox(width: 6),
+                      Text(
+                        'Offline — No internet connection. Sync will resume when online.',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (sync.lastError != null) ...[
                 const SizedBox(height: 8),
                 Text('Last error: ${sync.lastError}', style: const TextStyle(color: AppTheme.dangerRed, fontSize: 12)),

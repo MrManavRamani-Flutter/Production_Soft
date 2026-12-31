@@ -36,6 +36,8 @@ class GoogleDriveAuthService {
   static const String _keySyncPassphrase = 'pp_gdrive_sync_passphrase_v1';
   static const String _keyLastMetaUpdatedAt = 'pp_gdrive_last_meta_v1';
   static const String _keyAutoBackupEnabled = 'pp_gdrive_auto_sync_12h_v1';
+  static const String _keyPendingUserBackup = 'pp_pending_user_backup_v1';
+  static const String _keyPendingLogs = 'pp_pending_activity_logs_v1';
 
   final FlutterSecureStorage _storage;
   final GoogleSignIn _googleSignIn;
@@ -106,6 +108,43 @@ class GoogleDriveAuthService {
       await _storage.write(key: _keyAutoBackupEnabled, value: enabled ? 'true' : 'false');
     } catch (e) {
       debugPrint('SecureStorage autoBackup write error: $e');
+    }
+  }
+
+  Future<bool> getPendingUserBackup() async {
+    try {
+      final v = await _storage.read(key: _keyPendingUserBackup);
+      return v == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setPendingUserBackup(bool pending) async {
+    try {
+      await _storage.write(key: _keyPendingUserBackup, value: pending ? 'true' : 'false');
+    } catch (e) {
+      debugPrint('SecureStorage pendingBackup write error: $e');
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getPendingActivityLogs() async {
+    try {
+      final raw = await _storage.read(key: _keyPendingLogs);
+      if (raw == null || raw.trim().isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> setPendingActivityLogs(List<Map<String, dynamic>> logs) async {
+    try {
+      await _storage.write(key: _keyPendingLogs, value: jsonEncode(logs));
+    } catch (e) {
+      debugPrint('SecureStorage pendingLogs write error: $e');
     }
   }
 
