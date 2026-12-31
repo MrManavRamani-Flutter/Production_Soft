@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -19,6 +20,7 @@ import 'mobile_machines_tab.dart';
 import 'mobile_overview_tab.dart';
 import 'mobile_profile_sheet.dart';
 import 'mobile_reports_tab.dart';
+import 'mobile_search_screen.dart';
 
 /// Root Android/iOS Read-Only Viewer Shell implementing:
 /// - Always-on Read-Only DB enforcement
@@ -44,6 +46,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
   String _khataFilter = 'All';
   String? _mobileThemeOverride;
   double? _mobileFontScaleOverride;
+  Set<String> _pinnedMachines = {};
 
   @override
   void initState() {
@@ -60,13 +63,31 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
     try {
       final t = await AppDatabase.instance.getAuthValue('mobile_theme_override_v1');
       final f = await AppDatabase.instance.getAuthValue('mobile_font_scale_v1');
+      final p = await AppDatabase.instance.getAuthValue('mobile_pinned_machines_v1');
       if (!mounted) return;
+      final pins = <String>{};
+      if (p != null && p.trim().isNotEmpty) {
+        try {
+          final dec = jsonDecode(p);
+          if (dec is List) pins.addAll(dec.map((e) => e.toString()));
+        } catch (_) {}
+      }
       setState(() {
         _mobileThemeOverride = (t != null && t.trim().isNotEmpty) ? t.trim() : null;
         final parsed = double.tryParse((f ?? '').trim());
         _mobileFontScaleOverride = (parsed != null && (parsed - 1.0).abs() >= 0.03) ? parsed : null;
+        _pinnedMachines = pins;
       });
     } catch (_) {}
+  }
+
+  Future<void> _togglePinMachine(String compositeKey) async {
+    final next = Set<String>.from(_pinnedMachines);
+    if (!next.add(compositeKey)) {
+      next.remove(compositeKey);
+    }
+    setState(() => _pinnedMachines = next);
+    await AppDatabase.instance.setAuthValue('mobile_pinned_machines_v1', jsonEncode(next.toList()));
   }
 
   @override
@@ -467,6 +488,11 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
             filterHeader: filterHeader,
             onRefresh: _pullRefresh,
             topBanner: statusBanner,
+            pinnedMachines: _pinnedMachines,
+            allEntries: state.entries,
+            activeMachines: state.activeMachines,
+            user: user,
+            khatas: availableKhatas,
           ),
           nav: const NavigationDestination(icon: Icon(Icons.dashboard_rounded), label: 'Overview'),
         ),
@@ -479,6 +505,8 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
             border: border,
             filterHeader: filterHeader,
             onRefresh: _pullRefresh,
+            pinnedMachines: _pinnedMachines,
+            onTogglePin: _togglePinMachine,
           ),
           nav: const NavigationDestination(icon: Icon(Icons.precision_manufacturing_rounded), label: 'Machines'),
         ),
@@ -492,6 +520,10 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
             filterHeader: filterHeader,
             onRefresh: _pullRefresh,
             onExportLogged: _logExport,
+            allEntries: state.entries,
+            activeMachines: state.activeMachines,
+            user: user,
+            khatas: availableKhatas,
           ),
           nav: const NavigationDestination(icon: Icon(Icons.assessment_rounded), label: 'Reports'),
         ),
@@ -520,7 +552,23 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
         ),
         actions: [
           IconButton(
+            tooltip: 'Search All Entries',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.search_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => MobileSearchScreen(
+                  allEntries: state.entries,
+                  activeMachines: state.activeMachines,
+                  prefs: prefs,
+                  currentSnapshot: snapshot,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
             tooltip: 'Sync Now',
+            visualDensity: VisualDensity.compact,
             icon: sync.isSyncing
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.sync_rounded),
@@ -529,6 +577,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
           if (auth.isAuthenticated) ...[
             IconButton(
               tooltip: 'Profile & Settings',
+              visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.account_circle_outlined),
               onPressed: () => showMobileProfileSheet(
                 context,

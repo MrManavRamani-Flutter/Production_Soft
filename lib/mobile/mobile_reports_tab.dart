@@ -3,12 +3,17 @@ import 'package:flutter/material.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/app_formatters.dart';
 import '../models/app_preferences.dart';
+import '../models/auth_user.dart';
+import '../models/machine_unit.dart';
+import '../models/production_entry.dart';
 import 'mobile_analytics.dart';
+import 'mobile_compare_screen.dart';
 import 'mobile_excel_sheet_screen.dart';
 import 'mobile_export_service.dart';
 import 'mobile_machine_detail_screen.dart';
 import 'mobile_operators_screen.dart';
 import 'mobile_pdf_preview_screen.dart';
+import 'mobile_sample_off_screen.dart';
 
 /// Mobile Tab 3: Interactive Report View Switcher (`Period Summary`, `Khata Breakdown`, `Idle & Shortfall`)
 /// plus live PDF Preview (With/Without Amount), Excel Sheet viewer, and Share actions.
@@ -20,6 +25,10 @@ class MobileReportsTab extends StatefulWidget {
   final Widget filterHeader;
   final Future<void> Function() onRefresh;
   final Future<void> Function(String detail)? onExportLogged;
+  final List<ProductionEntry>? allEntries;
+  final List<MachineUnit>? activeMachines;
+  final AuthUser? user;
+  final List<String>? khatas;
 
   const MobileReportsTab({
     super.key,
@@ -30,6 +39,10 @@ class MobileReportsTab extends StatefulWidget {
     required this.filterHeader,
     required this.onRefresh,
     this.onExportLogged,
+    this.allEntries,
+    this.activeMachines,
+    this.user,
+    this.khatas,
   });
 
   @override
@@ -150,6 +163,35 @@ class _MobileReportsTabState extends State<MobileReportsTab> {
                       ),
                       icon: const Icon(Icons.groups_rounded, size: 16),
                       label: const Text('Operators Report'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MobileSampleOffScreen(
+                            allEntries: widget.allEntries ?? s.entries,
+                            range: s.range,
+                            khataFilter: 'All',
+                            prefs: widget.prefs,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.fact_check_outlined, size: 16),
+                      label: const Text('Sample & OFF'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MobileCompareScreen(
+                            allEntries: widget.allEntries ?? s.entries,
+                            activeMachines: widget.activeMachines ?? s.machineRows.map((r) => r.machine).toList(),
+                            prefs: widget.prefs,
+                            user: widget.user,
+                            khatas: widget.khatas ?? ['All', ...s.khataStats.map((k) => k.khataName)],
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.compare_arrows_rounded, size: 16),
+                      label: const Text('Compare'),
                     ),
                   ],
                 ),

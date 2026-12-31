@@ -4,12 +4,17 @@ import '../core/theme/app_theme.dart';
 import '../core/utils/app_formatters.dart';
 import '../core/utils/date_parse_utils.dart';
 import '../models/app_preferences.dart';
+import '../models/auth_user.dart';
+import '../models/machine_unit.dart';
+import '../models/production_entry.dart';
 import 'mobile_analytics.dart';
+import 'mobile_compare_screen.dart';
 import 'mobile_excel_sheet_screen.dart';
 import 'mobile_export_service.dart';
 import 'mobile_machine_detail_screen.dart';
 import 'mobile_operators_screen.dart';
 import 'mobile_pdf_preview_screen.dart';
+import 'mobile_sample_off_screen.dart';
 
 /// Mobile Tab 1: Executive Read-Only Overview with KPI grid, interactive charts,
 /// Khata share bar, Top Designs, quick Excel/PDF/Operators/WhatsApp actions,
@@ -22,6 +27,11 @@ class MobileOverviewTab extends StatefulWidget {
   final Widget filterHeader;
   final Future<void> Function() onRefresh;
   final Widget? topBanner;
+  final Set<String> pinnedMachines;
+  final List<ProductionEntry>? allEntries;
+  final List<MachineUnit>? activeMachines;
+  final AuthUser? user;
+  final List<String>? khatas;
 
   const MobileOverviewTab({
     super.key,
@@ -32,6 +42,11 @@ class MobileOverviewTab extends StatefulWidget {
     required this.filterHeader,
     required this.onRefresh,
     this.topBanner,
+    this.pinnedMachines = const {},
+    this.allEntries,
+    this.activeMachines,
+    this.user,
+    this.khatas,
   });
 
   @override
@@ -205,11 +220,94 @@ class _MobileOverviewTabState extends State<MobileOverviewTab> {
                       icon: const Icon(Icons.chat_rounded, size: 16),
                       label: const Text('WhatsApp Summary'),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MobileSampleOffScreen(
+                            allEntries: widget.allEntries ?? s.entries,
+                            range: s.range,
+                            khataFilter: 'All',
+                            prefs: prefs,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.fact_check_outlined, size: 16),
+                      label: const Text('Sample & OFF'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MobileCompareScreen(
+                            allEntries: widget.allEntries ?? s.entries,
+                            activeMachines: widget.activeMachines ?? s.machineRows.map((r) => r.machine).toList(),
+                            prefs: prefs,
+                            user: widget.user,
+                            khatas: widget.khatas ?? ['All', ...s.khataStats.map((k) => k.khataName)],
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.compare_arrows_rounded, size: 16),
+                      label: const Text('Compare'),
+                    ),
                   ],
                 ),
               ],
             ),
           ),
+          // Starred / Pinned Watchlist
+          if (widget.pinnedMachines.isNotEmpty) ...[
+            () {
+              final pinnedRows = s.machineRows
+                  .where((r) => widget.pinnedMachines.contains(r.machine.compositeKey))
+                  .toList();
+              if (pinnedRows.isEmpty) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Container(
+                  padding: const EdgeInsets.all(13),
+                  decoration: BoxDecoration(
+                    color: cardBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppTheme.warningAmber.withValues(alpha: 0.5)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.star_rounded, size: 17, color: AppTheme.warningAmber),
+                          SizedBox(width: 6),
+                          Text('Pinned Watchlist', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      for (final r in pinnedRows)
+                        InkWell(
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => MobileMachineDetailScreen(row: r, snapshot: s, prefs: prefs),
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 2,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                _badge(r.statusTag, r.statusTag == 'OK' ? AppTheme.successGreen : (r.isLow ? AppTheme.warningAmber : AppTheme.dangerRed)),
+                                Text('${r.machine.khataName} • ${r.machine.machineNo}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                                Text('${AppFormatters.formatInt(r.totalStitch)} stitch', style: const TextStyle(fontSize: 12)),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            }(),
+          ],
           const SizedBox(height: 12),
           // 2x2 Informative KPI Grid
           LayoutBuilder(
@@ -564,6 +662,65 @@ class _MobileOverviewTabState extends State<MobileOverviewTab> {
                 ],
               ),
             ),
+          ],
+          // Top 5 Best & Bottom 5 Weak Machines
+          if (s.machineRows.length >= 2) ...[
+            const SizedBox(height: 12),
+            () {
+              final running = s.machineRows.where((r) => r.totalStitch > 0).toList()
+                ..sort((a, b) => b.totalStitch.compareTo(a.totalStitch));
+              final top5 = running.take(5).toList();
+              final bottom5 = running.length > 1 ? running.reversed.take(5).toList() : const <MobileMachineRow>[];
+              if (top5.isEmpty) return const SizedBox.shrink();
+              return Container(
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: cardBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Top 5 & Bottom 5 Machines', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                    const SizedBox(height: 8),
+                    const Text('Top 5 Output', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.successGreen)),
+                    const SizedBox(height: 4),
+                    for (final r in top5)
+                      InkWell(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => MobileMachineDetailScreen(row: r, snapshot: s, prefs: prefs)),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2.5),
+                          child: Text(
+                            '${r.machine.khataName} • ${r.machine.machineNo}: ${AppFormatters.formatInt(r.totalStitch)} stitch (${prefs.currencySymbol}${AppFormatters.formatAmount(r.totalAmount)})',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                    if (bottom5.isNotEmpty) ...[
+                      const Divider(height: 14),
+                      const Text('Bottom 5 Output', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.warningAmber)),
+                      const SizedBox(height: 4),
+                      for (final r in bottom5)
+                        InkWell(
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => MobileMachineDetailScreen(row: r, snapshot: s, prefs: prefs)),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2.5),
+                            child: Text(
+                              '${r.machine.khataName} • ${r.machine.machineNo}: ${AppFormatters.formatInt(r.totalStitch)} stitch (${r.statusTag})',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              );
+            }(),
           ],
           const SizedBox(height: 12),
           // Attention Needed List (Tap to open Full-Screen Machine Detail)

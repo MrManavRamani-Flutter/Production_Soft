@@ -16,6 +16,8 @@ class MobileMachinesTab extends StatefulWidget {
   final Color border;
   final Widget filterHeader;
   final Future<void> Function() onRefresh;
+  final Set<String> pinnedMachines;
+  final ValueChanged<String>? onTogglePin;
 
   const MobileMachinesTab({
     super.key,
@@ -25,6 +27,8 @@ class MobileMachinesTab extends StatefulWidget {
     required this.border,
     required this.filterHeader,
     required this.onRefresh,
+    this.pinnedMachines = const {},
+    this.onTogglePin,
   });
 
   @override
@@ -64,6 +68,9 @@ class _MobileMachinesTabState extends State<MobileMachinesTab> {
           'Stitch ↓' => b.totalStitch.compareTo(a.totalStitch),
           'Low ↑' => a.totalStitch.compareTo(b.totalStitch),
           _ => () {
+              final pA = widget.pinnedMachines.contains(a.machine.compositeKey) ? 0 : 1;
+              final pB = widget.pinnedMachines.contains(b.machine.compositeKey) ? 0 : 1;
+              if (pA != pB) return pA.compareTo(pB);
               final kCmp = a.machine.khataName.compareTo(b.machine.khataName);
               return kCmp != 0 ? kCmp : a.machine.machineNo.compareTo(b.machine.machineNo);
             }(),
@@ -221,6 +228,19 @@ class _MobileMachinesTabState extends State<MobileMachinesTab> {
                   ),
                 ),
                 Text('(${r.machine.headCapacity}H)', style: const TextStyle(fontSize: 11.5)),
+                if (widget.onTogglePin != null)
+                  InkWell(
+                    onTap: () => widget.onTogglePin!(r.machine.compositeKey),
+                    child: Icon(
+                      widget.pinnedMachines.contains(r.machine.compositeKey)
+                          ? Icons.star_rounded
+                          : Icons.star_border_rounded,
+                      size: 18,
+                      color: widget.pinnedMachines.contains(r.machine.compositeKey)
+                          ? AppTheme.warningAmber
+                          : AppTheme.textSecondary(context, widget.prefs),
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: 6),
