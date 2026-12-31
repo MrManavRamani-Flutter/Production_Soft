@@ -247,7 +247,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   MaterialPageRoute(builder: (_) => const CloudSyncUsersScreen()),
                 ),
                 icon: const Icon(Icons.cloud_sync_rounded, size: 16),
-                label: const Text('Drive Sync & Users'),
+                label: const Text('Google Drive Sync'),
               ),
               const SizedBox(width: 8),
               ElevatedButton.icon(
