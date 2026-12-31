@@ -1,12 +1,14 @@
 /// Role constants supported across Desktop Master and Mobile Read-Only Viewer.
 abstract final class UserRoles {
-  static const String ownerAdmin = 'OWNER_ADMIN';
+  static const String ownerAdmin = 'OWNER_ADMIN'; // Display label: Developer
+  static const String owner = 'OWNER'; // Mobile view only default role
   static const String desktopOperator = 'DESKTOP_OPERATOR';
   static const String mobileViewer = 'MOBILE_VIEWER';
   static const String mobileKhataViewer = 'MOBILE_KHATA_VIEWER';
 
   static const List<String> all = [
     ownerAdmin,
+    owner,
     desktopOperator,
     mobileViewer,
     mobileKhataViewer,
@@ -14,15 +16,17 @@ abstract final class UserRoles {
 
   static String normalize(String raw) {
     final upper = raw.trim().toUpperCase();
-    if (upper == 'ADMIN' || upper == ownerAdmin) return ownerAdmin;
+    if (upper == 'ADMIN' || upper == 'DEVELOPER' || upper == ownerAdmin) return ownerAdmin;
+    if (upper == owner) return owner;
     if (upper == desktopOperator) return desktopOperator;
     if (upper == mobileViewer) return mobileViewer;
     if (upper == mobileKhataViewer) return mobileKhataViewer;
-    return ownerAdmin;
+    return upper.isEmpty ? mobileViewer : upper;
   }
 
   static String label(String role) => switch (normalize(role)) {
-        ownerAdmin => 'Owner Admin',
+        ownerAdmin => 'Developer',
+        owner => 'Owner',
         desktopOperator => 'Desktop Operator',
         mobileViewer => 'Mobile Viewer (All Khatas)',
         mobileKhataViewer => 'Mobile Khata Viewer',

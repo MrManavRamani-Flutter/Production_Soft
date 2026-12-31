@@ -10,6 +10,7 @@ import '../../models/auth_user.dart';
 import '../../models/user_activity_log.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
+import 'roles_manager_dialog.dart';
 import 'user_details_screen.dart';
 
 /// Dedicated Desktop Users Tab Screen with role-colored cards, clickable User Details,
@@ -158,6 +159,16 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                   ),
                   const SizedBox(width: 10),
                   OutlinedButton.icon(
+                    onPressed: () => showRolesManagerDialog(context),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    icon: const Icon(Icons.shield_outlined, size: 16),
+                    label: const Text('Manage Roles'),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
                     onPressed: (_busy || !sync.isConnected) ? null : () => _syncChanges(auth, sync),
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -216,7 +227,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                   labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
                   tabs: [
                     Tab(text: 'All (${users.length})'),
-                    Tab(text: 'Owner Admin ($admins)'),
+                    Tab(text: 'Developer ($admins)'),
                     Tab(text: 'Desktop Operator ($desktops)'),
                     Tab(text: 'Mobile All ($mobileAll)'),
                     Tab(text: 'Khata Viewer ($mobileKhata)'),
@@ -827,17 +838,17 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                     ),
                     const SizedBox(height: 14),
 
-                    // Data Access Scope Dropdown
+                    // Data Access Scope Dropdown (includes built-in + custom roles)
                     DropdownButtonFormField<String>(
-                      initialValue: role,
+                      initialValue: auth.roles.any((r) => r.id == role) ? role : auth.roles.first.id,
                       decoration: InputDecoration(
-                        labelText: 'Data Access Scope',
+                        labelText: 'Role / Access Scope',
                         prefixIcon: const Icon(Icons.shield_outlined, size: 18),
                         isDense: true,
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      items: UserRoles.all
-                          .map((r) => DropdownMenuItem(value: r, child: Text(UserRoles.label(r))))
+                      items: auth.roles
+                          .map((r) => DropdownMenuItem(value: r.id, child: Text(r.name)))
                           .toList(),
                       onChanged: (v) => setDlg(() => role = v ?? UserRoles.mobileViewer),
                     ),

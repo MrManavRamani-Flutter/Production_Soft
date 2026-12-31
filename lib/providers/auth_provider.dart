@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../core/database/app_database.dart';
 import '../core/utils/password_hasher.dart';
 import '../models/auth_user.dart';
+import '../models/custom_role.dart';
 
 /// Authentication, session persistence, and idle/sleep auto-logout provider.
 class AuthProvider extends ChangeNotifier {
@@ -10,11 +11,13 @@ class AuthProvider extends ChangeNotifier {
   static const String defaultPassword = 'OMMAVTAR36';
 
   static const String _keyUsers = 'auth_users_v1';
+  static const String _keyRoles = 'auth_roles_v1';
   static const String _keySession = 'auth_session_v1';
   static const String _keyTimeoutMinutes = 'auth_session_timeout_minutes';
 
   final AppDatabase _db;
   List<AuthUser> _users = [];
+  List<CustomRole> _roles = CustomRole.defaults();
   AuthUser? _currentUser;
   int _sessionTimeoutMinutes = 5;
   bool _isLoading = true;
@@ -29,8 +32,62 @@ class AuthProvider extends ChangeNotifier {
   bool get isAuthenticated => _currentUser != null;
   AuthUser? get currentUser => _currentUser;
   List<AuthUser> get users => List.unmodifiable(_users);
+  List<CustomRole> get roles => List.unmodifiable(_roles);
   int get sessionTimeoutMinutes => _sessionTimeoutMinutes;
   String? get lastLoginError => _lastLoginError;
+
+  CustomRole? findRole(String roleId) {
+    final norm = UserRoles.normalize(roleId);
+    return _roles.where((r) => UserRoles.normalize(r.id) == norm || r.id == roleId).firstOrNull;
+  }
+
+  String roleLabel(String roleId) {
+    final found = findRole(roleId);
+    if (found != null && found.name.trim().isNotEmpty) return found.name;
+    return UserRoles.label(roleId);
+  }
+
+  Future<void> _saveRoles() async {
+    await _db.setAuthValue(_keyRoles, jsonEncode(_roles.map((r) => r.toJson()).toList()));
+  }
+
+  Future<void> addRole(CustomRole role) async {
+    final cleanName = role.name.trim();
+    if (cleanName.isEmpty) throw StateError('Role name cannot be empty.');
+    if (_roles.any((r) => r.name.trim().toLowerCase() == cleanName.toLowerCase())) {
+      throw StateError('Role "$cleanName" already exists.');
+    }
+    final id = role.id.trim().isEmpty
+        ? 'CUSTOM_${cleanName.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]+'), '_')}_${DateTime.now().millisecondsSinceEpoch % 10000}'
+        : role.id.trim().toUpperCase();
+    _roles = [..._roles, role.copyWith(id: id, name: cleanName, isSystem: false)];
+    await _saveRoles();
+    notifyListeners();
+  }
+
+  Future<void> updateRole(CustomRole updated) async {
+    final cleanName = updated.name.trim();
+    if (cleanName.isEmpty) throw StateError('Role name cannot be empty.');
+    final idx = _roles.indexWhere((r) => r.id == updated.id);
+    if (idx == -1) return;
+    if (_roles.any((r) => r.id != updated.id && r.name.trim().toLowerCase() == cleanName.toLowerCase())) {
+      throw StateError('Role "$cleanName" already exists.');
+    }
+    _roles[idx] = updated.copyWith(name: cleanName);
+    await _saveRoles();
+    notifyListeners();
+  }
+
+  Future<void> deleteRole(String roleId) async {
+    final idx = _roles.indexWhere((r) => r.id == roleId);
+    if (idx == -1) return;
+    if (_roles[idx].isSystem) {
+      throw StateError('Built-in roles cannot be deleted.');
+    }
+    _roles = _roles.where((r) => r.id != roleId).toList();
+    await _saveRoles();
+    notifyListeners();
+  }
 
   String get masterPassword {
     final master = _users.firstWhere(
@@ -54,6 +111,27 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final rawRoles = await _db.getAuthValue(_keyRoles);
+      if (rawRoles != null && rawRoles.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawRoles);
+          if (decoded is List) {
+            final loaded = decoded
+                .whereType<Map>()
+                .map((m) => CustomRole.fromJson(Map<String, dynamic>.from(m)))
+                .toList();
+            for (final def in CustomRole.defaults()) {
+              if (!loaded.any((r) => r.id == def.id)) {
+                loaded.add(def);
+              }
+            }
+            _roles = loaded;
+          }
+        } catch (e) {
+          debugPrint('AuthProvider roles decode error: $e');
+        }
+      }
+
       final rawUsers = await _db.getAuthValue(_keyUsers);
       if (rawUsers != null && rawUsers.isNotEmpty) {
         final decoded = jsonDecode(rawUsers);
@@ -223,6 +301,7 @@ class AuthProvider extends ChangeNotifier {
     if (_users.any((u) => u.username.trim().toUpperCase() == cleanUser)) {
       throw StateError('Username "$cleanUser" already exists.');
     }
+    final roleDef = findRole(role);
     final user = AuthUser(
       id: 'user_${DateTime.now().microsecondsSinceEpoch}',
       username: cleanUser,
@@ -233,7 +312,12 @@ class AuthProvider extends ChangeNotifier {
       role: UserRoles.normalize(role),
       allowedKhatas: allowedKhatas,
       isActive: isActive,
-      canViewUsers: canViewUsers,
+      canViewUsers: canViewUsers || (roleDef?.canViewUsers ?? false),
+      canViewProduction: roleDef?.canViewProduction ?? true,
+      canViewMachines: roleDef?.canViewMachines ?? true,
+      canViewOperators: roleDef?.canViewOperators ?? true,
+      canViewAmounts: roleDef?.canViewAmounts ?? true,
+      canViewReports: roleDef?.canViewReports ?? true,
       createdAt: DateTime.now(),
     );
     _users = [..._users, user];
