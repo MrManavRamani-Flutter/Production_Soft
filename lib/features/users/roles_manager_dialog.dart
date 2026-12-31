@@ -252,7 +252,9 @@ class _RolesManagerDialogState extends State<_RolesManagerDialog> {
                                     Text(r.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                                     if (r.isMobileOnly)
                                       _tag('Mobile View Only', AppTheme.infoBlue),
-                                    if (r.isSystem)
+                                    if (AuthProvider.isLockedRoleId(r.id))
+                                      _tag('Locked Default', AppTheme.warningAmber)
+                                    else if (r.isSystem)
                                       _tag('Built-in', accent),
                                   ],
                                 ),
@@ -264,12 +266,18 @@ class _RolesManagerDialogState extends State<_RolesManagerDialog> {
                               ],
                             ),
                           ),
-                          IconButton(
-                            tooltip: 'Edit Role',
-                            icon: Icon(Icons.edit_outlined, size: 18, color: accent),
-                            onPressed: () => _openRoleEditor(context, existing: r),
-                          ),
-                          if (!r.isSystem)
+                          if (AuthProvider.isLockedRoleId(r.id))
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: Icon(Icons.lock_rounded, size: 17, color: textSec),
+                            )
+                          else
+                            IconButton(
+                              tooltip: 'Edit Role',
+                              icon: Icon(Icons.edit_outlined, size: 18, color: accent),
+                              onPressed: () => _openRoleEditor(context, existing: r),
+                            ),
+                          if (!r.isSystem && !AuthProvider.isLockedRoleId(r.id))
                             IconButton(
                               tooltip: 'Delete Role',
                               icon: const Icon(Icons.delete_outline, size: 18, color: AppTheme.dangerRed),

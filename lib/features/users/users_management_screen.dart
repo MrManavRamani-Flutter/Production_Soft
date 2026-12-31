@@ -33,7 +33,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
     super.dispose();
   }
 
-  bool _isMasterOwner(AuthUser u) => u.username.toUpperCase() == AuthProvider.defaultUsername;
+  bool _isMasterOwner(AuthUser u) => AuthProvider.isProtectedAccount(u.username);
 
   Color _roleColor(String role) => switch (UserRoles.normalize(role)) {
         UserRoles.ownerAdmin => AppTheme.warningAmber,

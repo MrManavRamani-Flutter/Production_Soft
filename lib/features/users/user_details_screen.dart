@@ -58,7 +58,7 @@ class UserDetailsScreen extends StatelessWidget {
       );
     }
 
-    final isOwner = user.username.toUpperCase() == AuthProvider.defaultUsername;
+    final isOwner = AuthProvider.isProtectedAccount(user.username);
     final roleColor = _roleColor(user.role);
     final statusColor = user.isActive ? AppTheme.successGreen : AppTheme.dangerRed;
     final userLogs = sync.activityLogs

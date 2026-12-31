@@ -9,6 +9,18 @@ import '../models/custom_role.dart';
 class AuthProvider extends ChangeNotifier {
   static const String defaultUsername = 'OMMAVTAR36';
   static const String defaultPassword = 'OMMAVTAR36';
+  static const String defaultOwnerUsername = 'OWNER';
+  static const String defaultOwnerPassword = 'OWNER';
+
+  static bool isLockedRoleId(String roleId) {
+    final norm = UserRoles.normalize(roleId);
+    return norm == UserRoles.ownerAdmin || norm == UserRoles.owner;
+  }
+
+  static bool isProtectedAccount(String username) {
+    final u = username.trim().toUpperCase();
+    return u == defaultUsername || u == defaultOwnerUsername;
+  }
 
   static const String _keyUsers = 'auth_users_v1';
   static const String _keyRoles = 'auth_roles_v1';
@@ -66,6 +78,9 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> updateRole(CustomRole updated) async {
+    if (isLockedRoleId(updated.id)) {
+      throw StateError('Developer and Owner are locked default roles and cannot be changed.');
+    }
     final cleanName = updated.name.trim();
     if (cleanName.isEmpty) throw StateError('Role name cannot be empty.');
     final idx = _roles.indexWhere((r) => r.id == updated.id);
@@ -81,8 +96,8 @@ class AuthProvider extends ChangeNotifier {
   Future<void> deleteRole(String roleId) async {
     final idx = _roles.indexWhere((r) => r.id == roleId);
     if (idx == -1) return;
-    if (_roles[idx].isSystem) {
-      throw StateError('Built-in roles cannot be deleted.');
+    if (isLockedRoleId(_roles[idx].id) || _roles[idx].isSystem) {
+      throw StateError('Built-in and locked default roles cannot be deleted.');
     }
     _roles = _roles.where((r) => r.id != roleId).toList();
     await _saveRoles();
@@ -150,15 +165,24 @@ class AuthProvider extends ChangeNotifier {
             username: defaultUsername,
             password: PasswordHasher.hash(defaultPassword),
             displayName: 'OM MAVTAR',
-            role: 'admin',
+            role: UserRoles.ownerAdmin,
+            createdAt: DateTime.now(),
+          ),
+          AuthUser(
+            id: 'user_owner_default',
+            username: defaultOwnerUsername,
+            password: PasswordHasher.hash(defaultOwnerPassword),
+            displayName: 'Owner',
+            role: UserRoles.owner,
+            canViewUsers: true,
             createdAt: DateTime.now(),
           ),
           AuthUser(
             id: 'user_admin_default',
             username: 'admin',
             password: PasswordHasher.hash('admin123'),
-            displayName: 'Administrator',
-            role: 'admin',
+            displayName: 'Developer',
+            role: UserRoles.ownerAdmin,
             createdAt: DateTime.now(),
           ),
         ];
@@ -394,8 +418,8 @@ class AuthProvider extends ChangeNotifier {
   Future<void> toggleUserActive(String userId) async {
     final idx = _users.indexWhere((u) => u.id == userId);
     if (idx == -1) return;
-    if (_users[idx].username.toUpperCase() == defaultUsername) {
-      throw StateError('Master owner account cannot be disabled.');
+    if (isProtectedAccount(_users[idx].username)) {
+      throw StateError('Default Developer and Owner accounts cannot be disabled.');
     }
     await updateUser(_users[idx].copyWith(isActive: !_users[idx].isActive));
   }
@@ -409,8 +433,8 @@ class AuthProvider extends ChangeNotifier {
   Future<void> deleteUser(String userId) async {
     final idx = _users.indexWhere((u) => u.id == userId);
     if (idx == -1) return;
-    if (_users[idx].username.toUpperCase() == defaultUsername) {
-      throw StateError('Master owner account cannot be deleted.');
+    if (isProtectedAccount(_users[idx].username)) {
+      throw StateError('Default Developer and Owner accounts cannot be deleted.');
     }
     _users = _users.where((u) => u.id != userId).toList();
     if (_currentUser?.id == userId) {
