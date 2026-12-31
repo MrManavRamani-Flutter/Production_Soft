@@ -402,10 +402,12 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                             confirmColor: AppTheme.dangerRed,
                           );
                           if (!ok || !context.mounted) return;
+                          final activeUser = auth.currentUser?.username ?? AuthProvider.defaultUsername;
                           final authed = await showPasswordConfirmDialog(
                             context,
                             title: 'Confirm Password',
-                            message: 'Enter your password to clear local data on this device (Google Drive is safe).',
+                            message:
+                                'Enter login password for "$activeUser" to clear local data on this device (Google Drive is safe).',
                             confirmLabel: 'Clear Local Data',
                             confirmColor: AppTheme.dangerRed,
                           );

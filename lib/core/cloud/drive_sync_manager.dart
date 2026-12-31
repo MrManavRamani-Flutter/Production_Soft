@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
@@ -286,7 +287,9 @@ class DriveSyncManager extends ChangeNotifier {
             )
             .timeout(const Duration(seconds: 25));
         if (remoteEnc != null && remoteEnc.trim().isNotEmpty) {
-          final remoteJson = CryptoBackupService.decrypt(remoteEnc, passphrase: passphrase);
+          final remoteJson = await Isolate.run(
+            () => CryptoBackupService.decrypt(remoteEnc, passphrase: passphrase),
+          );
           await state.restoreBackupJson(remoteJson, merge: true);
         }
       }
@@ -301,7 +304,9 @@ class DriveSyncManager extends ChangeNotifier {
             )
             .timeout(const Duration(seconds: 20));
         if (remoteUsersEnc != null && remoteUsersEnc.trim().isNotEmpty) {
-          final remoteUsersJson = CryptoBackupService.decrypt(remoteUsersEnc, passphrase: passphrase);
+          final remoteUsersJson = await Isolate.run(
+            () => CryptoBackupService.decrypt(remoteUsersEnc, passphrase: passphrase),
+          );
           final decoded = jsonDecode(remoteUsersJson);
           if (decoded is List) {
             final remoteUsers = decoded
@@ -317,9 +322,13 @@ class DriveSyncManager extends ChangeNotifier {
 
       _setProgress(0.45, 'Encrypting backup & users...');
       final backupJson = await state.backupService.exportBackupJson();
-      final encBackup = CryptoBackupService.encrypt(backupJson, passphrase: passphrase);
       final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
-      final encUsers = CryptoBackupService.encrypt(usersJson, passphrase: passphrase);
+      final encryptedPair = await Isolate.run(() => (
+            CryptoBackupService.encrypt(backupJson, passphrase: passphrase),
+            CryptoBackupService.encrypt(usersJson, passphrase: passphrase),
+          ));
+      final encBackup = encryptedPair.$1;
+      final encUsers = encryptedPair.$2;
       final now = DateTime.now();
       final byUser = auth.currentUser?.displayName.isNotEmpty == true
           ? '${auth.currentUser!.displayName} (@${auth.currentUser!.username})'
@@ -404,18 +413,22 @@ class DriveSyncManager extends ChangeNotifier {
     if (_syncing) return false;
     _syncing = true;
     _lastError = null;
-    notifyListeners();
+    _setProgress(0.10, 'Connecting Google Drive...');
     try {
       final client = await authService.getClient();
       if (client == null) return false;
       final driveSvc = GoogleDriveService(client);
-      final folders = await driveSvc.ensureCoreFolders();
+      _setProgress(0.22, 'Checking Drive folders...');
+      final folders = await driveSvc.ensureCoreFolders().timeout(const Duration(seconds: 25));
       final passphrase = await authService.getSyncPassphrase();
 
-      final metaText = await driveSvc.downloadText(
-        folderId: folders.liveSyncId,
-        fileName: GoogleDriveConfig.metaFile,
-      );
+      _setProgress(0.35, 'Reading backup metadata...');
+      final metaText = await driveSvc
+          .downloadText(
+            folderId: folders.liveSyncId,
+            fileName: GoogleDriveConfig.metaFile,
+          )
+          .timeout(const Duration(seconds: 20));
       final persistedMetaAt = await authService.getLastRestoredMetaUpdatedAt();
       if (metaText != null && metaText.trim().isNotEmpty) {
         final nextMeta = DriveSyncMeta.fromJson(jsonDecode(metaText) as Map<String, dynamic>);
@@ -426,12 +439,17 @@ class DriveSyncManager extends ChangeNotifier {
         _remoteMeta = nextMeta;
       }
 
-      final encUsers = await driveSvc.downloadText(
-        folderId: folders.liveSyncId,
-        fileName: GoogleDriveConfig.usersFile,
-      );
+      _setProgress(0.50, 'Syncing user accounts...');
+      final encUsers = await driveSvc
+          .downloadText(
+            folderId: folders.liveSyncId,
+            fileName: GoogleDriveConfig.usersFile,
+          )
+          .timeout(const Duration(seconds: 25));
       if (encUsers != null && encUsers.trim().isNotEmpty) {
-        final usersJson = CryptoBackupService.decrypt(encUsers, passphrase: passphrase);
+        final usersJson = await Isolate.run(
+          () => CryptoBackupService.decrypt(encUsers, passphrase: passphrase),
+        );
         final decoded = jsonDecode(usersJson);
         if (decoded is List) {
           final users = decoded
@@ -442,12 +460,18 @@ class DriveSyncManager extends ChangeNotifier {
         }
       }
 
-      final encBackup = await driveSvc.downloadText(
-        folderId: folders.liveSyncId,
-        fileName: GoogleDriveConfig.latestBackupFile,
-      );
+      _setProgress(0.68, 'Downloading encrypted backup...');
+      final encBackup = await driveSvc
+          .downloadText(
+            folderId: folders.liveSyncId,
+            fileName: GoogleDriveConfig.latestBackupFile,
+          )
+          .timeout(const Duration(seconds: 35));
       if (encBackup == null || encBackup.trim().isEmpty) return false;
-      final backupJson = CryptoBackupService.decrypt(encBackup, passphrase: passphrase);
+      _setProgress(0.85, 'Decrypting & restoring local database...');
+      final backupJson = await Isolate.run(
+        () => CryptoBackupService.decrypt(encBackup, passphrase: passphrase),
+      );
       await state.restoreBackupJson(backupJson, merge: false, allowWhenReadOnly: true);
       if (_remoteMeta != null && _remoteMeta!.updatedAt.isNotEmpty) {
         await authService.setLastRestoredMetaUpdatedAt(_remoteMeta!.updatedAt);
@@ -456,6 +480,7 @@ class DriveSyncManager extends ChangeNotifier {
         _skipAutoRestore = false;
         await authService.setSkipAutoRestore(false);
       }
+      _setProgress(1.0, 'Restore complete!');
       _lastSyncAt = DateTime.now();
       if (_remoteMeta != null) {
         _lastBackupBy = _remoteMeta!.updatedBy;
@@ -472,6 +497,8 @@ class DriveSyncManager extends ChangeNotifier {
       return false;
     } finally {
       _syncing = false;
+      _progressLabel = null;
+      _progress = 0.0;
       notifyListeners();
     }
   }
