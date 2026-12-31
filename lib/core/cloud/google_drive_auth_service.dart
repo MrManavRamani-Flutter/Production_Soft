@@ -8,6 +8,7 @@ import 'package:googleapis_auth/auth_io.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../database/app_database.dart';
 import 'google_drive_config.dart';
 
 /// Injects fresh Google OAuth headers per request so a single client instance
@@ -48,8 +49,42 @@ class GoogleDriveAuthService {
   String? _connectedEmail;
 
   GoogleDriveAuthService({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage(),
+      : _storage = storage ??
+            const FlutterSecureStorage(
+              mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+            ),
         _googleSignIn = GoogleSignIn(scopes: GoogleDriveConfig.scopes);
+
+  /// Reads from SecureStorage, falling back to local DB auth store if macOS Keychain
+  /// throws `-34018` (missing entitlement on ad-hoc signed builds).
+  Future<String?> _readKey(String key) async {
+    try {
+      return await _storage.read(key: key);
+    } catch (e) {
+      debugPrint('SecureStorage read fallback ($key): $e');
+      return AppDatabase.instance.getAuthValue(key);
+    }
+  }
+
+  Future<void> _writeKey(String key, String value) async {
+    try {
+      await _storage.write(key: key, value: value);
+    } catch (e) {
+      debugPrint('SecureStorage write fallback ($key): $e');
+      await AppDatabase.instance.setAuthValue(key, value);
+    }
+  }
+
+  Future<void> _deleteKey(String key) async {
+    try {
+      await _storage.delete(key: key);
+    } catch (e) {
+      debugPrint('SecureStorage delete fallback ($key): $e');
+    }
+    try {
+      await AppDatabase.instance.setAuthValue(key, '');
+    } catch (_) {}
+  }
 
   static bool get isMobilePlatform => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
@@ -93,7 +128,7 @@ class GoogleDriveAuthService {
   }
 
   Future<void> setSyncPassphrase(String passphrase) async {
-    await _storage.write(key: _keySyncPassphrase, value: passphrase.trim());
+    await _writeKey(_keySyncPassphrase, passphrase.trim());
   }
 
   Future<bool> getAutoBackupEnabled() async {
@@ -197,18 +232,18 @@ class GoogleDriveAuthService {
 
   Future<bool> restoreSession() async {
     try {
-      _connectedEmail = await _storage.read(key: _keyConnectedEmail);
+      _connectedEmail = await _readKey(_keyConnectedEmail);
       if (isMobilePlatform) {
         final account = await _googleSignIn.signInSilently();
         if (account == null) return false;
         _connectedEmail = account.email;
         _activeClient ??= _DynamicBearerAuthClient(http.Client(), _mobileAuthHeaders);
-        await _storage.write(key: _keyConnectedEmail, value: account.email);
+        await _writeKey(_keyConnectedEmail, account.email);
         return true;
       }
 
       if (!GoogleDriveConfig.hasDesktopCredentials) return false;
-      final raw = await _storage.read(key: _keyDesktopCreds);
+      final raw = await _readKey(_keyDesktopCreds);
       if (raw == null || raw.isEmpty) return false;
       final map = jsonDecode(raw) as Map<String, dynamic>;
       final creds = AccessCredentials(
@@ -244,7 +279,7 @@ class GoogleDriveAuthService {
         throw StateError('Google sign-in cancelled.');
       }
       _connectedEmail = account.email;
-      await _storage.write(key: _keyConnectedEmail, value: account.email);
+      await _writeKey(_keyConnectedEmail, account.email);
       _activeClient ??= _DynamicBearerAuthClient(http.Client(), _mobileAuthHeaders);
       return _activeClient!;
     }
@@ -271,7 +306,7 @@ class GoogleDriveAuthService {
     authClient.credentialUpdates.listen((updated) => _persistDesktopCreds(updated));
     await _fetchAndPersistDesktopEmail(authClient);
     _connectedEmail ??= 'Connected Google Account';
-    await _storage.write(key: _keyConnectedEmail, value: _connectedEmail);
+    await _writeKey(_keyConnectedEmail, _connectedEmail!);
     return authClient;
   }
 
@@ -290,7 +325,7 @@ class GoogleDriveAuthService {
       final email = about.user?.emailAddress?.trim();
       if (email != null && email.isNotEmpty) {
         _connectedEmail = email;
-        await _storage.write(key: _keyConnectedEmail, value: email);
+        await _writeKey(_keyConnectedEmail, email);
       }
     } catch (e) {
       debugPrint('GoogleDriveAuthService email fetch skipped: $e');
@@ -326,8 +361,8 @@ class GoogleDriveAuthService {
     _activeClient?.close();
     _activeClient = null;
     _connectedEmail = null;
-    await _storage.delete(key: _keyDesktopCreds);
-    await _storage.delete(key: _keyConnectedEmail);
+    await _deleteKey(_keyDesktopCreds);
+    await _deleteKey(_keyConnectedEmail);
   }
 
   Future<void> _persistDesktopCreds(AccessCredentials creds) async {
@@ -337,7 +372,7 @@ class GoogleDriveAuthService {
       'expiry': creds.accessToken.expiry.toIso8601String(),
       'refreshToken': creds.refreshToken,
     });
-    await _storage.write(key: _keyDesktopCreds, value: json);
+    await _writeKey(_keyDesktopCreds, json);
   }
 }
 
