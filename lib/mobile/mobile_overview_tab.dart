@@ -6,12 +6,15 @@ import '../core/utils/date_parse_utils.dart';
 import '../models/app_preferences.dart';
 import 'mobile_analytics.dart';
 import 'mobile_excel_sheet_screen.dart';
+import 'mobile_export_service.dart';
 import 'mobile_machine_detail_screen.dart';
+import 'mobile_operators_screen.dart';
 import 'mobile_pdf_preview_screen.dart';
 
-/// Mobile Tab 1: Executive Read-Only Overview with KPI grid, charts, Khata drilldown,
-/// quick Excel/PDF Preview buttons, zero ellipsis, zero horizontal scroll, and pull-to-refresh.
-class MobileOverviewTab extends StatelessWidget {
+/// Mobile Tab 1: Executive Read-Only Overview with KPI grid, interactive charts,
+/// Khata share bar, Top Designs, quick Excel/PDF/Operators/WhatsApp actions,
+/// zero ellipsis, zero horizontal scroll, and pull-to-refresh.
+class MobileOverviewTab extends StatefulWidget {
   final MobileSnapshot snapshot;
   final AppPreferences prefs;
   final Color accent;
@@ -32,8 +35,18 @@ class MobileOverviewTab extends StatelessWidget {
   });
 
   @override
+  State<MobileOverviewTab> createState() => _MobileOverviewTabState();
+}
+
+class _MobileOverviewTabState extends State<MobileOverviewTab> {
+  DateTime? _selectedTrendDay;
+
+  @override
   Widget build(BuildContext context) {
-    final s = snapshot;
+    final s = widget.snapshot;
+    final prefs = widget.prefs;
+    final accent = widget.accent;
+    final border = widget.border;
     final cardBg = AppTheme.cardBg(context, prefs);
     final textSec = AppTheme.textSecondary(context, prefs);
     final pct = (s.capacityRatio * 100).round();
@@ -55,14 +68,18 @@ class MobileOverviewTab extends StatelessWidget {
         ? 1
         : recentTrend.map((e) => e.value).reduce((a, b) => a > b ? a : b).clamp(1, 1 << 30);
 
+    final selectedDay = _selectedTrendDay != null && recentTrend.any((e) => e.key == _selectedTrendDay)
+        ? _selectedTrendDay
+        : (recentTrend.isNotEmpty ? recentTrend.last.key : null);
+
     return RefreshIndicator(
-      onRefresh: onRefresh,
+      onRefresh: widget.onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(12),
         children: [
-          if (topBanner != null) ...[topBanner!, const SizedBox(height: 10)],
-          filterHeader,
+          if (widget.topBanner != null) ...[widget.topBanner!, const SizedBox(height: 10)],
+          widget.filterHeader,
           const SizedBox(height: 12),
           // Hero Executive Production Card
           Container(
@@ -162,6 +179,18 @@ class MobileOverviewTab extends StatelessWidget {
                       ),
                       icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
                       label: const Text('Preview PDF'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => MobileOperatorsScreen(snapshot: s, prefs: prefs)),
+                      ),
+                      icon: const Icon(Icons.groups_rounded, size: 16),
+                      label: Text('Operators (${s.operatorStats.length})'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => MobileExportService.shareWhatsAppSummary(s, prefs),
+                      icon: const Icon(Icons.chat_rounded, size: 16),
+                      label: const Text('WhatsApp Summary'),
                     ),
                   ],
                 ),
@@ -270,7 +299,7 @@ class MobileOverviewTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          // Daily Production Trend Chart
+          // Interactive Daily Production Trend Chart
           if (recentTrend.isNotEmpty) ...[
             Container(
               padding: const EdgeInsets.all(13),
@@ -282,53 +311,81 @@ class MobileOverviewTab extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Daily Production Chart', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  const Text('Daily Production Chart (Tap bar for details)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                   const SizedBox(height: 10),
                   if (recentTrend.length > 1) ...[
                     SizedBox(
-                      height: 110,
+                      height: 115,
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           for (final e in recentTrend)
                             Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 3),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      '${(e.value / 1000).round()}k',
-                                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: textSec),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Expanded(
-                                      child: Align(
-                                        alignment: Alignment.bottomCenter,
-                                        child: FractionallySizedBox(
-                                          heightFactor: (e.value / maxDaily).clamp(0.08, 1.0),
-                                          child: Container(
-                                            width: double.infinity,
-                                            decoration: BoxDecoration(
-                                              color: accent,
-                                              borderRadius: BorderRadius.circular(4),
+                              child: GestureDetector(
+                                onTap: () => setState(() => _selectedTrendDay = e.key),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        '${(e.value / 1000).round()}k',
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: e.key == selectedDay ? FontWeight.bold : FontWeight.w600,
+                                          color: e.key == selectedDay ? accent : textSec,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Expanded(
+                                        child: Align(
+                                          alignment: Alignment.bottomCenter,
+                                          child: FractionallySizedBox(
+                                            heightFactor: (e.value / maxDaily).clamp(0.08, 1.0),
+                                            child: Container(
+                                              width: double.infinity,
+                                              decoration: BoxDecoration(
+                                                color: e.key == selectedDay ? AppTheme.successGreen : accent,
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '${e.key.day}/${e.key.month}',
-                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
-                                    ),
-                                  ],
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        '${e.key.day}/${e.key.month}',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: e.key == selectedDay ? FontWeight.bold : FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                         ],
                       ),
                     ),
+                    if (selectedDay != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '${DateParseUtils.formatDmy(selectedDay)}: '
+                          '${AppFormatters.formatInt(s.dailyStitch[selectedDay] ?? 0)} stitch • '
+                          '${prefs.currencySymbol}${AppFormatters.formatAmount(s.dailyAmount[selectedDay] ?? 0)} • '
+                          '${s.dailyActiveMachines[selectedDay] ?? 0} active machines',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
                     const Divider(height: 18),
                   ],
                   for (final e in recentTrend)
@@ -338,7 +395,7 @@ class MobileOverviewTab extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${DateParseUtils.formatDmy(e.key)}: ${AppFormatters.formatInt(e.value)} stitch',
+                            '${DateParseUtils.formatDmy(e.key)}: ${AppFormatters.formatInt(e.value)} stitch (${prefs.currencySymbol}${AppFormatters.formatAmount(s.dailyAmount[e.key] ?? 0)})',
                             style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(height: 2),
@@ -357,7 +414,7 @@ class MobileOverviewTab extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          // Khata-wise Progress (Tap to open Khata Excel Sheet)
+          // Khata-wise Progress + Proportional Share Bar
           Container(
             padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
@@ -368,11 +425,29 @@ class MobileOverviewTab extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Khata Progress (Tap for Excel)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                const Text('Khata Progress (Tap for Excel)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                 const SizedBox(height: 8),
                 if (s.khataStats.isEmpty)
                   const Text('No Khata records in this period.', style: TextStyle(fontSize: 12))
-                else
+                else ...[
+                  if (s.totalStitch > 0 && s.khataStats.length > 1) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: Row(
+                        children: [
+                          for (int i = 0; i < s.khataStats.length; i++)
+                            Expanded(
+                              flex: ((s.khataStats[i].totalStitch / s.totalStitch) * 100).round().clamp(1, 100),
+                              child: Container(
+                                height: 10,
+                                color: [accent, AppTheme.successGreen, AppTheme.warningAmber, AppTheme.infoBlue, AppTheme.samplePurple][i % 5],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   for (final k in s.khataStats)
                     InkWell(
                       onTap: () => Navigator.of(context).push(
@@ -408,9 +483,44 @@ class MobileOverviewTab extends StatelessWidget {
                         ),
                       ),
                     ),
+                ],
               ],
             ),
           ),
+          // Top Designs & Thread-Break Alert
+          if (s.designStats.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Top Designs (${s.designStats.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  const SizedBox(height: 8),
+                  for (final d in s.designStats.take(5))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 7),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(d.designNo, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: accent)),
+                          Text('${AppFormatters.formatInt(d.totalStitch)} stitch', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                          Text('${prefs.currencySymbol}${AppFormatters.formatAmount(d.totalAmount)}', style: const TextStyle(fontSize: 12, color: AppTheme.successGreen, fontWeight: FontWeight.w600)),
+                          Text('${d.shifts} shifts • T.Brk: ${d.totalTBreak}', style: TextStyle(fontSize: 11, color: d.totalTBreak > 20 ? AppTheme.warningAmber : textSec)),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           // Attention Needed List (Tap to open Full-Screen Machine Detail)
           Container(

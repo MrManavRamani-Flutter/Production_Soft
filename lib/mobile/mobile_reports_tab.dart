@@ -7,6 +7,7 @@ import 'mobile_analytics.dart';
 import 'mobile_excel_sheet_screen.dart';
 import 'mobile_export_service.dart';
 import 'mobile_machine_detail_screen.dart';
+import 'mobile_operators_screen.dart';
 import 'mobile_pdf_preview_screen.dart';
 
 /// Mobile Tab 3: Interactive Report View Switcher (`Period Summary`, `Khata Breakdown`, `Idle & Shortfall`)
@@ -141,6 +142,15 @@ class _MobileReportsTabState extends State<MobileReportsTab> {
                       icon: const Icon(Icons.table_view_rounded, size: 16),
                       label: const Text('Open Excel Table'),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MobileOperatorsScreen(snapshot: s, prefs: widget.prefs),
+                        ),
+                      ),
+                      icon: const Icon(Icons.groups_rounded, size: 16),
+                      label: const Text('Operators Report'),
+                    ),
                   ],
                 ),
                 const Divider(height: 20),
@@ -150,6 +160,16 @@ class _MobileReportsTabState extends State<MobileReportsTab> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    ElevatedButton.icon(
+                      onPressed: _exporting
+                          ? null
+                          : () => _export(
+                                () => MobileExportService.shareWhatsAppSummary(s, widget.prefs),
+                                'WhatsApp Summary',
+                              ),
+                      icon: const Icon(Icons.chat_rounded, size: 16),
+                      label: const Text('WhatsApp Summary'),
+                    ),
                     ElevatedButton.icon(
                       onPressed: _exporting
                           ? null

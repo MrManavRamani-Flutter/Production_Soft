@@ -7,6 +7,7 @@ import '../models/app_preferences.dart';
 import '../models/production_entry.dart';
 import 'mobile_analytics.dart';
 import 'mobile_export_service.dart';
+import 'mobile_machine_detail_screen.dart';
 
 /// Full-screen Excel-format read-only production sheet for Mobile Viewer.
 class MobileExcelSheetScreen extends StatefulWidget {
@@ -32,6 +33,7 @@ class MobileExcelSheetScreen extends StatefulWidget {
 class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
   final _searchCtrl = TextEditingController();
   String _shiftFilter = 'All';
+  String _sort = 'Default';
   bool _sharing = false;
 
   @override
@@ -44,7 +46,7 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
     final q = _searchCtrl.text.trim().toLowerCase();
     final khataLock = widget.initialKhata?.trim().toLowerCase();
     final machineLock = widget.initialMachine?.trim().toUpperCase();
-    return widget.snapshot.entries.where((e) {
+    final list = widget.snapshot.entries.where((e) {
       if (khataLock != null && e.khataName.trim().toLowerCase() != khataLock) return false;
       if (machineLock != null && e.machineNo.trim().toUpperCase() != machineLock) return false;
       if (_shiftFilter == 'Day' && e.shift.toLowerCase() != 'day') return false;
@@ -63,6 +65,16 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
       }
       return true;
     }).toList();
+    if (_sort == 'Stitch ↓') {
+      list.sort((a, b) => b.totalStitch.compareTo(a.totalStitch));
+    } else if (_sort == 'Amt ↓') {
+      list.sort((a, b) => b.finalAmount.compareTo(a.finalAmount));
+    } else if (_sort == 'T.Brk ↓') {
+      list.sort((a, b) => b.threadBreakCount.compareTo(a.threadBreakCount));
+    } else if (_sort == 'M.No ↑') {
+      list.sort((a, b) => a.machineNo.compareTo(b.machineNo));
+    }
+    return list;
   }
 
   Future<void> _shareExcel() async {
@@ -86,6 +98,7 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
     final rows = _filtered();
     final totalStitch = rows.fold<int>(0, (sum, e) => sum + e.totalStitch);
     final totalAmount = rows.fold<double>(0, (sum, e) => sum + e.finalAmount);
+    final totalTBreak = rows.fold<int>(0, (sum, e) => sum + e.threadBreakCount);
     final offCount = rows.where((e) => e.isBreakdown).length;
     final title = widget.initialMachine != null
         ? '${widget.initialKhata ?? ""} • ${widget.initialMachine} Excel'
@@ -139,6 +152,21 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
                             onSelected: (_) => setState(() => _shiftFilter = f),
                           ))
                       .toList(),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('Sort:', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                    for (final s in const ['Default', 'Stitch ↓', 'Amt ↓', 'T.Brk ↓', 'M.No ↑'])
+                      ChoiceChip(
+                        label: Text(s, style: const TextStyle(fontSize: 11)),
+                        selected: _sort == s,
+                        onSelected: (_) => setState(() => _sort = s),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -199,6 +227,24 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
                                     ? AppTheme.dangerRed
                                     : (isLow ? AppTheme.warningAmber : AppTheme.successGreen);
                                 return DataRow(
+                                  onSelectChanged: (_) {
+                                    final mRow = widget.snapshot.machineRows
+                                        .where((r) =>
+                                            r.machine.khataName.toLowerCase() == e.khataName.toLowerCase() &&
+                                            r.machine.machineNo.toUpperCase() == e.machineNo.toUpperCase())
+                                        .firstOrNull;
+                                    if (mRow != null) {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => MobileMachineDetailScreen(
+                                            row: mRow,
+                                            snapshot: widget.snapshot,
+                                            prefs: widget.prefs,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
                                   color: WidgetStatePropertyAll(
                                     i.isEven ? Colors.transparent : border.withValues(alpha: 0.12),
                                   ),
@@ -240,6 +286,25 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
                     ),
                   ),
           ),
+          if (rows.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: AppTheme.cardBg(context, widget.prefs),
+                border: Border(top: BorderSide(color: border)),
+              ),
+              child: Wrap(
+                spacing: 14,
+                runSpacing: 4,
+                children: [
+                  Text('Total (${rows.length} rows)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  Text('Stitch: ${AppFormatters.formatInt(totalStitch)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: accent)),
+                  Text('Amt: ${widget.prefs.currencySymbol}${AppFormatters.formatAmount(totalAmount)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppTheme.successGreen)),
+                  Text('T.Break: $totalTBreak', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                ],
+              ),
+            ),
         ],
       ),
     );

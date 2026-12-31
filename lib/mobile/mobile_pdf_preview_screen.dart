@@ -28,6 +28,7 @@ class MobilePdfPreviewScreen extends StatefulWidget {
 
 class _MobilePdfPreviewScreenState extends State<MobilePdfPreviewScreen> {
   late bool _includeAmount = widget.initialIncludeAmount;
+  String _reportType = 'production';
   bool _sharing = false;
 
   Future<void> _share() async {
@@ -96,7 +97,23 @@ class _MobilePdfPreviewScreenState extends State<MobilePdfPreviewScreen> {
                 ),
                 Wrap(
                   spacing: 6,
+                  runSpacing: 6,
                   children: [
+                    ChoiceChip(
+                      label: const Text('Production', style: TextStyle(fontSize: 11.5)),
+                      selected: _reportType == 'production',
+                      onSelected: (_) => setState(() => _reportType = 'production'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Operators', style: TextStyle(fontSize: 11.5)),
+                      selected: _reportType == 'operator',
+                      onSelected: (_) => setState(() => _reportType = 'operator'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Khata', style: TextStyle(fontSize: 11.5)),
+                      selected: _reportType == 'khata',
+                      onSelected: (_) => setState(() => _reportType = 'khata'),
+                    ),
                     ChoiceChip(
                       label: const Text('With Amount', style: TextStyle(fontSize: 11.5)),
                       selected: _includeAmount,
@@ -128,9 +145,10 @@ class _MobilePdfPreviewScreenState extends State<MobilePdfPreviewScreen> {
                       snapshot: s,
                       prefs: widget.prefs,
                       includeAmount: _includeAmount,
+                      reportType: _reportType,
                     ),
-                    versionKey: '${s.range.label}_${s.entries.length}_$_includeAmount',
-                    fileName: 'production_pulse_${_includeAmount ? "with_amt" : "no_amt"}.pdf',
+                    versionKey: '${s.range.label}_${s.entries.length}_${_includeAmount}_$_reportType',
+                    fileName: 'production_pulse_${_reportType}_${_includeAmount ? "with_amt" : "no_amt"}.pdf',
                     allowPrinting: false,
                   ),
           ),

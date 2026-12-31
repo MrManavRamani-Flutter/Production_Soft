@@ -115,6 +115,52 @@ class MobileMachineRow {
   });
 }
 
+class MobileDesignStat {
+  final String designNo;
+  final int shifts;
+  final int totalStitch;
+  final double totalAmount;
+  final int totalTBreak;
+  final List<String> machines;
+
+  const MobileDesignStat({
+    required this.designNo,
+    required this.shifts,
+    required this.totalStitch,
+    required this.totalAmount,
+    required this.totalTBreak,
+    required this.machines,
+  });
+
+  int get avgStitch => shifts == 0 ? 0 : (totalStitch / shifts).round();
+}
+
+class MobileOperatorStat {
+  final String operatorName;
+  final int presentDays;
+  final int dayShifts;
+  final int nightShifts;
+  final int totalShifts;
+  final int totalStitch;
+  final double totalAmount;
+  final List<String> machines;
+  final List<ProductionEntry> entries;
+
+  const MobileOperatorStat({
+    required this.operatorName,
+    required this.presentDays,
+    required this.dayShifts,
+    required this.nightShifts,
+    required this.totalShifts,
+    required this.totalStitch,
+    required this.totalAmount,
+    required this.machines,
+    required this.entries,
+  });
+
+  int get avgStitch => totalShifts == 0 ? 0 : (totalStitch / totalShifts).round();
+}
+
 class MobileSnapshot {
   final MobileDateRange range;
   final List<ProductionEntry> entries;
@@ -130,9 +176,13 @@ class MobileSnapshot {
   final int prevStitch;
   final double prevAmount;
   final Map<DateTime, int> dailyStitch;
+  final Map<DateTime, double> dailyAmount;
+  final Map<DateTime, int> dailyActiveMachines;
   final List<MobileKhataStat> khataStats;
   final List<MobileMachineRow> machineRows;
   final List<MobileMachineRow> attentionRows;
+  final List<MobileDesignStat> designStats;
+  final List<MobileOperatorStat> operatorStats;
 
   const MobileSnapshot({
     required this.range,
@@ -149,9 +199,13 @@ class MobileSnapshot {
     required this.prevStitch,
     required this.prevAmount,
     required this.dailyStitch,
+    this.dailyAmount = const {},
+    this.dailyActiveMachines = const {},
     required this.khataStats,
     required this.machineRows,
     required this.attentionRows,
+    this.designStats = const [],
+    this.operatorStats = const [],
   });
 
   double get capacityRatio => expectedSlots <= 0 ? 0.0 : (entries.length / expectedSlots).clamp(0.0, 1.0);
@@ -202,6 +256,8 @@ class MobileSnapshot {
     var totalStitch = 0, dayStitch = 0, nightStitch = 0, dayCount = 0, nightCount = 0, offCount = 0;
     var totalAmount = 0.0;
     final dailyStitch = <DateTime, int>{};
+    final dailyAmount = <DateTime, double>{};
+    final dailyMachines = <DateTime, Set<String>>{};
     for (final e in cur) {
       totalStitch += e.totalStitch;
       totalAmount += e.finalAmount;
@@ -215,7 +271,14 @@ class MobileSnapshot {
       }
       final d = DateParseUtils.dateOnly(e.date);
       dailyStitch[d] = (dailyStitch[d] ?? 0) + e.totalStitch;
+      dailyAmount[d] = (dailyAmount[d] ?? 0.0) + e.finalAmount;
+      if (!e.isBreakdown) {
+        dailyMachines.putIfAbsent(d, () => <String>{}).add('${e.khataName}|${e.machineNo}');
+      }
     }
+    final dailyActiveMachines = {
+      for (final entry in dailyMachines.entries) entry.key: entry.value.length,
+    };
 
     var prevStitch = 0;
     var prevAmount = 0.0;
@@ -284,6 +347,51 @@ class MobileSnapshot {
 
     final attentionRows = machineRows.where((r) => r.statusTag != 'OK').toList();
 
+    final designBuckets = <String, List<ProductionEntry>>{};
+    final opBuckets = <String, List<ProductionEntry>>{};
+    for (final e in cur) {
+      final dno = e.designNo.trim();
+      if (dno.isNotEmpty && !e.isBreakdown) {
+        designBuckets.putIfAbsent(dno, () => []).add(e);
+      }
+      final op = e.operatorName.trim();
+      if (op.isNotEmpty && op.toUpperCase() != 'NONE' && !e.isBreakdown) {
+        opBuckets.putIfAbsent(op, () => []).add(e);
+      }
+    }
+
+    final designStats = designBuckets.entries.map((kv) {
+      final list = kv.value;
+      return MobileDesignStat(
+        designNo: kv.key,
+        shifts: list.length,
+        totalStitch: list.fold(0, (s, e) => s + e.totalStitch),
+        totalAmount: list.fold(0.0, (s, e) => s + e.finalAmount),
+        totalTBreak: list.fold(0, (s, e) => s + e.threadBreakCount),
+        machines: list.map((e) => '${e.khataName} ${e.machineNo}').toSet().toList()..sort(),
+      );
+    }).toList()
+      ..sort((a, b) => b.totalStitch.compareTo(a.totalStitch));
+
+    final operatorStats = opBuckets.entries.map((kv) {
+      final list = kv.value..sort((a, b) => b.date.compareTo(a.date));
+      final days = list.map((e) => DateParseUtils.dateOnly(e.date)).toSet().length;
+      final dShifts = list.where((e) => e.shift.toLowerCase() != 'night').length;
+      final nShifts = list.where((e) => e.shift.toLowerCase() == 'night').length;
+      return MobileOperatorStat(
+        operatorName: kv.key,
+        presentDays: days,
+        dayShifts: dShifts,
+        nightShifts: nShifts,
+        totalShifts: list.length,
+        totalStitch: list.fold(0, (s, e) => s + e.totalStitch),
+        totalAmount: list.fold(0.0, (s, e) => s + e.finalAmount),
+        machines: list.map((e) => '${e.khataName} ${e.machineNo}').toSet().toList()..sort(),
+        entries: list,
+      );
+    }).toList()
+      ..sort((a, b) => b.totalStitch.compareTo(a.totalStitch));
+
     return MobileSnapshot(
       range: range,
       entries: cur,
@@ -299,9 +407,13 @@ class MobileSnapshot {
       prevStitch: prevStitch,
       prevAmount: prevAmount,
       dailyStitch: dailyStitch,
+      dailyAmount: dailyAmount,
+      dailyActiveMachines: dailyActiveMachines,
       khataStats: khataStats,
       machineRows: machineRows,
       attentionRows: attentionRows,
+      designStats: designStats,
+      operatorStats: operatorStats,
     );
   }
 }

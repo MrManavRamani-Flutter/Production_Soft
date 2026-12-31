@@ -507,20 +507,56 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
           ],
         ],
       ),
-      body: tabs.isEmpty
-          ? const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'No view sections are currently enabled for this account. Contact the administrator.',
-                  textAlign: TextAlign.center,
-                ),
+      body: Column(
+        children: [
+          if (sync.isConnected && (sync.lastSyncAt != null || sync.isOffline))
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: sync.isOffline
+                    ? AppTheme.warningAmber.withValues(alpha: 0.14)
+                    : AppTheme.successGreen.withValues(alpha: 0.08),
+                border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.5))),
               ),
-            )
-          : IndexedStack(
-              index: safeTab,
-              children: tabs.map((t) => t.view).toList(),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Icon(
+                    sync.isOffline ? Icons.cloud_off_rounded : Icons.cloud_done_rounded,
+                    size: 14,
+                    color: sync.isOffline ? AppTheme.warningAmber : AppTheme.successGreen,
+                  ),
+                  Text(
+                    sync.isOffline
+                        ? 'Offline Mode — Showing saved local data'
+                        : 'Synced: ${DateFormat('dd-MM hh:mm a').format(sync.lastSyncAt!)}'
+                            '${sync.lastBackupBy != null && sync.lastBackupBy!.isNotEmpty ? ' • By ${sync.lastBackupBy}' : ''}',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
             ),
+          Expanded(
+            child: tabs.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'No view sections are currently enabled for this account. Contact the administrator.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : IndexedStack(
+                    index: safeTab,
+                    children: tabs.map((t) => t.view).toList(),
+                  ),
+          ),
+        ],
+      ),
       bottomNavigationBar: tabs.length < 2
           ? null
           : NavigationBar(
@@ -529,6 +565,26 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
               destinations: tabs.map((t) => t.nav).toList(),
             ),
     );
+  }
+
+  void _stepDate(int delta) {
+    final current = MobileDateRange.resolve(
+      _preset,
+      pickedDate: _pickedDate,
+      pickedMonth: _pickedMonth,
+    );
+    setState(() {
+      if (_preset == MobileDatePreset.thisMonth ||
+          _preset == MobileDatePreset.prevMonth ||
+          _preset == MobileDatePreset.pickMonth) {
+        final base = DateTime(current.start.year, current.start.month + delta, 1);
+        _pickedMonth = base;
+        _preset = MobileDatePreset.pickMonth;
+      } else {
+        _pickedDate = current.start.add(Duration(days: delta));
+        _preset = MobileDatePreset.selectDate;
+      }
+    });
   }
 
   Widget _buildFilterHeader(BuildContext context, List<String> khatas) {
@@ -546,45 +602,58 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
         Wrap(
           spacing: 6,
           runSpacing: 6,
-          children: presets.map((p) {
-            return ChoiceChip(
-              label: Text(p.$2, style: const TextStyle(fontSize: 11.5)),
-              selected: _preset == p.$1,
-              onSelected: (_) async {
-                if (p.$1 == MobileDatePreset.selectDate) {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: _pickedDate ?? DateTime.now(),
-                    firstDate: DateTime(2015),
-                    lastDate: DateTime(2050),
-                  );
-                  if (picked != null && mounted) {
-                    setState(() {
-                      _pickedDate = picked;
-                      _preset = MobileDatePreset.selectDate;
-                    });
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.chevron_left_rounded, size: 16),
+              label: const Text('Prev', style: TextStyle(fontSize: 11.5)),
+              onPressed: () => _stepDate(-1),
+            ),
+            ...presets.map((p) {
+              return ChoiceChip(
+                label: Text(p.$2, style: const TextStyle(fontSize: 11.5)),
+                selected: _preset == p.$1,
+                onSelected: (_) async {
+                  if (p.$1 == MobileDatePreset.selectDate) {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _pickedDate ?? DateTime.now(),
+                      firstDate: DateTime(2015),
+                      lastDate: DateTime(2050),
+                    );
+                    if (picked != null && mounted) {
+                      setState(() {
+                        _pickedDate = picked;
+                        _preset = MobileDatePreset.selectDate;
+                      });
+                    }
+                    return;
                   }
-                  return;
-                }
-                if (p.$1 == MobileDatePreset.pickMonth) {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: _pickedMonth ?? DateTime.now(),
-                    firstDate: DateTime(2015),
-                    lastDate: DateTime(2050),
-                  );
-                  if (picked != null && mounted) {
-                    setState(() {
-                      _pickedMonth = DateTime(picked.year, picked.month, 1);
-                      _preset = MobileDatePreset.pickMonth;
-                    });
+                  if (p.$1 == MobileDatePreset.pickMonth) {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _pickedMonth ?? DateTime.now(),
+                      firstDate: DateTime(2015),
+                      lastDate: DateTime(2050),
+                    );
+                    if (picked != null && mounted) {
+                      setState(() {
+                        _pickedMonth = DateTime(picked.year, picked.month, 1);
+                        _preset = MobileDatePreset.pickMonth;
+                      });
+                    }
+                    return;
                   }
-                  return;
-                }
-                setState(() => _preset = p.$1);
-              },
-            );
-          }).toList(),
+                  setState(() => _preset = p.$1);
+                },
+              );
+            }),
+            ActionChip(
+              avatar: const Icon(Icons.chevron_right_rounded, size: 16),
+              label: const Text('Next', style: TextStyle(fontSize: 11.5)),
+              onPressed: () => _stepDate(1),
+            ),
+          ],
         ),
         const SizedBox(height: 6),
         Wrap(
