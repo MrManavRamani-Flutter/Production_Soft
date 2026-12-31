@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:provider/provider.dart';
 
 import '../core/cloud/drive_sync_manager.dart';
@@ -6,6 +8,7 @@ import '../core/theme/app_theme.dart';
 import '../core/widgets/app_snack_bar.dart';
 import '../core/widgets/confirm_dialog.dart';
 import '../models/auth_user.dart';
+import '../models/user_activity_log.dart';
 import '../providers/auth_provider.dart';
 import '../providers/production_state.dart';
 
@@ -64,9 +67,33 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
     super.dispose();
   }
 
+  Future<void> _logProfileEvent(
+    DriveSyncManager sync,
+    AuthUser user, {
+    required String eventType,
+    required String details,
+  }) async {
+    final devId = await const FlutterSecureStorage().read(key: 'pp_mobile_device_id_v1') ?? 'mobile';
+    final now = DateTime.now();
+    await sync.writeActivityLog(UserActivityLog(
+      id: '${now.microsecondsSinceEpoch}',
+      userId: user.id,
+      username: user.username,
+      role: user.normalizedRole,
+      eventType: eventType,
+      deviceId: devId,
+      deviceName: '${Platform.operatingSystem.toUpperCase()} Phone',
+      platform: Platform.operatingSystem,
+      loginAt: user.lastLogin ?? now,
+      lastActiveAt: now,
+      details: details,
+    ));
+  }
+
   Future<void> _saveName() async {
     final auth = context.read<AuthProvider>();
     final sync = context.read<DriveSyncManager>();
+    final oldName = auth.currentUser?.displayName ?? '';
     setState(() {
       _busy = true;
       _statusMsg = null;
@@ -76,6 +103,15 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
       var synced = false;
       if (sync.isConnected) {
         synced = await sync.uploadUsersOnly(auth);
+        final updated = auth.currentUser;
+        if (synced && updated != null) {
+          await _logProfileEvent(
+            sync,
+            updated,
+            eventType: ActivityEventTypes.profileUpdated,
+            details: 'Display Name: "$oldName" → "${updated.displayName}"',
+          );
+        }
       }
       if (!mounted) return;
       setState(() {
@@ -113,6 +149,15 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
       var synced = false;
       if (sync.isConnected) {
         synced = await sync.uploadUsersOnly(auth);
+        final updated = auth.currentUser;
+        if (synced && updated != null) {
+          await _logProfileEvent(
+            sync,
+            updated,
+            eventType: ActivityEventTypes.passwordChanged,
+            details: 'Password changed on Mobile',
+          );
+        }
       }
       _oldPassCtrl.clear();
       _newPassCtrl.clear();

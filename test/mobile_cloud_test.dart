@@ -234,6 +234,7 @@ void main() {
     expect(await auth.login('MGR', 'OLD1234', rememberMe: false), isTrue);
     await auth.updateOwnProfile(displayName: 'Manager Updated');
     expect(auth.currentUser?.displayName, 'Manager Updated');
+    expect(auth.currentUser?.lastUpdateSummary, contains('Manager Updated'));
 
     await expectLater(
       auth.changeOwnPassword(oldPassword: 'WRONG', newPassword: 'NEW1234', confirmPassword: 'NEW1234'),

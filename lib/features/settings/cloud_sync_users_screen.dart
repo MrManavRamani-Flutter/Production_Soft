@@ -392,7 +392,8 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                           '${UserRoles.label(u.role)}'
                           '${u.isMobileKhataScoped ? ' • Khatas: ${u.allowedKhatas.join(", ")}' : ''}'
                           '${u.canViewUsers ? ' • Can View Users' : ''}'
-                          '${u.boundDeviceId != null ? ' • Locked: ${u.deviceName ?? u.boundDeviceId}' : ''}',
+                          '${u.boundDeviceId != null ? ' • Locked: ${u.deviceName ?? u.boundDeviceId}' : ''}'
+                          '${u.lastUpdateSummary != null ? ' • Last Update: ${u.lastUpdateSummary}' : ''}',
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, state.prefs)),
                         ),
                       ],

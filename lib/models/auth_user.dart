@@ -47,6 +47,7 @@ class AuthUser {
   final DateTime? lastLogin;
   final DateTime? lastActiveAt;
   final DateTime? updatedAt;
+  final String? lastUpdateSummary;
 
   const AuthUser({
     required this.id,
@@ -63,6 +64,7 @@ class AuthUser {
     this.lastLogin,
     this.lastActiveAt,
     this.updatedAt,
+    this.lastUpdateSummary,
   });
 
   String get normalizedRole => UserRoles.normalize(role);
@@ -95,6 +97,7 @@ class AuthUser {
     DateTime? lastLogin,
     DateTime? lastActiveAt,
     DateTime? updatedAt,
+    String? lastUpdateSummary,
   }) {
     return AuthUser(
       id: id ?? this.id,
@@ -111,6 +114,7 @@ class AuthUser {
       lastLogin: lastLogin ?? this.lastLogin,
       lastActiveAt: lastActiveAt ?? this.lastActiveAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      lastUpdateSummary: lastUpdateSummary ?? this.lastUpdateSummary,
     );
   }
 
@@ -129,6 +133,7 @@ class AuthUser {
         'lastLogin': lastLogin?.toIso8601String(),
         'lastActiveAt': lastActiveAt?.toIso8601String(),
         'updatedAt': updatedAt?.toIso8601String(),
+        'lastUpdateSummary': lastUpdateSummary,
       };
 
   factory AuthUser.fromJson(Map<String, dynamic> json) {
@@ -152,6 +157,9 @@ class AuthUser {
       lastLogin: json['lastLogin'] != null ? DateTime.tryParse(json['lastLogin'] as String) : null,
       lastActiveAt: json['lastActiveAt'] != null ? DateTime.tryParse(json['lastActiveAt'] as String) : null,
       updatedAt: json['updatedAt'] != null ? DateTime.tryParse(json['updatedAt'] as String) : null,
+      lastUpdateSummary: (json['lastUpdateSummary'] as String?)?.trim().isEmpty == true
+          ? null
+          : (json['lastUpdateSummary'] as String?)?.trim(),
     );
   }
 }

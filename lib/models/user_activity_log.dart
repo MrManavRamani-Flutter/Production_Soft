@@ -5,6 +5,8 @@ abstract final class ActivityEventTypes {
   static const String exportReport = 'EXPORT_REPORT';
   static const String loginBlocked = 'LOGIN_BLOCKED';
   static const String logout = 'LOGOUT';
+  static const String profileUpdated = 'PROFILE_UPDATED';
+  static const String passwordChanged = 'PASSWORD_CHANGED';
 }
 
 /// Lightweight login and active-session metadata log synced via Google Drive.

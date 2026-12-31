@@ -21,6 +21,7 @@ import 'features/rankings/rankings_screen.dart';
 import 'features/settings/hotkey_settings_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/splash/splash_screen.dart';
+import 'features/users/users_management_screen.dart';
 import 'mobile/mobile_home_shell.dart';
 import 'models/app_preferences.dart';
 import 'providers/auth_provider.dart';
@@ -102,6 +103,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     MastersScreen(),
     BackupRestoreScreen(),
     SettingsScreen(),
+    UsersManagementScreen(),
   ];
 
   @override
@@ -425,6 +427,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 icon: Tooltip(message: '${AppStrings.navSettings} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab7)})', child: _railIcon(Icons.tune_outlined, 7, prefs)),
                 selectedIcon: Tooltip(message: '${AppStrings.navSettings} (${HotkeyCatalog.label(prefs, HotkeyCatalog.globalTab7)})', child: _railIcon(Icons.tune_rounded, 7, prefs)),
                 label: const Text(AppStrings.navSettings),
+              ),
+              NavigationRailDestination(
+                icon: Tooltip(message: 'Users & Profile Updates', child: _railIcon(Icons.manage_accounts_outlined, 8, prefs)),
+                selectedIcon: Tooltip(message: 'Users & Profile Updates', child: _railIcon(Icons.manage_accounts_rounded, 8, prefs)),
+                label: const Text('Users'),
               ),
             ],
           ),

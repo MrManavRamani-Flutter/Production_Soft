@@ -271,7 +271,10 @@ class AuthProvider extends ChangeNotifier {
     if (curr == null) throw StateError('Not signed in.');
     final clean = displayName.trim();
     if (clean.isEmpty) throw StateError('Display name cannot be empty.');
-    await updateUser(curr.copyWith(displayName: clean));
+    final summary = curr.displayName == clean
+        ? 'Display Name saved ("$clean")'
+        : 'Display Name: "${curr.displayName}" → "$clean"';
+    await updateUser(curr.copyWith(displayName: clean, lastUpdateSummary: summary));
   }
 
   /// Changes the signed-in user's password only after verifying old password & re-enter match.
@@ -294,7 +297,10 @@ class AuthProvider extends ChangeNotifier {
     if (newClean != confirmClean) {
       throw StateError('New password and confirm password do not match.');
     }
-    await updateUser(curr, newPlainPassword: newClean);
+    await updateUser(
+      curr.copyWith(lastUpdateSummary: 'Password changed'),
+      newPlainPassword: newClean,
+    );
   }
 
   Future<void> toggleUserActive(String userId) async {
@@ -357,6 +363,7 @@ class AuthProvider extends ChangeNotifier {
           displayName: remoteNewer ? r.displayName : local.displayName,
           password: remoteNewer && PasswordHasher.isHashed(r.password) ? r.password : local.password,
           updatedAt: remoteNewer ? r.updatedAt : local.updatedAt,
+          lastUpdateSummary: remoteNewer ? (r.lastUpdateSummary ?? local.lastUpdateSummary) : local.lastUpdateSummary,
           lastActiveAt: nextActive,
           boundDeviceId: nextBound,
           deviceName: nextDevName,

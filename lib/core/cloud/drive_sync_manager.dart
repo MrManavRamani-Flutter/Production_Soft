@@ -310,6 +310,42 @@ class DriveSyncManager extends ChangeNotifier {
     }
   }
 
+  /// Desktop helper: pulls and merges remote self-service profile/password changes
+  /// from `LiveSync/pp_users.enc` and refreshes `ActivityLogs/` without touching
+  /// local production entries.
+  Future<bool> syncUsersAndChangesFromDrive(AuthProvider auth) async {
+    try {
+      final client = await authService.getClient();
+      if (client == null) return false;
+      final driveSvc = GoogleDriveService(client);
+      final folders = await driveSvc.ensureCoreFolders();
+      final passphrase = await authService.getSyncPassphrase();
+      final encUsers = await driveSvc.downloadText(
+        folderId: folders.liveSyncId,
+        fileName: GoogleDriveConfig.usersFile,
+      );
+      if (encUsers != null && encUsers.trim().isNotEmpty) {
+        final usersJson = CryptoBackupService.decrypt(encUsers, passphrase: passphrase);
+        final decoded = jsonDecode(usersJson);
+        if (decoded is List) {
+          final remoteUsers = decoded
+              .whereType<Map>()
+              .map((m) => AuthUser.fromJson(Map<String, dynamic>.from(m)))
+              .toList();
+          await auth.mergeRemoteUsersForDesktop(remoteUsers);
+        }
+      }
+      await refreshActivityLogs(bindDevicesTo: auth);
+      _lastError = null;
+      return true;
+    } catch (e) {
+      _lastError = e.toString();
+      debugPrint('DriveSyncManager syncUsersAndChangesFromDrive error: $e');
+      notifyListeners();
+      return false;
+    }
+  }
+
   /// Mobile writes lightweight login/active-time metadata JSON to `ActivityLogs/`.
   Future<void> writeActivityLog(UserActivityLog log) async {
     try {
