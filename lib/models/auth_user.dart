@@ -39,6 +39,7 @@ class AuthUser {
   final String displayName;
   final String role;
   final bool isActive;
+  final bool canViewUsers;
   final List<String> allowedKhatas;
   final String? boundDeviceId;
   final String? deviceName;
@@ -53,6 +54,7 @@ class AuthUser {
     required this.displayName,
     this.role = UserRoles.ownerAdmin,
     this.isActive = true,
+    this.canViewUsers = false,
     this.allowedKhatas = const [],
     this.boundDeviceId,
     this.deviceName,
@@ -64,6 +66,10 @@ class AuthUser {
   String get normalizedRole => UserRoles.normalize(role);
   bool get isAdmin => normalizedRole == UserRoles.ownerAdmin;
   bool get isMobileKhataScoped => normalizedRole == UserRoles.mobileKhataViewer;
+  bool get canViewUsersList =>
+      normalizedRole == UserRoles.ownerAdmin ||
+      normalizedRole == UserRoles.desktopOperator ||
+      canViewUsers;
 
   bool canAccessKhata(String khataName) {
     if (!isMobileKhataScoped) return true;
@@ -78,6 +84,7 @@ class AuthUser {
     String? displayName,
     String? role,
     bool? isActive,
+    bool? canViewUsers,
     List<String>? allowedKhatas,
     String? boundDeviceId,
     bool clearBoundDevice = false,
@@ -93,6 +100,7 @@ class AuthUser {
       displayName: displayName ?? this.displayName,
       role: role ?? this.role,
       isActive: isActive ?? this.isActive,
+      canViewUsers: canViewUsers ?? this.canViewUsers,
       allowedKhatas: allowedKhatas ?? this.allowedKhatas,
       boundDeviceId: clearBoundDevice ? null : (boundDeviceId ?? this.boundDeviceId),
       deviceName: clearBoundDevice ? null : (deviceName ?? this.deviceName),
@@ -109,6 +117,7 @@ class AuthUser {
         'displayName': displayName,
         'role': role,
         'isActive': isActive,
+        'canViewUsers': canViewUsers,
         'allowedKhatas': allowedKhatas,
         'boundDeviceId': boundDeviceId,
         'deviceName': deviceName,
@@ -130,6 +139,7 @@ class AuthUser {
       displayName: (json['displayName'] as String?) ?? 'OM MAVTAR',
       role: (json['role'] as String?) ?? UserRoles.ownerAdmin,
       isActive: json['isActive'] as bool? ?? true,
+      canViewUsers: json['canViewUsers'] as bool? ?? false,
       allowedKhatas: khatas,
       boundDeviceId: (bound == null || bound.isEmpty) ? null : bound,
       deviceName: (json['deviceName'] as String?)?.trim(),

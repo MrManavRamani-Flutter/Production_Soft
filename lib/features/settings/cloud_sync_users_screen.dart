@@ -256,6 +256,65 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        _card(
+          context,
+          AppTheme.dangerRed.withValues(alpha: 0.5),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.delete_sweep_rounded, color: AppTheme.dangerRed, size: 20),
+                  SizedBox(width: 8),
+                  Text('Clear Local App Data (Drive Safe)', style: TextStyle(fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Removes only local production, machine, operator, khata, and recycle-bin data on this computer. Google Drive backups and synced users are NOT changed or deleted.',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs)),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => _run(() async {
+                          final ok = await showConfirmDialog(
+                            context,
+                            title: 'Clear Local Data?',
+                            message:
+                                'All local production entries, machines, operators, khatas, and recycle-bin records on this device will be removed. Google Drive data will remain untouched.',
+                            confirmLabel: 'Continue',
+                            confirmColor: AppTheme.dangerRed,
+                          );
+                          if (!ok || !context.mounted) return;
+                          final authed = await showPasswordConfirmDialog(
+                            context,
+                            title: 'Confirm Password',
+                            message: 'Enter your password to clear local data on this device (Google Drive is safe).',
+                            confirmLabel: 'Clear Local Data',
+                            confirmColor: AppTheme.dangerRed,
+                          );
+                          if (!authed) return;
+                          await state.clearLocalData();
+                          if (context.mounted) {
+                            AppSnackBar.showSuccess(
+                              context,
+                              message: 'Local app data cleared. Google Drive backups are untouched.',
+                            );
+                          }
+                        }),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppTheme.dangerRed,
+                  side: const BorderSide(color: AppTheme.dangerRed),
+                ),
+                icon: const Icon(Icons.cleaning_services_rounded, size: 16),
+                label: const Text('Clear Local Data'),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -313,6 +372,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                         Text(
                           '${UserRoles.label(u.role)}'
                           '${u.isMobileKhataScoped ? ' • Khatas: ${u.allowedKhatas.join(", ")}' : ''}'
+                          '${u.canViewUsers ? ' • Can View Users' : ''}'
                           '${u.boundDeviceId != null ? ' • Locked: ${u.deviceName ?? u.boundDeviceId}' : ''}',
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, state.prefs)),
                         ),
@@ -442,6 +502,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
     final nameCtrl = TextEditingController(text: existing?.displayName ?? '');
     final passCtrl = TextEditingController();
     var role = existing?.normalizedRole ?? UserRoles.mobileViewer;
+    var canViewUsers = existing?.canViewUsers ?? false;
     final selectedKhatas = <String>{...(existing?.allowedKhatas ?? const [])};
     String? err;
 
@@ -501,6 +562,21 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                       }).toList(),
                     ),
                   ],
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: canViewUsers,
+                    onChanged: (v) => setDlg(() => canViewUsers = v),
+                    title: const Text(
+                      'Allow viewing Users list on Mobile',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                    subtitle: const Text(
+                      'Owner Admin and Desktop Operator always have access.',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                  ),
                   if (err != null) ...[
                     const SizedBox(height: 8),
                     Text(err!, style: const TextStyle(color: AppTheme.dangerRed, fontSize: 12)),
@@ -521,6 +597,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                       displayName: nameCtrl.text,
                       role: role,
                       allowedKhatas: selectedKhatas.toList(),
+                      canViewUsers: canViewUsers,
                     );
                   } else {
                     await auth.updateUser(
@@ -529,6 +606,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                         displayName: nameCtrl.text,
                         role: role,
                         allowedKhatas: selectedKhatas.toList(),
+                        canViewUsers: canViewUsers,
                       ),
                       newPlainPassword: passCtrl.text,
                     );

@@ -832,6 +832,18 @@ class AppDatabase {
     await db.delete(DbTables.trash);
   }
 
+  /// Clears ONLY local SQLite app tables. Never modifies or deletes Google Drive backups.
+  Future<void> clearLocalData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(DbTables.production);
+      await txn.delete(DbTables.machines);
+      await txn.delete(DbTables.operators);
+      await txn.delete(DbTables.khatas);
+      await txn.delete(DbTables.trash);
+    });
+  }
+
   // --- Settings ---
   Future<AppPreferences> getPreferences() async {
     final db = await database;

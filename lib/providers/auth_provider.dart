@@ -213,6 +213,7 @@ class AuthProvider extends ChangeNotifier {
     required String role,
     List<String> allowedKhatas = const [],
     bool isActive = true,
+    bool canViewUsers = false,
   }) async {
     final cleanUser = username.trim().toUpperCase();
     if (cleanUser.isEmpty) throw StateError('Username cannot be empty.');
@@ -228,6 +229,7 @@ class AuthProvider extends ChangeNotifier {
       role: UserRoles.normalize(role),
       allowedKhatas: allowedKhatas,
       isActive: isActive,
+      canViewUsers: canViewUsers,
       createdAt: DateTime.now(),
     );
     _users = [..._users, user];
@@ -260,6 +262,38 @@ class AuthProvider extends ChangeNotifier {
     }
     await _saveUsers();
     notifyListeners();
+  }
+
+  /// Updates the signed-in user's display name (safe self-service profile edit).
+  Future<void> updateOwnProfile({required String displayName}) async {
+    final curr = _currentUser;
+    if (curr == null) throw StateError('Not signed in.');
+    final clean = displayName.trim();
+    if (clean.isEmpty) throw StateError('Display name cannot be empty.');
+    await updateUser(curr.copyWith(displayName: clean));
+  }
+
+  /// Changes the signed-in user's password only after verifying old password & re-enter match.
+  Future<void> changeOwnPassword({
+    required String oldPassword,
+    required String newPassword,
+    required String confirmPassword,
+  }) async {
+    final curr = _currentUser;
+    if (curr == null) throw StateError('Not signed in.');
+    final oldClean = oldPassword.trim();
+    final newClean = newPassword.trim();
+    final confirmClean = confirmPassword.trim();
+    if (!PasswordHasher.verify(oldClean, curr.password)) {
+      throw StateError('Old password is incorrect.');
+    }
+    if (newClean.length < 4) {
+      throw StateError('New password must be at least 4 characters.');
+    }
+    if (newClean != confirmClean) {
+      throw StateError('New password and confirm password do not match.');
+    }
+    await updateUser(curr, newPlainPassword: newClean);
   }
 
   Future<void> toggleUserActive(String userId) async {

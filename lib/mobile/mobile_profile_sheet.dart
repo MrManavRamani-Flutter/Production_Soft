@@ -1,0 +1,432 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/cloud/drive_sync_manager.dart';
+import '../core/theme/app_theme.dart';
+import '../core/widgets/app_snack_bar.dart';
+import '../core/widgets/confirm_dialog.dart';
+import '../models/auth_user.dart';
+import '../providers/auth_provider.dart';
+import '../providers/production_state.dart';
+
+/// Opens the Mobile Profile, Password, Optional Users List & Clear Local Data sheet.
+Future<void> showMobileProfileSheet(
+  BuildContext context, {
+  required VoidCallback onDataCleared,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => MobileProfileSheet(onDataCleared: onDataCleared),
+  );
+}
+
+/// Mobile self-service sheet:
+/// - Update own Display Name (synced to Drive `pp_users.enc` only)
+/// - Change own Password (Old -> New -> Re-enter New, synced to Drive `pp_users.enc` only)
+/// - Read-only Registered Users list visible ONLY when `user.canViewUsersList == true`
+/// - Clear Local App Data (Drive Safe: never modifies or deletes Google Drive data)
+class MobileProfileSheet extends StatefulWidget {
+  final VoidCallback onDataCleared;
+
+  const MobileProfileSheet({super.key, required this.onDataCleared});
+
+  @override
+  State<MobileProfileSheet> createState() => _MobileProfileSheetState();
+}
+
+class _MobileProfileSheetState extends State<MobileProfileSheet> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _oldPassCtrl = TextEditingController();
+  final TextEditingController _newPassCtrl = TextEditingController();
+  final TextEditingController _confirmPassCtrl = TextEditingController();
+  bool _busy = false;
+  bool _obscureOld = true;
+  bool _obscureNew = true;
+  bool _obscureConfirm = true;
+  String? _statusMsg;
+  bool _statusIsError = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = context.read<AuthProvider>().currentUser;
+    _nameCtrl.text = user?.displayName ?? '';
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _oldPassCtrl.dispose();
+    _newPassCtrl.dispose();
+    _confirmPassCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveName() async {
+    final auth = context.read<AuthProvider>();
+    final sync = context.read<DriveSyncManager>();
+    setState(() {
+      _busy = true;
+      _statusMsg = null;
+    });
+    try {
+      await auth.updateOwnProfile(displayName: _nameCtrl.text);
+      if (sync.isConnected) {
+        await sync.uploadUsersOnly(auth);
+      }
+      if (!mounted) return;
+      setState(() {
+        _statusIsError = false;
+        _statusMsg = sync.isConnected
+            ? 'Profile name saved and synced to Google Drive.'
+            : 'Profile name saved locally.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusIsError = true;
+        _statusMsg = e.toString().replaceFirst('Bad state: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _changePassword() async {
+    final auth = context.read<AuthProvider>();
+    final sync = context.read<DriveSyncManager>();
+    setState(() {
+      _busy = true;
+      _statusMsg = null;
+    });
+    try {
+      await auth.changeOwnPassword(
+        oldPassword: _oldPassCtrl.text,
+        newPassword: _newPassCtrl.text,
+        confirmPassword: _confirmPassCtrl.text,
+      );
+      if (sync.isConnected) {
+        await sync.uploadUsersOnly(auth);
+      }
+      _oldPassCtrl.clear();
+      _newPassCtrl.clear();
+      _confirmPassCtrl.clear();
+      if (!mounted) return;
+      setState(() {
+        _statusIsError = false;
+        _statusMsg = sync.isConnected
+            ? 'Password updated and backed up to Google Drive.'
+            : 'Password updated locally.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusIsError = true;
+        _statusMsg = e.toString().replaceFirst('Bad state: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _clearLocalData() async {
+    final state = context.read<ProductionState>();
+    final auth = context.read<AuthProvider>();
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Clear Local App Data?',
+      message:
+          'This removes only the local data stored on this phone. Google Drive backups and user accounts will NOT be changed or deleted.',
+      confirmLabel: 'Clear Data',
+      confirmColor: AppTheme.dangerRed,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await state.clearLocalData();
+      await auth.logout();
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      widget.onDataCleared();
+      AppSnackBar.showSuccess(
+        context,
+        message: 'Local app data cleared. Google Drive is untouched.',
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _statusIsError = true;
+          _statusMsg = e.toString().replaceFirst('Bad state: ', '');
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final state = context.watch<ProductionState>();
+    final user = auth.currentUser;
+    if (user == null) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Text('Not signed in.'),
+      );
+    }
+    final prefs = state.prefs;
+    final accent = AppTheme.parseColor(prefs.accentColorHex);
+    final border = AppTheme.border(context, prefs);
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.account_circle_rounded, color: accent, size: 26),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user.username,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                      ),
+                      Text(
+                        UserRoles.label(user.role),
+                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs)),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            if (user.isMobileKhataScoped) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Allowed Khatas: ${user.allowedKhatas.isEmpty ? "None" : user.allowedKhatas.join(", ")}',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs)),
+              ),
+            ],
+            if (_statusMsg != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: (_statusIsError ? AppTheme.dangerRed : AppTheme.successGreen)
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  _statusMsg!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: _statusIsError ? AppTheme.dangerRed : AppTheme.successGreen,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            _sectionCard(
+              border,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Profile Name', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Display Name',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _busy ? null : _saveName,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: accent,
+                        foregroundColor: AppTheme.contrastText(accent),
+                      ),
+                      icon: const Icon(Icons.save_outlined, size: 16),
+                      label: const Text('Save Name'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            _sectionCard(
+              border,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Change Password', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _oldPassCtrl,
+                    obscureText: _obscureOld,
+                    decoration: InputDecoration(
+                      labelText: 'Old Password',
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(_obscureOld ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                        onPressed: () => setState(() => _obscureOld = !_obscureOld),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _newPassCtrl,
+                    obscureText: _obscureNew,
+                    decoration: InputDecoration(
+                      labelText: 'New Password (min 4 chars)',
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(_obscureNew ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                        onPressed: () => setState(() => _obscureNew = !_obscureNew),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _confirmPassCtrl,
+                    obscureText: _obscureConfirm,
+                    decoration: InputDecoration(
+                      labelText: 'Re-enter New Password',
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(_obscureConfirm ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                        onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _busy ? null : _changePassword,
+                      icon: const Icon(Icons.lock_reset_rounded, size: 16),
+                      label: const Text('Update Password'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (user.canViewUsersList) ...[
+              const SizedBox(height: 12),
+              _sectionCard(
+                border,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Registered Users (${auth.users.length})',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                    ),
+                    const SizedBox(height: 6),
+                    ...auth.users.map(
+                      (u) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              u.isActive ? Icons.verified_user_rounded : Icons.block_rounded,
+                              size: 16,
+                              color: u.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${u.username} (${u.displayName})',
+                                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+                                  ),
+                                  Text(
+                                    UserRoles.label(u.role),
+                                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, prefs)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            _sectionCard(
+              AppTheme.dangerRed.withValues(alpha: 0.5),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Clear Local App Data (Drive Safe)',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: AppTheme.dangerRed),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Clears only this phone’s local database. Google Drive backups and user accounts are never touched.',
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs)),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : _clearLocalData,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.dangerRed,
+                        side: const BorderSide(color: AppTheme.dangerRed),
+                      ),
+                      icon: const Icon(Icons.cleaning_services_rounded, size: 16),
+                      label: const Text('Clear Local Data'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionCard(Color border, {required Widget child}) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          border: Border.all(color: border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: child,
+      );
+}
+

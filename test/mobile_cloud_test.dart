@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:production_pulse/core/cloud/crypto_backup_service.dart';
+import 'package:production_pulse/core/cloud/drive_sync_manager.dart';
 import 'package:production_pulse/core/database/app_database.dart';
 import 'package:production_pulse/mobile/mobile_analytics.dart';
 import 'package:production_pulse/mobile/mobile_machines_tab.dart';
 import 'package:production_pulse/mobile/mobile_overview_tab.dart';
+import 'package:production_pulse/mobile/mobile_profile_sheet.dart';
 import 'package:production_pulse/mobile/mobile_reports_tab.dart';
 import 'package:production_pulse/models/app_preferences.dart';
 import 'package:production_pulse/models/auth_user.dart';
@@ -185,6 +188,145 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
+  });
+
+  test('canViewUsersList, updateOwnProfile, changeOwnPassword, and clearLocalData work properly', () async {
+    AppDatabase.instance.configureTestPath(inMemoryDatabasePath);
+    await AppDatabase.instance.closeForTest();
+
+    final state = ProductionState();
+    await state.initialize();
+    final auth = AuthProvider();
+    await auth.initialize();
+
+    await auth.addUser(
+      username: 'mgr',
+      password: 'OLD1234',
+      displayName: 'Manager',
+      role: UserRoles.mobileViewer,
+      canViewUsers: false,
+    );
+    await auth.addUser(
+      username: 'sup',
+      password: 'SUP1234',
+      displayName: 'Supervisor',
+      role: UserRoles.mobileViewer,
+      canViewUsers: true,
+    );
+    await auth.addUser(
+      username: 'desk',
+      password: 'DESK1234',
+      displayName: 'Operator',
+      role: UserRoles.desktopOperator,
+    );
+
+    final owner = auth.users.firstWhere((u) => u.isAdmin);
+    final mgr = auth.users.firstWhere((u) => u.username == 'MGR');
+    final sup = auth.users.firstWhere((u) => u.username == 'SUP');
+    final desk = auth.users.firstWhere((u) => u.username == 'DESK');
+
+    expect(owner.canViewUsersList, isTrue);
+    expect(desk.canViewUsersList, isTrue);
+    expect(sup.canViewUsersList, isTrue);
+    expect(mgr.canViewUsersList, isFalse);
+
+    // Self-service profile & password update
+    expect(await auth.login('MGR', 'OLD1234', rememberMe: false), isTrue);
+    await auth.updateOwnProfile(displayName: 'Manager Updated');
+    expect(auth.currentUser?.displayName, 'Manager Updated');
+
+    await expectLater(
+      auth.changeOwnPassword(oldPassword: 'WRONG', newPassword: 'NEW1234', confirmPassword: 'NEW1234'),
+      throwsStateError,
+    );
+    await expectLater(
+      auth.changeOwnPassword(oldPassword: 'OLD1234', newPassword: '12', confirmPassword: '12'),
+      throwsStateError,
+    );
+    await expectLater(
+      auth.changeOwnPassword(oldPassword: 'OLD1234', newPassword: 'NEW1234', confirmPassword: 'DIFF1234'),
+      throwsStateError,
+    );
+
+    await auth.changeOwnPassword(oldPassword: 'OLD1234', newPassword: 'NEW1234', confirmPassword: 'NEW1234');
+    await auth.logout();
+    expect(await auth.login('MGR', 'OLD1234', rememberMe: false), isFalse);
+    expect(await auth.login('MGR', 'NEW1234', rememberMe: false), isTrue);
+
+    // Clear local data works even in read-only mode
+    await state.saveEntry(ProductionEntry(
+      date: DateTime(2026, 12, 31),
+      createdAt: DateTime(2026, 12, 31),
+      khataName: 'Beads',
+      machineNo: 'M-01',
+      shift: 'Day',
+      operatorName: 'TEST',
+      totalStitch: 100000,
+    ));
+    expect(state.entries, isNotEmpty);
+
+    state.setReadOnlyMode(true);
+    await state.clearLocalData();
+    expect(state.entries, isEmpty);
+    expect(state.isReadOnlyMode, isTrue);
+
+    state.setReadOnlyMode(false);
+    await AppDatabase.instance.closeForTest();
+  });
+
+  testWidgets('MobileProfileSheet hides users list without permission and renders cleanly on 360x780', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    AppDatabase.instance.configureTestPath(inMemoryDatabasePath);
+    final state = ProductionState();
+    final auth = AuthProvider();
+    final sync = DriveSyncManager();
+
+    await tester.runAsync(() async {
+      await AppDatabase.instance.closeForTest();
+      await state.initialize();
+      await auth.initialize();
+      await auth.addUser(
+        username: 'viewer_no_list',
+        password: 'PASS1234',
+        displayName: 'Viewer',
+        role: UserRoles.mobileViewer,
+        canViewUsers: false,
+      );
+      await auth.login('VIEWER_NO_LIST', 'PASS1234', rememberMe: false);
+    });
+
+    Widget wrap() => MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ProductionState>.value(value: state),
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<DriveSyncManager>.value(value: sync),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: MobileProfileSheet(onDataCleared: () {}),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Registered Users'), findsNothing);
+    expect(find.text('Clear Local Data'), findsOneWidget);
+
+    // Now grant permission and verify Registered Users appears cleanly
+    await tester.runAsync(() async {
+      final v = auth.users.firstWhere((u) => u.username == 'VIEWER_NO_LIST');
+      await auth.updateUser(v.copyWith(canViewUsers: true));
+    });
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Registered Users'), findsOneWidget);
+
+    await tester.runAsync(() => AppDatabase.instance.closeForTest());
   });
 }
 

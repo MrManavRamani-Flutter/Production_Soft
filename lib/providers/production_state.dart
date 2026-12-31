@@ -683,5 +683,11 @@ class ProductionState extends ChangeNotifier {
       _db.isReadOnlyMode = prev;
     }
   }
+
+  /// Clears ONLY local SQLite data on this device. Google Drive backups are NEVER touched.
+  Future<void> clearLocalData() => _serializedWrite(() async {
+        await _db.clearLocalData();
+        await reloadAll();
+      });
 }
 

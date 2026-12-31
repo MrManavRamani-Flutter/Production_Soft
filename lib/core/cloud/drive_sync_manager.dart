@@ -254,6 +254,23 @@ class DriveSyncManager extends ChangeNotifier {
     }
   }
 
+  /// Uploads ONLY the encrypted user registry (`LiveSync/pp_users.enc`) without touching
+  /// production backup data. Used after self-service profile/password updates on Mobile.
+  Future<void> uploadUsersOnly(AuthProvider auth) async {
+    final client = await authService.getClient();
+    if (client == null) return;
+    final driveSvc = GoogleDriveService(client);
+    final folders = await driveSvc.ensureCoreFolders();
+    final passphrase = await authService.getSyncPassphrase();
+    final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
+    final encUsers = CryptoBackupService.encrypt(usersJson, passphrase: passphrase);
+    await driveSvc.upsertBytes(
+      folderId: folders.liveSyncId,
+      fileName: GoogleDriveConfig.usersFile,
+      bytes: utf8.encode(encUsers),
+    );
+  }
+
   /// Mobile writes lightweight login/active-time metadata JSON to `ActivityLogs/`.
   Future<void> writeActivityLog(UserActivityLog log) async {
     try {

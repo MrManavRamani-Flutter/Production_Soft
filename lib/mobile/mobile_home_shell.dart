@@ -13,6 +13,7 @@ import 'mobile_analytics.dart';
 import 'mobile_login_screen.dart';
 import 'mobile_machines_tab.dart';
 import 'mobile_overview_tab.dart';
+import 'mobile_profile_sheet.dart';
 import 'mobile_reports_tab.dart';
 
 /// Root Android/iOS Read-Only Viewer Shell implementing:
@@ -211,7 +212,17 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
                 : const Icon(Icons.sync_rounded),
             onPressed: sync.isSyncing ? null : _pullRefresh,
           ),
-          if (auth.isAuthenticated)
+          if (auth.isAuthenticated) ...[
+            IconButton(
+              tooltip: 'Profile & Settings',
+              icon: const Icon(Icons.account_circle_outlined),
+              onPressed: () => showMobileProfileSheet(
+                context,
+                onDataCleared: () {
+                  if (mounted) setState(() => _needsLogin = sync.isConnected);
+                },
+              ),
+            ),
             IconButton(
               tooltip: 'Sign Out',
               icon: const Icon(Icons.logout_rounded),
@@ -220,6 +231,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
                 if (mounted) setState(() => _needsLogin = true);
               },
             ),
+          ],
         ],
       ),
       body: IndexedStack(
