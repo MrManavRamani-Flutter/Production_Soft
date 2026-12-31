@@ -337,7 +337,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                   foregroundColor: AppTheme.contrastText(accent),
                 ),
                 icon: const Icon(Icons.sync_rounded, size: 18),
-                label: Text(_busy ? 'Working...' : 'Backup & Restore'),
+                label: Text(_busy ? (sync.progressLabel ?? 'Working...') : 'Backup & Restore'),
               ),
             ],
           ),

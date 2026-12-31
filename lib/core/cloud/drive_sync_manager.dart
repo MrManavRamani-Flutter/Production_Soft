@@ -65,6 +65,7 @@ class DriveSyncManager extends ChangeNotifier {
   bool _skipAutoRestore = false;
   int _pendingLogsCount = 0;
   String? _lastError;
+  String? _progressLabel;
   DateTime? _lastSyncAt;
   String? _lastBackupBy;
   DateTime? _cooldownUntil;
@@ -81,6 +82,7 @@ class DriveSyncManager extends ChangeNotifier {
   bool get skipAutoRestore => _skipAutoRestore;
   int get pendingLogsCount => _pendingLogsCount;
   String? get lastError => _lastError;
+  String? get progressLabel => _progressLabel;
   DateTime? get lastSyncAt => _lastSyncAt;
   String? get lastBackupBy => _lastBackupBy;
   DriveSyncMeta? get remoteMeta => _remoteMeta;
@@ -257,19 +259,24 @@ class DriveSyncManager extends ChangeNotifier {
     if (_syncing) return;
     _syncing = true;
     _lastError = null;
+    _progressLabel = 'Connecting Drive...';
     notifyListeners();
     try {
       final client = await authService.getClient();
       if (client == null) throw StateError('Google Drive is not connected.');
       final driveSvc = GoogleDriveService(client);
-      final folders = await driveSvc.ensureCoreFolders();
+      final folders = await driveSvc.ensureCoreFolders().timeout(const Duration(seconds: 25));
       final passphrase = await authService.getSyncPassphrase();
 
       if (mergeRemoteFirst) {
-        final remoteEnc = await driveSvc.downloadText(
-          folderId: folders.liveSyncId,
-          fileName: GoogleDriveConfig.latestBackupFile,
-        );
+        _progressLabel = 'Checking remote backup...';
+        notifyListeners();
+        final remoteEnc = await driveSvc
+            .downloadText(
+              folderId: folders.liveSyncId,
+              fileName: GoogleDriveConfig.latestBackupFile,
+            )
+            .timeout(const Duration(seconds: 25));
         if (remoteEnc != null && remoteEnc.trim().isNotEmpty) {
           final remoteJson = CryptoBackupService.decrypt(remoteEnc, passphrase: passphrase);
           await state.restoreBackupJson(remoteJson, merge: true);
@@ -278,10 +285,12 @@ class DriveSyncManager extends ChangeNotifier {
 
       // Preserve any newer self-service Mobile profile/password updates before overwriting pp_users.enc
       try {
-        final remoteUsersEnc = await driveSvc.downloadText(
-          folderId: folders.liveSyncId,
-          fileName: GoogleDriveConfig.usersFile,
-        );
+        final remoteUsersEnc = await driveSvc
+            .downloadText(
+              folderId: folders.liveSyncId,
+              fileName: GoogleDriveConfig.usersFile,
+            )
+            .timeout(const Duration(seconds: 20));
         if (remoteUsersEnc != null && remoteUsersEnc.trim().isNotEmpty) {
           final remoteUsersJson = CryptoBackupService.decrypt(remoteUsersEnc, passphrase: passphrase);
           final decoded = jsonDecode(remoteUsersJson);
@@ -297,6 +306,8 @@ class DriveSyncManager extends ChangeNotifier {
         debugPrint('DriveSyncManager remote users merge skipped: $e');
       }
 
+      _progressLabel = 'Encrypting backup...';
+      notifyListeners();
       final backupJson = await state.backupService.exportBackupJson();
       final encBackup = CryptoBackupService.encrypt(backupJson, passphrase: passphrase);
       final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
@@ -315,41 +326,49 @@ class DriveSyncManager extends ChangeNotifier {
         sourcePlatform: Platform.operatingSystem,
       );
 
-      await driveSvc.upsertBytes(
-        folderId: folders.liveSyncId,
-        fileName: GoogleDriveConfig.latestBackupFile,
-        bytes: utf8.encode(encBackup),
-      );
-      await driveSvc.upsertBytes(
-        folderId: folders.liveSyncId,
-        fileName: GoogleDriveConfig.usersFile,
-        bytes: utf8.encode(encUsers),
-      );
-      await driveSvc.upsertBytes(
-        folderId: folders.liveSyncId,
-        fileName: GoogleDriveConfig.metaFile,
-        bytes: utf8.encode(jsonEncode(meta.toJson())),
-        mimeType: 'application/json',
-      );
+      _progressLabel = 'Uploading LiveSync...';
+      notifyListeners();
+      await Future.wait([
+        driveSvc.upsertBytes(
+          folderId: folders.liveSyncId,
+          fileName: GoogleDriveConfig.latestBackupFile,
+          bytes: utf8.encode(encBackup),
+        ),
+        driveSvc.upsertBytes(
+          folderId: folders.liveSyncId,
+          fileName: GoogleDriveConfig.usersFile,
+          bytes: utf8.encode(encUsers),
+        ),
+        driveSvc.upsertBytes(
+          folderId: folders.liveSyncId,
+          fileName: GoogleDriveConfig.metaFile,
+          bytes: utf8.encode(jsonEncode(meta.toJson())),
+          mimeType: 'application/json',
+        ),
+      ]).timeout(const Duration(seconds: 40));
 
       if (includeArchives) {
+        _progressLabel = 'Uploading archives...';
+        notifyListeners();
         final year = DateFormat('yyyy').format(now);
         final month = DateFormat('MM').format(now);
         final day = DateFormat('yyyy-MM-dd').format(now);
         final week = ((int.parse(DateFormat('D').format(now)) - 1) ~/ 7 + 1).toString().padLeft(2, '0');
         final encBytes = utf8.encode(encBackup);
 
-        final dailyId = await driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.dailyFolder, year, month]);
-        await driveSvc.upsertBytes(folderId: dailyId, fileName: 'pp_daily_$day.enc', bytes: encBytes);
+        final folderIds = await Future.wait([
+          driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.dailyFolder, year, month]),
+          driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.weeklyFolder, year]),
+          driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.monthlyFolder, year]),
+          driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.yearlyFolder]),
+        ]).timeout(const Duration(seconds: 30));
 
-        final weeklyId = await driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.weeklyFolder, year]);
-        await driveSvc.upsertBytes(folderId: weeklyId, fileName: 'pp_week_${year}_W$week.enc', bytes: encBytes);
-
-        final monthlyId = await driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.monthlyFolder, year]);
-        await driveSvc.upsertBytes(folderId: monthlyId, fileName: 'pp_month_${year}_$month.enc', bytes: encBytes);
-
-        final yearlyId = await driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.yearlyFolder]);
-        await driveSvc.upsertBytes(folderId: yearlyId, fileName: 'pp_year_$year.enc', bytes: encBytes);
+        await Future.wait([
+          driveSvc.upsertBytes(folderId: folderIds[0], fileName: 'pp_daily_$day.enc', bytes: encBytes),
+          driveSvc.upsertBytes(folderId: folderIds[1], fileName: 'pp_week_${year}_W$week.enc', bytes: encBytes),
+          driveSvc.upsertBytes(folderId: folderIds[2], fileName: 'pp_month_${year}_$month.enc', bytes: encBytes),
+          driveSvc.upsertBytes(folderId: folderIds[3], fileName: 'pp_year_$year.enc', bytes: encBytes),
+        ]).timeout(const Duration(seconds: 40));
       }
 
       _remoteMeta = meta;
@@ -362,6 +381,7 @@ class DriveSyncManager extends ChangeNotifier {
       rethrow;
     } finally {
       _syncing = false;
+      _progressLabel = null;
       notifyListeners();
     }
   }

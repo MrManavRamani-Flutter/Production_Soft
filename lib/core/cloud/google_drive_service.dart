@@ -9,6 +9,7 @@ import 'google_drive_config.dart';
 /// Intentionally exposes NO delete methods so remote archives & backups can never be wiped.
 class GoogleDriveService {
   final drive.DriveApi _api;
+  final Map<String, String> _folderCache = {};
 
   GoogleDriveService(http.Client client) : _api = drive.DriveApi(client);
 
@@ -25,19 +26,26 @@ class GoogleDriveService {
       raw.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
 
   Future<String> _findOrCreateFolder(String name, {String? parentId}) async {
+    final cacheKey = '${parentId ?? "ROOT"}/$name';
+    final cached = _folderCache[cacheKey];
+    if (cached != null) return cached;
     final escaped = _escapeQueryValue(name);
     final parentClause = parentId == null ? "'root' in parents" : "'$parentId' in parents";
     final q = "name = '$escaped' and mimeType = 'application/vnd.google-apps.folder' and $parentClause and trashed = false";
-    final found = await _api.files.list(q: q, spaces: 'drive', $fields: 'files(id, name)');
+    final found = await _api.files.list(q: q, spaces: 'drive', $fields: 'files(id, name)').timeout(const Duration(seconds: 20));
     if (found.files != null && found.files!.isNotEmpty && found.files!.first.id != null) {
-      return found.files!.first.id!;
+      final id = found.files!.first.id!;
+      _folderCache[cacheKey] = id;
+      return id;
     }
     final meta = drive.File()
       ..name = name
       ..mimeType = 'application/vnd.google-apps.folder'
       ..parents = parentId == null ? null : [parentId];
-    final created = await _api.files.create(meta, $fields: 'id');
-    return created.id!;
+    final created = await _api.files.create(meta, $fields: 'id').timeout(const Duration(seconds: 20));
+    final id = created.id!;
+    _folderCache[cacheKey] = id;
+    return id;
   }
 
   /// Creates or updates a file inside [folderId] by exact [fileName].
