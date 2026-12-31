@@ -400,14 +400,16 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
       borderRadius: BorderRadius.circular(14),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => UserDetailsScreen(
-              userId: u.id,
-              onEditRequested: isOwner ? null : () => showUserFormDialog(context, state, auth, existing: u),
-            ),
-          ),
-        ),
+        onTap: isOwner
+            ? null
+            : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => UserDetailsScreen(
+                      userId: u.id,
+                      onEditRequested: () => showUserFormDialog(context, state, auth, existing: u),
+                    ),
+                  ),
+                ),
         borderRadius: BorderRadius.circular(14),
         child: Container(
           decoration: BoxDecoration(
@@ -525,7 +527,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                 child: Row(
                   children: [
                     if (isOwner)
-                      Text('View Details →', style: TextStyle(fontSize: 11.5, color: roleColor, fontWeight: FontWeight.w600))
+                      Text('Protected Default Account', style: TextStyle(fontSize: 11.5, color: textSec, fontStyle: FontStyle.italic))
                     else ...[
                       TextButton.icon(
                         onPressed: () async {
@@ -562,8 +564,6 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                         icon: const Icon(Icons.delete_outline, size: 17, color: AppTheme.dangerRed),
                       ),
                     ],
-                    if (isOwner) const Spacer(),
-                    if (isOwner) Icon(Icons.chevron_right_rounded, size: 18, color: textSec),
                   ],
                 ),
               ),
