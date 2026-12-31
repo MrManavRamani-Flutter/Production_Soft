@@ -3,21 +3,25 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:googleapis_auth/auth_io.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'google_drive_config.dart';
 
-class _BearerAuthClient extends http.BaseClient {
+/// Injects fresh Google OAuth headers per request so a single client instance
+/// can be safely shared across concurrent calls without closing in-flight requests.
+class _DynamicBearerAuthClient extends http.BaseClient {
   final http.Client _inner;
-  final Map<String, String> _headers;
+  final Future<Map<String, String>> Function() _headerProvider;
 
-  _BearerAuthClient(this._inner, this._headers);
+  _DynamicBearerAuthClient(this._inner, this._headerProvider);
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    request.headers.addAll(_headers);
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final headers = await _headerProvider();
+    request.headers.addAll(headers);
     return _inner.send(request);
   }
 }
@@ -92,9 +96,8 @@ class GoogleDriveAuthService {
       if (isMobilePlatform) {
         final account = await _googleSignIn.signInSilently();
         if (account == null) return false;
-        final headers = await account.authHeaders;
         _connectedEmail = account.email;
-        _activeClient = _BearerAuthClient(http.Client(), headers);
+        _activeClient ??= _DynamicBearerAuthClient(http.Client(), _mobileAuthHeaders);
         await _storage.write(key: _keyConnectedEmail, value: account.email);
         return true;
       }
@@ -119,6 +122,9 @@ class GoogleDriveAuthService {
       final autoClient = autoRefreshingClient(clientId, creds, http.Client());
       _activeClient = autoClient;
       autoClient.credentialUpdates.listen((updated) => _persistDesktopCreds(updated));
+      if (_connectedEmail == null || _connectedEmail == 'Connected Google Account') {
+        await _fetchAndPersistDesktopEmail(autoClient);
+      }
       return true;
     } catch (e) {
       debugPrint('GoogleDriveAuthService restoreSession error: $e');
@@ -132,10 +138,9 @@ class GoogleDriveAuthService {
       if (account == null) {
         throw StateError('Google sign-in cancelled.');
       }
-      final headers = await account.authHeaders;
       _connectedEmail = account.email;
       await _storage.write(key: _keyConnectedEmail, value: account.email);
-      _activeClient = _BearerAuthClient(http.Client(), headers);
+      _activeClient ??= _DynamicBearerAuthClient(http.Client(), _mobileAuthHeaders);
       return _activeClient!;
     }
 
@@ -159,22 +164,42 @@ class GoogleDriveAuthService {
     _activeClient = authClient;
     await _persistDesktopCreds(authClient.credentials);
     authClient.credentialUpdates.listen((updated) => _persistDesktopCreds(updated));
+    await _fetchAndPersistDesktopEmail(authClient);
     _connectedEmail ??= 'Connected Google Account';
     await _storage.write(key: _keyConnectedEmail, value: _connectedEmail);
     return authClient;
+  }
+
+  Future<Map<String, String>> _mobileAuthHeaders() async {
+    final account = _googleSignIn.currentUser ?? await _googleSignIn.signInSilently();
+    if (account == null) {
+      throw StateError('Google session expired. Please reconnect Google Drive.');
+    }
+    _connectedEmail = account.email;
+    return account.authHeaders;
+  }
+
+  Future<void> _fetchAndPersistDesktopEmail(http.Client client) async {
+    try {
+      final about = await drive.DriveApi(client).about.get($fields: 'user(emailAddress)');
+      final email = about.user?.emailAddress?.trim();
+      if (email != null && email.isNotEmpty) {
+        _connectedEmail = email;
+        await _storage.write(key: _keyConnectedEmail, value: email);
+      }
+    } catch (e) {
+      debugPrint('GoogleDriveAuthService email fetch skipped: $e');
+    }
   }
 
   Future<http.Client?> getClient() async {
     if (isMobilePlatform) {
       try {
         final account = _googleSignIn.currentUser ?? await _googleSignIn.signInSilently();
-        if (account != null) {
-          final headers = await account.authHeaders;
-          _connectedEmail = account.email;
-          _activeClient?.close();
-          _activeClient = _BearerAuthClient(http.Client(), headers);
-          return _activeClient;
-        }
+        if (account == null) return null;
+        _connectedEmail = account.email;
+        _activeClient ??= _DynamicBearerAuthClient(http.Client(), _mobileAuthHeaders);
+        return _activeClient;
       } catch (e) {
         debugPrint('GoogleDriveAuthService mobile token refresh error: $e');
       }

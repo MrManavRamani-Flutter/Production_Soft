@@ -21,8 +21,11 @@ class GoogleDriveService {
     return parentId!;
   }
 
+  String _escapeQueryValue(String raw) =>
+      raw.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
+
   Future<String> _findOrCreateFolder(String name, {String? parentId}) async {
-    final escaped = name.replaceAll("'", r"\'");
+    final escaped = _escapeQueryValue(name);
     final parentClause = parentId == null ? "'root' in parents" : "'$parentId' in parents";
     final q = "name = '$escaped' and mimeType = 'application/vnd.google-apps.folder' and $parentClause and trashed = false";
     final found = await _api.files.list(q: q, spaces: 'drive', $fields: 'files(id, name)');
@@ -61,7 +64,7 @@ class GoogleDriveService {
     required String folderId,
     required String fileName,
   }) async {
-    final escaped = fileName.replaceAll("'", r"\'");
+    final escaped = _escapeQueryValue(fileName);
     final q = "name = '$escaped' and '$folderId' in parents and trashed = false";
     final found = await _api.files.list(q: q, spaces: 'drive', $fields: 'files(id, name)');
     if (found.files == null || found.files!.isEmpty) return null;
@@ -101,11 +104,12 @@ class GoogleDriveService {
     return res.files ?? const [];
   }
 
-  /// Ensures root `ProductionPulse_Backups/` + `LiveSync/` + `ActivityLogs/` exist.
+  /// Ensures root `ProductionPulse_Backups/` + `LiveSync/` + `ActivityLogs/` exist
+  /// using cached parent lookup to avoid redundant Drive API roundtrips.
   Future<({String rootId, String liveSyncId, String logsId})> ensureCoreFolders() async {
-    final rootId = await ensureFolderPath([GoogleDriveConfig.rootFolderName]);
-    final liveSyncId = await ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.liveSyncFolder]);
-    final logsId = await ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.activityLogsFolder]);
+    final rootId = await _findOrCreateFolder(GoogleDriveConfig.rootFolderName);
+    final liveSyncId = await _findOrCreateFolder(GoogleDriveConfig.liveSyncFolder, parentId: rootId);
+    final logsId = await _findOrCreateFolder(GoogleDriveConfig.activityLogsFolder, parentId: rootId);
     return (rootId: rootId, liveSyncId: liveSyncId, logsId: logsId);
   }
 }

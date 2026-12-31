@@ -35,6 +35,7 @@ import 'package:production_pulse/models/khata_account.dart';
 import 'package:production_pulse/models/machine_unit.dart';
 import 'package:production_pulse/models/operator_profile.dart';
 import 'package:production_pulse/models/production_entry.dart';
+import 'package:production_pulse/core/cloud/drive_sync_manager.dart';
 import 'package:production_pulse/providers/auth_provider.dart';
 import 'package:production_pulse/providers/production_state.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -1786,6 +1787,7 @@ void main() {
         providers: [
           ChangeNotifierProvider<ProductionState>.value(value: state),
           ChangeNotifierProvider<AuthProvider>.value(value: auth),
+          ChangeNotifierProvider<DriveSyncManager>(create: (_) => DriveSyncManager()),
         ],
         child: const MaterialApp(home: Scaffold(body: SettingsScreen())),
       ),
@@ -1868,6 +1870,7 @@ void main() {
         providers: [
           ChangeNotifierProvider<ProductionState>.value(value: state),
           ChangeNotifierProvider<AuthProvider>.value(value: auth),
+          ChangeNotifierProvider<DriveSyncManager>(create: (_) => DriveSyncManager()),
         ],
         child: const MaterialApp(home: MainShell()),
       ),
@@ -2876,6 +2879,7 @@ void main() {
         providers: [
           ChangeNotifierProvider<ProductionState>.value(value: state),
           ChangeNotifierProvider<AuthProvider>.value(value: auth),
+          ChangeNotifierProvider<DriveSyncManager>(create: (_) => DriveSyncManager()),
         ],
         child: MaterialApp(home: BatchMatrixScreen(initialDate: d2)),
       ),

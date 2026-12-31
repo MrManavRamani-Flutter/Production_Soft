@@ -108,6 +108,10 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<DriveSyncManager>().init();
+    });
     _autoBackup = AutoBackupScheduler(
       onTick: () async {
         if (!mounted) return;
