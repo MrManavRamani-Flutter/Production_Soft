@@ -10,6 +10,7 @@ enum MobileDatePreset {
   prevMonth,
   pickMonth,
   selectDate,
+  customRange,
 }
 
 class MobileDateRange {
@@ -37,6 +38,8 @@ class MobileDateRange {
     DateTime? anchorDate,
     DateTime? pickedDate,
     DateTime? pickedMonth,
+    DateTime? rangeStart,
+    DateTime? rangeEnd,
   }) {
     final now = DateParseUtils.dateOnly(anchorDate ?? DateTime.now());
     return switch (preset) {
@@ -64,6 +67,15 @@ class MobileDateRange {
       MobileDatePreset.selectDate => () {
           final d = DateParseUtils.dateOnly(pickedDate ?? now);
           return MobileDateRange(start: d, end: d, label: DateParseUtils.formatDmy(d));
+        }(),
+      MobileDatePreset.customRange => () {
+          final s = DateParseUtils.dateOnly(rangeStart ?? now);
+          final e = DateParseUtils.dateOnly(rangeEnd ?? s);
+          return MobileDateRange(
+            start: s.isAfter(e) ? e : s,
+            end: s.isAfter(e) ? s : e,
+            label: 'Custom',
+          );
         }(),
     };
   }

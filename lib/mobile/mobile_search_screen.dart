@@ -130,22 +130,46 @@ class _MobileSearchScreenState extends State<MobileSearchScreen> {
                       final e = shown[i];
                       return InkWell(
                         onTap: () {
-                          final mRow = widget.currentSnapshot.machineRows
+                          final existing = widget.currentSnapshot.machineRows
                               .where((r) =>
                                   r.machine.khataName.toLowerCase() == e.khataName.toLowerCase() &&
                                   r.machine.machineNo.toUpperCase() == e.machineNo.toUpperCase())
                               .firstOrNull;
-                          if (mRow != null) {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => MobileMachineDetailScreen(
-                                  row: mRow,
-                                  snapshot: widget.currentSnapshot,
-                                  prefs: widget.prefs,
-                                ),
+                          final mRow = existing ??
+                              () {
+                                final mEntries = widget.allEntries
+                                    .where((x) =>
+                                        x.khataName.toLowerCase() == e.khataName.toLowerCase() &&
+                                        x.machineNo.toUpperCase() == e.machineNo.toUpperCase())
+                                    .toList()
+                                  ..sort((a, b) => b.date.compareTo(a.date));
+                                return MobileMachineRow(
+                                  machine: MachineUnit(
+                                    machineNo: e.machineNo,
+                                    khataName: e.khataName,
+                                    headCapacity: e.heads,
+                                    isActive: false,
+                                  ),
+                                  totalStitch: mEntries.fold(0, (s, x) => s + x.totalStitch),
+                                  totalAmount: mEntries.fold(0.0, (s, x) => s + x.finalAmount),
+                                  dayCount: mEntries.where((x) => x.shift.toLowerCase() != 'night').length,
+                                  nightCount: mEntries.where((x) => x.shift.toLowerCase() == 'night').length,
+                                  offCount: mEntries.where((x) => x.isBreakdown).length,
+                                  isIdle: false,
+                                  isLow: false,
+                                  statusTag: 'HISTORY',
+                                  entries: mEntries,
+                                );
+                              }();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => MobileMachineDetailScreen(
+                                row: mRow,
+                                snapshot: widget.currentSnapshot,
+                                prefs: widget.prefs,
                               ),
-                            );
-                          }
+                            ),
+                          );
                         },
                         child: Container(
                           margin: const EdgeInsets.only(bottom: 8),

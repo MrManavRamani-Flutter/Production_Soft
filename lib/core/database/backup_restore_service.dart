@@ -135,6 +135,27 @@ class BackupRestoreService {
           !raw.containsKey(BackupKeys.legacyRecords)) {
         return Map<String, dynamic>.from(raw['data'] as Map);
       }
+      final hasKnownList = raw.containsKey(BackupKeys.khatas) ||
+          raw.containsKey(BackupKeys.legacyAccounts) ||
+          raw.containsKey(BackupKeys.machines) ||
+          raw.containsKey(BackupKeys.operators) ||
+          raw.containsKey(BackupKeys.legacyEmployees) ||
+          raw.containsKey(BackupKeys.production) ||
+          raw.containsKey(BackupKeys.legacyProduction) ||
+          raw.containsKey(BackupKeys.legacyRecords) ||
+          raw.containsKey('entries') ||
+          raw.containsKey('rows') ||
+          raw.containsKey('production') ||
+          raw.containsKey(BackupKeys.settings) ||
+          raw.containsKey(BackupKeys.legacySettings) ||
+          raw.containsKey(BackupKeys.trash);
+      if (!hasKnownList &&
+          (raw.containsKey(ProductionCols.machineNo) ||
+              raw.containsKey('machineNo') ||
+              raw.containsKey(ProductionCols.totalStitch) ||
+              raw.containsKey('totalStitch'))) {
+        return {BackupKeys.production: [raw]};
+      }
       return raw;
     }
     return null;
@@ -161,6 +182,9 @@ class BackupRestoreService {
         BackupKeys.production,
         BackupKeys.legacyProduction,
         BackupKeys.legacyRecords,
+        'entries',
+        'rows',
+        'production',
       ]);
       final trash = _pickList(data, [BackupKeys.trash]);
       final khataCount = khatas.whereType<Map>().length;
@@ -305,6 +329,7 @@ class BackupRestoreService {
       }
 
       // 3. Operators (filter out non-operator legacy staff if role is present and not operator)
+      final seenOps = <String>{};
       for (final raw in _pickList(data, [BackupKeys.operators, BackupKeys.legacyEmployees])) {
         if (raw is! Map) continue;
         final m = Map<String, dynamic>.from(raw);
@@ -314,6 +339,7 @@ class BackupRestoreService {
         }
         final name = (m[OperatorCols.name] ?? m['employee_name'] ?? '').toString().trim().toUpperCase();
         if (name.isEmpty) continue;
+        seenOps.add(name);
         final rawOp = OperatorProfile.fromMap({
           ...m,
           OperatorCols.name: name,
@@ -374,10 +400,15 @@ class BackupRestoreService {
       }
 
       final prodBatch = txn.batch();
+      final autoMasterBatch = txn.batch();
+      var hasAutoMasters = false;
       for (final raw in _pickList(data, [
         BackupKeys.production,
         BackupKeys.legacyProduction,
         BackupKeys.legacyRecords,
+        'entries',
+        'rows',
+        'production',
       ])) {
         if (raw is! Map) continue;
         final m = Map<String, dynamic>.from(raw);
@@ -386,6 +417,50 @@ class BackupRestoreService {
         );
         final mNo = (m[ProductionCols.machineNo] ?? m['machineNo'] ?? '').toString().trim().toUpperCase();
         if (khata.isEmpty || mNo.isEmpty) continue;
+
+        final kLow = khata.toLowerCase();
+        if (!seenKhatas.contains(kLow) && !existingKhataIds.containsKey(kLow)) {
+          seenKhatas.add(kLow);
+          hasAutoMasters = true;
+          autoMasterBatch.insert(
+            DbTables.khatas,
+            KhataAccount(name: khata).toMap()..remove(KhataCols.id),
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
+        final mk = '$kLow|$mNo';
+        if (!seenMachines.contains(mk) && !existingMachineIds.containsKey(mk)) {
+          seenMachines.add(mk);
+          hasAutoMasters = true;
+          autoMasterBatch.insert(
+            DbTables.machines,
+            MachineUnit(
+              machineNo: mNo,
+              name: mNo,
+              khataName: khata,
+              headCapacity: _toInt(m[ProductionCols.heads], 12),
+            ).toMap()
+              ..remove(MachineCols.id),
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
+        final opName = (m[ProductionCols.operatorName] ?? m['operatorName'] ?? '').toString().trim().toUpperCase();
+        if (opName.isNotEmpty &&
+            opName != 'NONE' &&
+            !seenOps.contains(opName) &&
+            !existingOpIds.containsKey(opName)) {
+          seenOps.add(opName);
+          hasAutoMasters = true;
+          autoMasterBatch.insert(
+            DbTables.operators,
+            OperatorProfile(
+              name: opName,
+              assignedMachines: [OperatorProfile.machineKey(khata, mNo)],
+            ).toMap()
+              ..remove(OperatorCols.id),
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
 
         final parsedDate = DateParseUtils.parseFlexible((m[ProductionCols.date] ?? '').toString()) ?? DateTime.now();
         final rawShift = (m[ProductionCols.shift] ?? 'Day').toString().trim().toLowerCase();
@@ -456,6 +531,9 @@ class BackupRestoreService {
           continue;
         }
         prodBatch.insert(DbTables.production, entry.toMap()..remove(ProductionCols.id));
+      }
+      if (hasAutoMasters) {
+        await autoMasterBatch.commit(noResult: true);
       }
       await prodBatch.commit(noResult: true);
 

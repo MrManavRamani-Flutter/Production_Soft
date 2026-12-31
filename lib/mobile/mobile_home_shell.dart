@@ -43,6 +43,8 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
   MobileDatePreset _preset = MobileDatePreset.today;
   DateTime? _pickedDate;
   DateTime? _pickedMonth;
+  DateTime? _rangeStart;
+  DateTime? _rangeEnd;
   String _khataFilter = 'All';
   String? _mobileThemeOverride;
   double? _mobileFontScaleOverride;
@@ -327,6 +329,8 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
       _preset,
       pickedDate: _pickedDate,
       pickedMonth: _pickedMonth,
+      rangeStart: _rangeStart,
+      rangeEnd: _rangeEnd,
     );
     final snapshot = MobileSnapshot.build(
       allEntries: state.entries,
@@ -670,6 +674,8 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
       _preset,
       pickedDate: _pickedDate,
       pickedMonth: _pickedMonth,
+      rangeStart: _rangeStart,
+      rangeEnd: _rangeEnd,
     );
     setState(() {
       if (_preset == MobileDatePreset.thisMonth ||
@@ -693,6 +699,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
       (MobileDatePreset.prevMonth, 'Prev Month'),
       (MobileDatePreset.pickMonth, 'Pick Month'),
       (MobileDatePreset.selectDate, 'Select Date'),
+      (MobileDatePreset.customRange, 'Range'),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -712,6 +719,27 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                 label: Text(p.$2, style: const TextStyle(fontSize: 11.5)),
                 selected: _preset == p.$1,
                 onSelected: (_) async {
+                  if (p.$1 == MobileDatePreset.customRange) {
+                    final picked = await showDateRangePicker(
+                      context: context,
+                      firstDate: DateTime(2015),
+                      lastDate: DateTime(2050),
+                      initialDateRange: (_rangeStart != null && _rangeEnd != null)
+                          ? DateTimeRange(start: _rangeStart!, end: _rangeEnd!)
+                          : DateTimeRange(
+                              start: DateTime.now().subtract(const Duration(days: 6)),
+                              end: DateTime.now(),
+                            ),
+                    );
+                    if (picked != null && mounted) {
+                      setState(() {
+                        _rangeStart = picked.start;
+                        _rangeEnd = picked.end;
+                        _preset = MobileDatePreset.customRange;
+                      });
+                    }
+                    return;
+                  }
                   if (p.$1 == MobileDatePreset.selectDate) {
                     final picked = await showDatePicker(
                       context: context,
