@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../core/cloud/drive_sync_manager.dart';
 import '../core/theme/app_theme.dart';
+import '../core/widgets/app_logo_badge.dart';
 import '../core/widgets/app_snack_bar.dart';
 import '../models/user_activity_log.dart';
 import '../providers/auth_provider.dart';
@@ -393,7 +394,18 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Production Pulse (View Only)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        title: Row(
+          children: [
+            AppLogoBadge(size: 28, borderRadius: 8, fallbackColor: accent, showBorder: true),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Production Pulse',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Sync Now',

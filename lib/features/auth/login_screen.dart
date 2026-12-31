@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_logo_badge.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
 
@@ -99,18 +100,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       Center(
                         child: Column(
                           children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(16),
-                              child: Image.asset(
-                                'assets/icons/app_icon.png',
-                                width: 68,
-                                height: 68,
-                                errorBuilder: (_, __, ___) => Icon(
-                                  Icons.show_chart_rounded,
-                                  size: 54,
-                                  color: accent,
-                                ),
-                              ),
+                            AppLogoBadge(
+                              size: 68,
+                              borderRadius: 16,
+                              fallbackColor: accent,
+                              showBorder: true,
                             ),
                             const SizedBox(height: 16),
                             Text(

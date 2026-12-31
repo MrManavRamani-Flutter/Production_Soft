@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../core/cloud/drive_sync_manager.dart';
 import '../../core/cloud/google_drive_config.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_logo_badge.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../models/auth_user.dart';
@@ -84,7 +85,13 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
       length: 3,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Cloud Sync, Users & Audit Logs'),
+          title: Row(
+            children: [
+              AppLogoBadge(size: 26, borderRadius: 7, fallbackColor: accent, showBorder: true),
+              const SizedBox(width: 10),
+              const Text('Cloud Sync, Users & Audit Logs'),
+            ],
+          ),
           bottom: TabBar(
             indicatorColor: accent,
             tabs: const [

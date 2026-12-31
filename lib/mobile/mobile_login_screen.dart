@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../core/cloud/drive_sync_manager.dart';
 import '../core/theme/app_theme.dart';
+import '../core/widgets/app_logo_badge.dart';
 import '../models/user_activity_log.dart';
 import '../providers/auth_provider.dart';
 import '../providers/production_state.dart';
@@ -109,8 +110,8 @@ class _MobileLoginScreenState extends State<MobileLoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.lock_person_rounded, size: 48, color: accent),
-                  const SizedBox(height: 10),
+                  Center(child: AppLogoBadge(size: 64, borderRadius: 16, fallbackColor: accent, showBorder: true)),
+                  const SizedBox(height: 12),
                   const Text(
                     'Production Pulse Mobile',
                     textAlign: TextAlign.center,

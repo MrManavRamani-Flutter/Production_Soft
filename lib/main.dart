@@ -10,6 +10,7 @@ import 'core/cloud/drive_sync_manager.dart';
 import 'core/constants/app_strings.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/hotkey_catalog.dart';
+import 'core/widgets/app_logo_badge.dart';
 import 'core/widgets/shortcut_badge.dart';
 import 'features/auth/login_screen.dart';
 import 'features/backup_restore/backup_restore_screen.dart';
@@ -305,14 +306,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 children: [
                   Tooltip(
                     message: '${AppStrings.appTitle} (${AppStrings.versionLabel})',
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.asset(
-                        'assets/icons/app_icon.png',
-                        width: 34,
-                        height: 34,
-                        errorBuilder: (_, __, ___) => Icon(Icons.show_chart_rounded, size: 28, color: accent),
-                      ),
+                    child: AppLogoBadge(
+                      size: 36,
+                      borderRadius: 10,
+                      fallbackColor: accent,
+                      showBorder: true,
                     ),
                   ),
                   const SizedBox(height: 4),
