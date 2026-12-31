@@ -46,3 +46,8 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local OAuth credential backups (NEVER commit secrets!)
+docs/oauth_credentials/
+client_secret_*.json
+client_*.plist
