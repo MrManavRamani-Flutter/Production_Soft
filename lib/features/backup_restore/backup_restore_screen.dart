@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -20,6 +20,8 @@ import '../../core/widgets/shortcut_badge.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
 import '../settings/cloud_sync_users_screen.dart';
+
+String _decodeUtf8Bytes(List<int> bytes) => utf8.decode(bytes);
 
 /// Upgraded full-screen Backup, Restore (.json / .db), and Excel-format Trash recovery center.
 class BackupRestoreScreen extends StatefulWidget {
@@ -88,7 +90,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
           if (await tmpFile.exists()) await tmpFile.delete();
         }
       } else {
-        jsonContent = await Isolate.run(() => utf8.decode(bytes));
+        jsonContent = await compute(_decodeUtf8Bytes, bytes);
       }
 
       final preview = await state.backupService.verifyIntegrityAsync(jsonContent);
