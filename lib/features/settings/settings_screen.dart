@@ -35,6 +35,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _newItemCtrl = TextEditingController();
   Timer? _debounce;
   bool _justSaved = false;
+  String _category = 'all';
   AppPreferences? _lastSyncedPrefs;
   ProductionState? _stateRef;
   double? _pendingFontScale;
@@ -283,16 +284,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 1. Multi-Theme Visual Selector
-                _sectionCard(
-                  context,
-                  prefs,
-                  title: '1. Multi-Theme Studio (Instant Apply)',
-                  child: Wrap(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1180),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Clean Category Filter Bar
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.cardBg(context, prefs),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: border),
+                      ),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final item in const [
+                            ('all', 'All Settings', Icons.grid_view_rounded),
+                            ('appearance', 'Appearance', Icons.palette_outlined),
+                            ('calculations', 'Calculations', Icons.calculate_outlined),
+                            ('items', 'Item Presets', Icons.label_outline_rounded),
+                            ('security', 'Security & Lock', Icons.shield_outlined),
+                          ])
+                            ChoiceChip(
+                              avatar: Icon(
+                                item.$3,
+                                size: 16,
+                                color: _category == item.$1 ? accent : AppTheme.textSecondary(context, prefs),
+                              ),
+                              label: Text(item.$2, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                              selected: _category == item.$1,
+                              selectedColor: accent.withValues(alpha: 0.16),
+                              onSelected: (_) => setState(() => _category = item.$1),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 1. Multi-Theme Visual Selector
+                    if (_category == 'all' || _category == 'appearance') ...[
+                      _sectionCard(
+                        context,
+                        prefs,
+                        title: 'Themes & Visual Style',
+                        child: Wrap(
                     spacing: 12,
                     runSpacing: 12,
                     children: AppTheme.presets.map((preset) {
@@ -337,13 +378,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     }).toList(),
                   ),
                 ),
-                const SizedBox(height: 16),
-                // 2. Live Typography, Density, Radius & Accent
-                _sectionCard(
-                  context,
-                  prefs,
-                  title: '2. Global Font Size, Density & Accent Color',
-                  child: Column(
+                      const SizedBox(height: 16),
+                      // 2. Live Typography, Density, Radius & Accent
+                      _sectionCard(
+                        context,
+                        prefs,
+                        title: 'Typography, Density & Accent Color',
+                        child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
@@ -453,14 +494,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
-                // 3. Auto-Saving Calculation & Factory Defaults
-                _sectionCard(
-                  context,
-                  prefs,
-                  title: '3. Factory & Calculation Defaults (Auto-Saved)',
-                  child: Column(
-                    children: [
+                      const SizedBox(height: 16),
+                    ],
+                    // 3. Auto-Saving Calculation & Factory Defaults
+                    if (_category == 'all' || _category == 'calculations' || _category == 'items') ...[
+                      _sectionCard(
+                        context,
+                        prefs,
+                        title: _category == 'items' ? 'Item Presets (Autocomplete)' : 'Factory & Calculation Defaults',
+                        child: Column(
+                          children: [
+                            if (_category != 'items') ...[
                       Row(
                         children: [
                           Expanded(
@@ -534,10 +578,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 16),
-                      Divider(color: border),
-                      const SizedBox(height: 10),
-                      Text('Item Presets (Autocomplete in Data Entry)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: accent)),
+                      ],
+                      if (_category == 'all') ...[
+                        const SizedBox(height: 16),
+                        Divider(color: border),
+                        const SizedBox(height: 10),
+                      ],
+                      if (_category != 'calculations') ...[
+                        Text('Item Presets (Autocomplete in Data Entry)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: accent)),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 6,
@@ -612,12 +660,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ],
                       ),
+                      ],
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
-                _buildSecurityCard(context, prefs),
-              ],
+                      const SizedBox(height: 16),
+                    ],
+                    if (_category == 'all' || _category == 'security')
+                      _buildSecurityCard(context, prefs),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
