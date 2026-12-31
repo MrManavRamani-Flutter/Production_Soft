@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "production_pulse" "\0"
+            VALUE "CompanyName", "Production Pulse" "\0"
+            VALUE "FileDescription", "Production Pulse" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "production_pulse" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
+            VALUE "InternalName", "Production Pulse" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Production Pulse. All rights reserved." "\0"
             VALUE "OriginalFilename", "production_pulse.exe" "\0"
-            VALUE "ProductName", "production_pulse" "\0"
+            VALUE "ProductName", "Production Pulse" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
