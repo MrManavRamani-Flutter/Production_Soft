@@ -37,7 +37,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>GIDClientID</key>
-	<string>YOUR_IOS_OAUTH_CLIENT_ID.apps.googleusercontent.com</string>
+	<string>298724268706-fu8li3ob2t8s60j7b51ufmism5co0i0a.apps.googleusercontent.com</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -45,7 +45,7 @@
 			<string>Editor</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>com.googleusercontent.apps.YOUR_IOS_OAUTH_CLIENT_ID</string>
+				<string>com.googleusercontent.apps.298724268706-fu8li3ob2t8s60j7b51ufmism5co0i0a</string>
 			</array>
 		</dict>
 	</array>
