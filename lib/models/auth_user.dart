@@ -37,6 +37,8 @@ class AuthUser {
   final String username;
   final String password;
   final String displayName;
+  final String email;
+  final String phone;
   final String role;
   final bool isActive;
   final bool canViewUsers;
@@ -54,6 +56,8 @@ class AuthUser {
     required this.username,
     required this.password,
     required this.displayName,
+    this.email = '',
+    this.phone = '',
     this.role = UserRoles.ownerAdmin,
     this.isActive = true,
     this.canViewUsers = false,
@@ -86,6 +90,8 @@ class AuthUser {
     String? username,
     String? password,
     String? displayName,
+    String? email,
+    String? phone,
     String? role,
     bool? isActive,
     bool? canViewUsers,
@@ -104,6 +110,8 @@ class AuthUser {
       username: username ?? this.username,
       password: password ?? this.password,
       displayName: displayName ?? this.displayName,
+      email: email ?? this.email,
+      phone: phone ?? this.phone,
       role: role ?? this.role,
       isActive: isActive ?? this.isActive,
       canViewUsers: canViewUsers ?? this.canViewUsers,
@@ -123,6 +131,8 @@ class AuthUser {
         'username': username,
         'password': password,
         'displayName': displayName,
+        'email': email,
+        'phone': phone,
         'role': role,
         'isActive': isActive,
         'canViewUsers': canViewUsers,
@@ -147,6 +157,8 @@ class AuthUser {
       username: (json['username'] as String?) ?? 'OMMAVTAR36',
       password: (json['password'] as String?) ?? 'OMMAVTAR36',
       displayName: (json['displayName'] as String?) ?? 'OM MAVTAR',
+      email: (json['email'] as String?)?.trim() ?? '',
+      phone: (json['phone'] as String?)?.trim() ?? '',
       role: (json['role'] as String?) ?? UserRoles.ownerAdmin,
       isActive: json['isActive'] as bool? ?? true,
       canViewUsers: json['canViewUsers'] as bool? ?? false,

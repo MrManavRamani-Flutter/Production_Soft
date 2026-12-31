@@ -211,6 +211,8 @@ class AuthProvider extends ChangeNotifier {
     required String password,
     required String displayName,
     required String role,
+    String email = '',
+    String phone = '',
     List<String> allowedKhatas = const [],
     bool isActive = true,
     bool canViewUsers = false,
@@ -226,6 +228,8 @@ class AuthProvider extends ChangeNotifier {
       username: cleanUser,
       password: PasswordHasher.hash(password.trim()),
       displayName: displayName.trim().isEmpty ? cleanUser : displayName.trim(),
+      email: email.trim(),
+      phone: phone.trim(),
       role: UserRoles.normalize(role),
       allowedKhatas: allowedKhatas,
       isActive: isActive,
@@ -361,6 +365,8 @@ class AuthProvider extends ChangeNotifier {
           nextDevName != local.deviceName) {
         updated[idx] = local.copyWith(
           displayName: remoteNewer ? r.displayName : local.displayName,
+          email: remoteNewer && r.email.isNotEmpty ? r.email : local.email,
+          phone: remoteNewer && r.phone.isNotEmpty ? r.phone : local.phone,
           password: remoteNewer && PasswordHasher.isHashed(r.password) ? r.password : local.password,
           updatedAt: remoteNewer ? r.updatedAt : local.updatedAt,
           lastUpdateSummary: remoteNewer ? (r.lastUpdateSummary ?? local.lastUpdateSummary) : local.lastUpdateSummary,

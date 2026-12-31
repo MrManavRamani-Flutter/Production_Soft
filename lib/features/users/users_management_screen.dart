@@ -53,6 +53,8 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
       if (query.isEmpty) return true;
       return u.username.toLowerCase().contains(query) ||
           u.displayName.toLowerCase().contains(query) ||
+          u.email.toLowerCase().contains(query) ||
+          u.phone.toLowerCase().contains(query) ||
           (u.lastUpdateSummary ?? '').toLowerCase().contains(query);
     }).toList();
 
@@ -462,6 +464,16 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    if (u.email.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: _metaRow(Icons.email_outlined, u.email, textSec),
+                      ),
+                    if (u.phone.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: _metaRow(Icons.phone_outlined, u.phone, textSec),
+                      ),
                     if (u.isMobileKhataScoped)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 3),
@@ -667,6 +679,8 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
 
     final userCtrl = TextEditingController(text: existing?.username ?? '');
     final nameCtrl = TextEditingController(text: existing?.displayName ?? '');
+    final emailCtrl = TextEditingController(text: existing?.email ?? '');
+    final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
     final passCtrl = TextEditingController();
     var role = existing?.normalizedRole ?? UserRoles.mobileViewer;
     var canViewUsers = existing?.canViewUsers ?? false;
@@ -755,6 +769,38 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                             decoration: InputDecoration(
                               labelText: 'Display Name',
                               prefixIcon: const Icon(Icons.badge_outlined, size: 18),
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // 2-Column Required Email & Phone
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: emailCtrl,
+                            keyboardType: TextInputType.emailAddress,
+                            decoration: InputDecoration(
+                              labelText: 'Email ID *',
+                              prefixIcon: const Icon(Icons.email_outlined, size: 18),
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: phoneCtrl,
+                            keyboardType: TextInputType.phone,
+                            decoration: InputDecoration(
+                              labelText: 'Phone Number *',
+                              prefixIcon: const Icon(Icons.phone_outlined, size: 18),
                               isDense: true,
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             ),
@@ -870,6 +916,17 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                         ElevatedButton.icon(
                           onPressed: () async {
                             try {
+                              final cleanEmail = emailCtrl.text.trim();
+                              final cleanPhone = phoneCtrl.text.trim();
+                              final digits = cleanPhone.replaceAll(RegExp(r'\D'), '');
+                              if (cleanEmail.isEmpty || !cleanEmail.contains('@') || !cleanEmail.contains('.')) {
+                                setDlg(() => err = 'Please enter a valid Email ID.');
+                                return;
+                              }
+                              if (digits.length < 10) {
+                                setDlg(() => err = 'Please enter a valid Phone Number (min 10 digits).');
+                                return;
+                              }
                               final newPass = passCtrl.text.trim();
                               if (existing != null && newPass.isNotEmpty && newPass.length < 4) {
                                 setDlg(() => err = 'New password must be at least 4 characters (or leave blank to keep current).');
@@ -880,6 +937,8 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                                   username: userCtrl.text,
                                   password: passCtrl.text,
                                   displayName: nameCtrl.text,
+                                  email: cleanEmail,
+                                  phone: cleanPhone,
                                   role: role,
                                   allowedKhatas: selectedKhatas.toList(),
                                   canViewUsers: canViewUsers,
@@ -888,6 +947,12 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                                 final changes = <String>[];
                                 if (existing.displayName != nameCtrl.text.trim()) {
                                   changes.add('Name: "${existing.displayName}" → "${nameCtrl.text.trim()}"');
+                                }
+                                if (existing.email != cleanEmail) {
+                                  changes.add('Email updated');
+                                }
+                                if (existing.phone != cleanPhone) {
+                                  changes.add('Phone updated');
                                 }
                                 if (existing.normalizedRole != role) {
                                   changes.add('Access updated');
@@ -899,6 +964,8 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                                   existing.copyWith(
                                     username: userCtrl.text,
                                     displayName: nameCtrl.text,
+                                    email: cleanEmail,
+                                    phone: cleanPhone,
                                     role: role,
                                     allowedKhatas: selectedKhatas.toList(),
                                     canViewUsers: canViewUsers,
@@ -933,6 +1000,8 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
     );
     userCtrl.dispose();
     nameCtrl.dispose();
+    emailCtrl.dispose();
+    phoneCtrl.dispose();
     passCtrl.dispose();
   }
 }

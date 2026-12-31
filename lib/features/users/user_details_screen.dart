@@ -232,6 +232,8 @@ class UserDetailsScreen extends StatelessWidget {
                         _detailRow('User ID', user.id, textSec),
                         _detailRow('Username', '@${user.username}', textSec),
                         _detailRow('Display Name', user.displayName, textSec),
+                        _detailRow('Email ID', user.email.isNotEmpty ? user.email : '—', textSec),
+                        _detailRow('Phone Number', user.phone.isNotEmpty ? user.phone : '—', textSec),
                         _detailRow('Access Scope', UserRoles.label(user.role), textSec),
                         _detailRow(
                           'Allowed Khatas',

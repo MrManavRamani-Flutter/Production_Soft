@@ -588,6 +588,8 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
   }) async {
     final userCtrl = TextEditingController(text: existing?.username ?? '');
     final nameCtrl = TextEditingController(text: existing?.displayName ?? '');
+    final emailCtrl = TextEditingController(text: existing?.email ?? '');
+    final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
     final passCtrl = TextEditingController();
     var role = existing?.normalizedRole ?? UserRoles.mobileViewer;
     var canViewUsers = existing?.canViewUsers ?? false;
@@ -609,6 +611,18 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                   TextField(controller: userCtrl, decoration: const InputDecoration(labelText: 'Username', isDense: true)),
                   const SizedBox(height: 8),
                   TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Display Name', isDense: true)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email ID *', isDense: true),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Phone Number *', isDense: true),
+                  ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: passCtrl,
@@ -678,6 +692,17 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
             ElevatedButton(
               onPressed: () async {
                 try {
+                  final cleanEmail = emailCtrl.text.trim();
+                  final cleanPhone = phoneCtrl.text.trim();
+                  final digits = cleanPhone.replaceAll(RegExp(r'\D'), '');
+                  if (cleanEmail.isEmpty || !cleanEmail.contains('@') || !cleanEmail.contains('.')) {
+                    setDlg(() => err = 'Please enter a valid Email ID.');
+                    return;
+                  }
+                  if (digits.length < 10) {
+                    setDlg(() => err = 'Please enter a valid Phone Number (min 10 digits).');
+                    return;
+                  }
                   final newPass = passCtrl.text.trim();
                   if (existing != null && newPass.isNotEmpty && newPass.length < 4) {
                     setDlg(() => err = 'New password must be at least 4 characters (or leave blank to keep current).');
@@ -688,6 +713,8 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                       username: userCtrl.text,
                       password: passCtrl.text,
                       displayName: nameCtrl.text,
+                      email: cleanEmail,
+                      phone: cleanPhone,
                       role: role,
                       allowedKhatas: selectedKhatas.toList(),
                       canViewUsers: canViewUsers,
@@ -697,6 +724,8 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                       existing.copyWith(
                         username: userCtrl.text,
                         displayName: nameCtrl.text,
+                        email: cleanEmail,
+                        phone: cleanPhone,
                         role: role,
                         allowedKhatas: selectedKhatas.toList(),
                         canViewUsers: canViewUsers,
@@ -717,6 +746,8 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
     );
     userCtrl.dispose();
     nameCtrl.dispose();
+    emailCtrl.dispose();
+    phoneCtrl.dispose();
     passCtrl.dispose();
   }
 
