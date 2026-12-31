@@ -16,24 +16,33 @@ import '../providers/production_state.dart';
 Future<void> showMobileProfileSheet(
   BuildContext context, {
   required VoidCallback onDataCleared,
+  bool promptCompleteProfile = false,
 }) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => MobileProfileSheet(onDataCleared: onDataCleared),
+    builder: (_) => MobileProfileSheet(
+      onDataCleared: onDataCleared,
+      promptCompleteProfile: promptCompleteProfile,
+    ),
   );
 }
 
 /// Mobile self-service sheet:
-/// - Update own Display Name (synced to Drive `pp_users.enc` only)
+/// - Update own Display Name, Email ID & Phone Number (synced to Drive `pp_users.enc` only)
 /// - Change own Password (Old -> New -> Re-enter New, synced to Drive `pp_users.enc` only)
 /// - Read-only Registered Users list visible ONLY when `user.canViewUsersList == true`
 /// - Clear Local App Data (Drive Safe: never modifies or deletes Google Drive data)
 class MobileProfileSheet extends StatefulWidget {
   final VoidCallback onDataCleared;
+  final bool promptCompleteProfile;
 
-  const MobileProfileSheet({super.key, required this.onDataCleared});
+  const MobileProfileSheet({
+    super.key,
+    required this.onDataCleared,
+    this.promptCompleteProfile = false,
+  });
 
   @override
   State<MobileProfileSheet> createState() => _MobileProfileSheetState();
@@ -41,6 +50,8 @@ class MobileProfileSheet extends StatefulWidget {
 
 class _MobileProfileSheetState extends State<MobileProfileSheet> {
   final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _emailCtrl = TextEditingController();
+  final TextEditingController _phoneCtrl = TextEditingController();
   final TextEditingController _oldPassCtrl = TextEditingController();
   final TextEditingController _newPassCtrl = TextEditingController();
   final TextEditingController _confirmPassCtrl = TextEditingController();
@@ -56,11 +67,15 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
     super.initState();
     final user = context.read<AuthProvider>().currentUser;
     _nameCtrl.text = user?.displayName ?? '';
+    _emailCtrl.text = user?.email ?? '';
+    _phoneCtrl.text = user?.phone ?? '';
   }
 
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _emailCtrl.dispose();
+    _phoneCtrl.dispose();
     _oldPassCtrl.dispose();
     _newPassCtrl.dispose();
     _confirmPassCtrl.dispose();
@@ -98,7 +113,11 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
       _statusMsg = null;
     });
     try {
-      await auth.updateOwnProfile(displayName: _nameCtrl.text);
+      await auth.updateOwnProfile(
+        displayName: _nameCtrl.text,
+        email: _emailCtrl.text,
+        phone: _phoneCtrl.text,
+      );
       final updated = auth.currentUser;
       final log = updated == null
           ? null
@@ -317,6 +336,22 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
                 ),
               ),
             ],
+            if (widget.promptCompleteProfile) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.infoBlue.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.infoBlue),
+                ),
+                child: const Text(
+                  'Please complete your missing Email ID and Phone Number to finish your profile.',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
             if (_statusMsg != null) ...[
               const SizedBox(height: 10),
               Container(
@@ -343,12 +378,32 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Profile Name', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  const Text('Profile Details', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _nameCtrl,
                     decoration: const InputDecoration(
                       labelText: 'Display Name',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Email ID',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Phone Number',
                       isDense: true,
                       border: OutlineInputBorder(),
                     ),
@@ -363,7 +418,7 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
                         foregroundColor: AppTheme.contrastText(accent),
                       ),
                       icon: const Icon(Icons.save_outlined, size: 16),
-                      label: const Text('Save Name'),
+                      label: const Text('Save Profile'),
                     ),
                   ),
                 ],

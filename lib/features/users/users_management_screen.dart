@@ -810,7 +810,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                             controller: phoneCtrl,
                             keyboardType: TextInputType.phone,
                             decoration: InputDecoration(
-                              labelText: 'Phone Number *',
+                              labelText: 'Phone Number (optional)',
                               prefixIcon: const Icon(Icons.phone_outlined, size: 18),
                               isDense: true,
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -934,8 +934,8 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                                 setDlg(() => err = 'Please enter a valid Email ID.');
                                 return;
                               }
-                              if (digits.length < 10) {
-                                setDlg(() => err = 'Please enter a valid Phone Number (min 10 digits).');
+                              if (cleanPhone.isNotEmpty && digits.length < 10) {
+                                setDlg(() => err = 'Phone Number must have at least 10 digits (or leave blank).');
                                 return;
                               }
                               final newPass = passCtrl.text.trim();

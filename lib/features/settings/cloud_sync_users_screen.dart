@@ -621,7 +621,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                   TextField(
                     controller: phoneCtrl,
                     keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(labelText: 'Phone Number *', isDense: true),
+                    decoration: const InputDecoration(labelText: 'Phone Number (optional)', isDense: true),
                   ),
                   const SizedBox(height: 8),
                   TextField(
@@ -699,8 +699,8 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                     setDlg(() => err = 'Please enter a valid Email ID.');
                     return;
                   }
-                  if (digits.length < 10) {
-                    setDlg(() => err = 'Please enter a valid Phone Number (min 10 digits).');
+                  if (cleanPhone.isNotEmpty && digits.length < 10) {
+                    setDlg(() => err = 'Phone Number must have at least 10 digits (or leave blank).');
                     return;
                   }
                   final newPass = passCtrl.text.trim();

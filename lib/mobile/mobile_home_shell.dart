@@ -242,7 +242,28 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
               ? loggedUser.allowedKhatas
               : null,
         );
-        if (mounted) setState(() => _needsLogin = false);
+        if (!mounted) return;
+        setState(() => _needsLogin = false);
+        // Auto-open profile completion sheet if regular user is missing email or phone
+        if (loggedUser != null &&
+            !AuthProvider.isProtectedAccount(loggedUser.username) &&
+            (loggedUser.email.trim().isEmpty || loggedUser.phone.trim().isEmpty)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            showMobileProfileSheet(
+              context,
+              promptCompleteProfile: true,
+              onDataCleared: () {
+                if (mounted) {
+                  setState(() {
+                    _clearedNotice = true;
+                    _needsLogin = sync.isConnected;
+                  });
+                }
+              },
+            );
+          });
+        }
       });
     }
 

@@ -401,16 +401,35 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Updates the signed-in user's display name (safe self-service profile edit).
-  Future<void> updateOwnProfile({required String displayName}) async {
+  /// Updates the signed-in user's profile fields (safe self-service profile edit).
+  Future<void> updateOwnProfile({
+    required String displayName,
+    String? email,
+    String? phone,
+  }) async {
     final curr = _currentUser;
     if (curr == null) throw StateError('Not signed in.');
-    final clean = displayName.trim();
-    if (clean.isEmpty) throw StateError('Display name cannot be empty.');
-    final summary = curr.displayName == clean
-        ? 'Display Name saved ("$clean")'
-        : 'Display Name: "${curr.displayName}" → "$clean"';
-    await updateUser(curr.copyWith(displayName: clean, lastUpdateSummary: summary));
+    final cleanName = displayName.trim();
+    if (cleanName.isEmpty) throw StateError('Display name cannot be empty.');
+    final nextEmail = (email ?? curr.email).trim();
+    final nextPhone = (phone ?? curr.phone).trim();
+    if (email != null && nextEmail.isNotEmpty && (!nextEmail.contains('@') || !nextEmail.contains('.'))) {
+      throw StateError('Please enter a valid Email ID.');
+    }
+    if (phone != null && nextPhone.isNotEmpty && nextPhone.replaceAll(RegExp(r'\D'), '').length < 10) {
+      throw StateError('Please enter a valid Phone Number (min 10 digits).');
+    }
+    final parts = <String>[];
+    if (curr.displayName != cleanName) parts.add('Display Name: "${curr.displayName}" → "$cleanName"');
+    if (curr.email != nextEmail) parts.add('Email updated');
+    if (curr.phone != nextPhone) parts.add('Phone updated');
+    final summary = parts.isEmpty ? 'Profile saved' : parts.join(' • ');
+    await updateUser(curr.copyWith(
+      displayName: cleanName,
+      email: nextEmail,
+      phone: nextPhone,
+      lastUpdateSummary: summary,
+    ));
   }
 
   /// Changes the signed-in user's password only after verifying old password & re-enter match.
