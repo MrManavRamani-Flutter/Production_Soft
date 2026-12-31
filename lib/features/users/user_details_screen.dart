@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/cloud/drive_sync_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/cloud_sync_badge.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../models/auth_user.dart';
 import '../../models/user_activity_log.dart';
@@ -153,6 +154,7 @@ class UserDetailsScreen extends StatelessWidget {
                               children: [
                                 _pill(UserRoles.label(user.role), roleColor),
                                 _pill(user.isActive ? 'Active' : 'Disabled', statusColor),
+                                CloudSyncBadge(synced: sync.isItemSynced(user.updatedAt ?? user.createdAt), showLabel: true),
                                 if (isOwner) _pill('Protected Master Account', AppTheme.infoBlue),
                                 if (user.canViewUsers) _pill('Can View Users', AppTheme.infoBlue),
                                 if (user.boundDeviceId != null) _pill('Device Locked', AppTheme.warningAmber),

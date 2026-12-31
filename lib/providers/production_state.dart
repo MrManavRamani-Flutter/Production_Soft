@@ -58,6 +58,9 @@ class ProductionState extends ChangeNotifier {
   List<MachineUnit> _activeMachinesCache = const [];
   List<OperatorProfile> _operators = [];
   List<OperatorProfile> _activeOperatorsCache = const [];
+  final Map<String, DateTime> _masterModifiedAt = {};
+
+  DateTime? masterModifiedAt(String key) => _masterModifiedAt[key];
   List<ProductionEntry> _entries = [];
   List<Map<String, dynamic>> _trash = [];
   AppPreferences _prefs = const AppPreferences();
@@ -544,6 +547,7 @@ class ProductionState extends ChangeNotifier {
           isBreakdown: draft.isBreakdown,
         );
         final computed = draft.copyWith(
+          createdAt: draft.id != null ? DateTime.now() : draft.createdAt,
           finalStitch: calc.finalStitch,
           amount: calc.baseAmount,
           finalAmount: calc.finalAmount,
@@ -570,6 +574,7 @@ class ProductionState extends ChangeNotifier {
                 isBreakdown: draft.isBreakdown,
               );
               return draft.copyWith(
+                createdAt: draft.id != null ? DateTime.now() : draft.createdAt,
                 finalStitch: calc.finalStitch,
                 amount: calc.baseAmount,
                 finalAmount: calc.finalAmount,
@@ -626,6 +631,7 @@ class ProductionState extends ChangeNotifier {
 
   Future<void> saveKhata(KhataAccount k) async {
     _assertWritable();
+    _masterModifiedAt['khata:${k.name.trim().toLowerCase()}'] = DateTime.now();
     await _db.saveKhata(k);
     await reloadAll();
   }
@@ -648,6 +654,7 @@ class ProductionState extends ChangeNotifier {
 
   Future<void> saveMachine(MachineUnit m) async {
     _assertWritable();
+    _masterModifiedAt['machine:${m.compositeKey}'] = DateTime.now();
     await _db.saveMachine(m);
     await reloadAll();
   }
@@ -661,6 +668,7 @@ class ProductionState extends ChangeNotifier {
 
   Future<void> saveOperator(OperatorProfile o) async {
     _assertWritable();
+    _masterModifiedAt['op:${o.name.trim().toLowerCase()}'] = DateTime.now();
     await _db.saveOperator(o);
     await reloadAll();
   }
@@ -695,6 +703,7 @@ class ProductionState extends ChangeNotifier {
     try {
       _assertWritable();
       await _backupService.restoreFromJson(json, merge: merge);
+      _masterModifiedAt.clear();
       await reloadAll();
     } finally {
       _db.isReadOnlyMode = prev;
@@ -704,6 +713,7 @@ class ProductionState extends ChangeNotifier {
   /// Clears ONLY local SQLite data on this device. Google Drive backups are NEVER touched.
   Future<void> clearLocalData() => _serializedWrite(() async {
         await _db.clearLocalData();
+        _masterModifiedAt.clear();
         await reloadAll();
       });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -91,6 +92,20 @@ class DriveSyncManager extends ChangeNotifier {
   int get progressStep => _progressStep;
   int get progressTotalSteps => _progressTotalSteps;
   DateTime? get lastSyncAt => _lastSyncAt;
+
+  /// Returns `true` when [itemTime] was created/updated at or before the last Cloud backup/restore.
+  bool isItemSynced(DateTime? itemTime) {
+    final last = _lastSyncAt;
+    if (last == null || itemTime == null) return false;
+    return !itemTime.isAfter(last);
+  }
+
+  String _formatError(Object e) {
+    if (e is TimeoutException) {
+      return 'Google Drive request timed out. Please check your internet connection and try again.';
+    }
+    return e.toString();
+  }
 
   void _setStep(int step, int total, String label) {
     _progressStep = step.clamp(0, total);
@@ -251,18 +266,20 @@ class DriveSyncManager extends ChangeNotifier {
 
   Future<void> connectGoogleDrive() async {
     _lastError = null;
+    GoogleDriveService.clearFolderCache();
     notifyListeners();
     try {
       await authService.signIn();
       notifyListeners();
     } catch (e) {
-      _lastError = e.toString();
+      _lastError = _formatError(e);
       notifyListeners();
       rethrow;
     }
   }
 
   Future<void> disconnectGoogleDrive() async {
+    GoogleDriveService.clearFolderCache();
     await authService.signOut();
     _remoteMeta = null;
     _lastError = null;
@@ -291,7 +308,7 @@ class DriveSyncManager extends ChangeNotifier {
       if (client == null) throw StateError('Google Drive is not connected.');
       final driveSvc = GoogleDriveService(client);
       _setStep(++step, totalSteps, 'Preparing Drive folders...');
-      final folders = await driveSvc.ensureCoreFolders().timeout(const Duration(seconds: 25));
+      final folders = await driveSvc.ensureCoreFolders().timeout(const Duration(seconds: 75));
       final passphrase = await authService.getSyncPassphrase();
 
       if (mergeRemoteFirst) {
@@ -301,7 +318,7 @@ class DriveSyncManager extends ChangeNotifier {
               folderId: folders.liveSyncId,
               fileName: GoogleDriveConfig.latestBackupFile,
             )
-            .timeout(const Duration(seconds: 25));
+            .timeout(const Duration(seconds: 75));
         if (remoteEnc != null && remoteEnc.trim().isNotEmpty) {
           final remoteJson = await Isolate.run(
             () => CryptoBackupService.decrypt(remoteEnc, passphrase: passphrase),
@@ -318,7 +335,7 @@ class DriveSyncManager extends ChangeNotifier {
               folderId: folders.liveSyncId,
               fileName: GoogleDriveConfig.usersFile,
             )
-            .timeout(const Duration(seconds: 20));
+            .timeout(const Duration(seconds: 60));
         if (remoteUsersEnc != null && remoteUsersEnc.trim().isNotEmpty) {
           final remoteUsersJson = await Isolate.run(
             () => CryptoBackupService.decrypt(remoteUsersEnc, passphrase: passphrase),
@@ -377,7 +394,7 @@ class DriveSyncManager extends ChangeNotifier {
           bytes: utf8.encode(jsonEncode(meta.toJson())),
           mimeType: 'application/json',
         ),
-      ]).timeout(const Duration(seconds: 40));
+      ]).timeout(const Duration(seconds: 90));
 
       if (includeArchives) {
         _setStep(++step, totalSteps, 'Preparing archive folders...');
@@ -392,7 +409,7 @@ class DriveSyncManager extends ChangeNotifier {
           driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.weeklyFolder, year]),
           driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.monthlyFolder, year]),
           driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.yearlyFolder]),
-        ]).timeout(const Duration(seconds: 30));
+        ]).timeout(const Duration(seconds: 90));
 
         await Future.wait([
           driveSvc.upsertBytes(folderId: folderIds[0], fileName: 'pp_daily_$day.enc', bytes: encBytes).then((_) {
@@ -407,7 +424,7 @@ class DriveSyncManager extends ChangeNotifier {
           driveSvc.upsertBytes(folderId: folderIds[3], fileName: 'pp_year_$year.enc', bytes: encBytes).then((_) {
             _setStep(++step, totalSteps, 'Uploaded Yearly archive...');
           }),
-        ]).timeout(const Duration(seconds: 40));
+        ]).timeout(const Duration(seconds: 90));
       }
 
       _setStep(totalSteps, totalSteps, 'Backup complete!');
@@ -417,7 +434,10 @@ class DriveSyncManager extends ChangeNotifier {
       _cooldownUntil = now.add(backupCooldown);
       await authService.setLastBackupInfo(now, byUser);
     } catch (e) {
-      _lastError = e.toString();
+      _lastError = _formatError(e);
+      if (e is TimeoutException) {
+        throw StateError(_lastError!);
+      }
       rethrow;
     } finally {
       _resetProgress();
@@ -441,7 +461,7 @@ class DriveSyncManager extends ChangeNotifier {
       if (client == null) return false;
       final driveSvc = GoogleDriveService(client);
       _setStep(++step, totalSteps, 'Checking Drive folders...');
-      final folders = await driveSvc.ensureCoreFolders().timeout(const Duration(seconds: 25));
+      final folders = await driveSvc.ensureCoreFolders().timeout(const Duration(seconds: 75));
       final passphrase = await authService.getSyncPassphrase();
 
       _setStep(++step, totalSteps, 'Reading backup metadata...');
@@ -450,7 +470,7 @@ class DriveSyncManager extends ChangeNotifier {
             folderId: folders.liveSyncId,
             fileName: GoogleDriveConfig.metaFile,
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 60));
       final persistedMetaAt = await authService.getLastRestoredMetaUpdatedAt();
       if (metaText != null && metaText.trim().isNotEmpty) {
         final nextMeta = DriveSyncMeta.fromJson(jsonDecode(metaText) as Map<String, dynamic>);
@@ -467,7 +487,7 @@ class DriveSyncManager extends ChangeNotifier {
             folderId: folders.liveSyncId,
             fileName: GoogleDriveConfig.usersFile,
           )
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 60));
       if (encUsers != null && encUsers.trim().isNotEmpty) {
         final usersJson = await Isolate.run(
           () => CryptoBackupService.decrypt(encUsers, passphrase: passphrase),
@@ -488,7 +508,7 @@ class DriveSyncManager extends ChangeNotifier {
             folderId: folders.liveSyncId,
             fileName: GoogleDriveConfig.latestBackupFile,
           )
-          .timeout(const Duration(seconds: 35));
+          .timeout(const Duration(seconds: 90));
       if (encBackup == null || encBackup.trim().isEmpty) return false;
       _setStep(++step, totalSteps, 'Decrypting & restoring database...');
       final backupJson = await Isolate.run(
@@ -514,7 +534,7 @@ class DriveSyncManager extends ChangeNotifier {
       }
       return true;
     } catch (e) {
-      _lastError = e.toString();
+      _lastError = _formatError(e);
       debugPrint('DriveSyncManager pullLatestFromDrive error: $e');
       return false;
     } finally {
@@ -550,7 +570,7 @@ class DriveSyncManager extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      _lastError = e.toString();
+      _lastError = _formatError(e);
       notifyListeners();
       rethrow;
     }
@@ -585,7 +605,7 @@ class DriveSyncManager extends ChangeNotifier {
       _lastError = null;
       return true;
     } catch (e) {
-      _lastError = e.toString();
+      _lastError = _formatError(e);
       debugPrint('DriveSyncManager syncUsersAndChangesFromDrive error: $e');
       notifyListeners();
       return false;
@@ -647,7 +667,7 @@ class DriveSyncManager extends ChangeNotifier {
       notifyListeners();
       return logs;
     } catch (e) {
-      _lastError = e.toString();
+      _lastError = _formatError(e);
       debugPrint('DriveSyncManager refreshActivityLogs error: $e');
       return const [];
     }

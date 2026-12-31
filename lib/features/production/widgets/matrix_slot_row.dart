@@ -4,6 +4,7 @@ import '../../../core/constants/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/calculation_engine.dart';
 import '../../../core/utils/hotkey_catalog.dart';
+import '../../../core/widgets/cloud_sync_badge.dart';
 import '../../../core/widgets/grid_autocomplete_cell.dart';
 import '../../../core/widgets/shortcut_badge.dart';
 import '../../../core/widgets/time_colon_formatter.dart';
@@ -399,6 +400,11 @@ class MatrixSlotRow extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (slot.saved != null)
+                  CloudSyncBadge(
+                    synced: isSyncedWithDrive(context, slot.saved!.createdAt),
+                    size: 15,
+                  ),
                 if (locked)
                   TextButton(
                     onPressed: () {

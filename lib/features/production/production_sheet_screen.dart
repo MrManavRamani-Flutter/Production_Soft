@@ -15,6 +15,7 @@ import '../../core/widgets/app_date_field.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_pagination_bar.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/cloud_sync_badge.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
@@ -592,6 +593,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
+                    CloudSyncBadge(synced: isSyncedWithDrive(context, e.createdAt), size: 15),
                     IconButton(
                       icon: const Icon(Icons.edit_outlined, size: 15),
                       tooltip: AppStrings.btnEdit,

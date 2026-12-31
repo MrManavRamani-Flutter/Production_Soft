@@ -11,6 +11,7 @@ import '../../core/utils/scroll_helper.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_excel_table.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/cloud_sync_badge.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/khata_account.dart';
@@ -537,30 +538,34 @@ class _MastersScreenState extends State<MastersScreen> {
     );
   }
 
-  Widget _actionCell(BuildContext context, Color border, {required VoidCallback onEdit, required VoidCallback onDelete}) {
+  Widget _actionCell(BuildContext context, Color border, {required bool synced, required VoidCallback onEdit, required VoidCallback onDelete}) {
     return Expanded(
       flex: 4,
       child: Container(
         height: double.infinity,
         decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border.withValues(alpha: 0.5), width: 0.6))),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            IconButton(
-              icon: const Icon(Icons.edit_outlined, size: 16),
-              tooltip: AppStrings.btnEdit,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              onPressed: onEdit,
-            ),
-            IconButton(
-              icon: const Icon(Icons.delete_outline, size: 16, color: AppTheme.dangerRed),
-              tooltip: AppStrings.btnDelete,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              onPressed: onDelete,
-            ),
-          ],
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CloudSyncBadge(synced: synced, size: 15),
+              IconButton(
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                tooltip: AppStrings.btnEdit,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 26, minHeight: 28),
+                onPressed: onEdit,
+              ),
+              IconButton(
+                icon: const Icon(Icons.delete_outline, size: 16, color: AppTheme.dangerRed),
+                tooltip: AppStrings.btnDelete,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 26, minHeight: 28),
+                onPressed: onDelete,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -623,6 +628,7 @@ class _MastersScreenState extends State<MastersScreen> {
                       trailing: _actionCell(
                         context,
                         border,
+                        synced: isMasterSyncedWithDrive(context, state.masterModifiedAt('khata:${k.name.trim().toLowerCase()}')),
                         onEdit: () => openKhataDialog(context, state, existing: k),
                         onDelete: () => _confirmDeleteKhata(state, k),
                       ),
@@ -671,6 +677,7 @@ class _MastersScreenState extends State<MastersScreen> {
           trailing: _actionCell(
             context,
             border,
+            synced: isMasterSyncedWithDrive(context, state.masterModifiedAt('machine:${m.compositeKey}')),
             onEdit: () => openMachineDialog(context, state, existing: m),
             onDelete: () => _confirmDeleteMachine(state, m),
           ),
@@ -828,6 +835,10 @@ class _MastersScreenState extends State<MastersScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
+                    CloudSyncBadge(
+                      synced: isMasterSyncedWithDrive(context, state.masterModifiedAt('op:${o.name.trim().toLowerCase()}')),
+                      size: 15,
+                    ),
                     IconButton(
                       tooltip: 'View Work Details',
                       icon: Icon(Icons.open_in_new_rounded, size: 15, color: accent),

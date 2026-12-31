@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/cloud/drive_sync_manager.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/cloud_sync_badge.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../models/auth_user.dart';
 import '../../models/user_activity_log.dart';
@@ -464,6 +465,8 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                           ),
                         ),
                         _pill(u.isActive ? 'Active' : 'Disabled', statusColor),
+                        const SizedBox(width: 4),
+                        CloudSyncBadge(synced: isSyncedWithDrive(context, u.updatedAt ?? u.createdAt), size: 17),
                       ],
                     ),
                     const SizedBox(height: 10),

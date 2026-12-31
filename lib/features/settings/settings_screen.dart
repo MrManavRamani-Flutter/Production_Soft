@@ -13,6 +13,8 @@ import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
+import '../backup_restore/backup_restore_screen.dart';
+import '../users/users_management_screen.dart';
 import 'cloud_sync_users_screen.dart';
 import 'hotkey_settings_screen.dart';
 
@@ -210,74 +212,122 @@ class _SettingsScreenState extends State<SettingsScreen> {
             color: AppTheme.cardBg(context, prefs),
             border: Border(bottom: BorderSide(color: border)),
           ),
-          child: Row(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
             children: [
-              Icon(Icons.palette_rounded, color: accent, size: 22),
-              const SizedBox(width: 8),
-              const Flexible(
-                child: Text(
-                  'Theme Studio & Auto-Save Settings',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 12),
-              AnimatedOpacity(
-                opacity: _justSaved ? 1.0 : 0.7,
-                duration: const Duration(milliseconds: 200),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: AppTheme.successGreen.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.4)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.palette_rounded, color: accent, size: 22),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Theme Studio & Auto-Save Settings',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.check_circle_rounded, size: 13, color: AppTheme.successGreen),
-                      const SizedBox(width: 4),
-                      Text(_justSaved ? 'Saved!' : 'Auto-Save Enabled', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.successGreen)),
-                    ],
+                  const SizedBox(width: 12),
+                  AnimatedOpacity(
+                    opacity: _justSaved ? 1.0 : 0.7,
+                    duration: const Duration(milliseconds: 200),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppTheme.successGreen.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.4)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.check_circle_rounded, size: 13, color: AppTheme.successGreen),
+                          const SizedBox(width: 4),
+                          Text(_justSaved ? 'Saved!' : 'Auto-Save Enabled', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.successGreen)),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-              const Spacer(),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const CloudSyncUsersScreen()),
-                ),
-                icon: const Icon(Icons.cloud_sync_rounded, size: 16),
-                label: const Text('Google Drive Sync'),
-              ),
-              const SizedBox(width: 8),
-              ElevatedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const HotkeySettingsScreen()),
-                ),
-                icon: const Icon(Icons.keyboard_command_key_rounded, size: 16),
-                label: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('Hotkeys Manager'),
-                    const SizedBox(width: 6),
-                    ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.globalHotkeys), prefs: prefs, inverted: true),
-                  ],
-                ),
-                style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
-              ),
-              const SizedBox(width: 10),
-              OutlinedButton.icon(
-                onPressed: () => _resetDefaults(state),
-                icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                label: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(AppStrings.btnResetDefaults),
-                    const SizedBox(width: 6),
-                    ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.settingsReset), prefs: prefs),
-                  ],
-                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const CloudSyncUsersScreen(initialTab: 0)),
+                    ),
+                    icon: const Icon(Icons.cloud_sync_rounded, size: 16),
+                    label: const Text('Backup & Restore'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => Scaffold(
+                          appBar: AppBar(
+                            title: const Text('Users & Roles Management'),
+                            actions: [
+                              Padding(
+                                padding: const EdgeInsets.only(right: 12),
+                                child: TextButton.icon(
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute(builder: (_) => const CloudSyncUsersScreen(initialTab: 2)),
+                                  ),
+                                  icon: const Icon(Icons.history_rounded, size: 16),
+                                  label: const Text('Audit Logs'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          body: const UsersManagementScreen(),
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.manage_accounts_rounded, size: 16),
+                    label: const Text('Users & Roles'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => Scaffold(
+                          appBar: AppBar(title: const Text('Local .json Backup, Restore & Trash')),
+                          body: const BackupRestoreScreen(),
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.folder_zip_rounded, size: 16),
+                    label: const Text('Local & Trash'),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const HotkeySettingsScreen()),
+                    ),
+                    icon: const Icon(Icons.keyboard_command_key_rounded, size: 16),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Hotkeys Manager'),
+                        const SizedBox(width: 6),
+                        ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.globalHotkeys), prefs: prefs, inverted: true),
+                      ],
+                    ),
+                    style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _resetDefaults(state),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(AppStrings.btnResetDefaults),
+                        const SizedBox(width: 6),
+                        ShortcutBadge(HotkeyCatalog.label(prefs, HotkeyCatalog.settingsReset), prefs: prefs),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

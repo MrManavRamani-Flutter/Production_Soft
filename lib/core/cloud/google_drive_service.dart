@@ -8,8 +8,12 @@ import 'google_drive_config.dart';
 /// Non-destructive Google Drive v3 client wrapper.
 /// Intentionally exposes NO delete methods so remote archives & backups can never be wiped.
 class GoogleDriveService {
+  static const Duration _apiTimeout = Duration(seconds: 60);
+  static final Map<String, String> _folderCache = {};
+
+  static void clearFolderCache() => _folderCache.clear();
+
   final drive.DriveApi _api;
-  final Map<String, String> _folderCache = {};
 
   GoogleDriveService(http.Client client) : _api = drive.DriveApi(client);
 
@@ -32,7 +36,7 @@ class GoogleDriveService {
     final escaped = _escapeQueryValue(name);
     final parentClause = parentId == null ? "'root' in parents" : "'$parentId' in parents";
     final q = "name = '$escaped' and mimeType = 'application/vnd.google-apps.folder' and $parentClause and trashed = false";
-    final found = await _api.files.list(q: q, spaces: 'drive', $fields: 'files(id, name)').timeout(const Duration(seconds: 20));
+    final found = await _api.files.list(q: q, spaces: 'drive', $fields: 'files(id, name)').timeout(_apiTimeout);
     if (found.files != null && found.files!.isNotEmpty && found.files!.first.id != null) {
       final id = found.files!.first.id!;
       _folderCache[cacheKey] = id;
@@ -42,7 +46,7 @@ class GoogleDriveService {
       ..name = name
       ..mimeType = 'application/vnd.google-apps.folder'
       ..parents = parentId == null ? null : [parentId];
-    final created = await _api.files.create(meta, $fields: 'id').timeout(const Duration(seconds: 20));
+    final created = await _api.files.create(meta, $fields: 'id').timeout(_apiTimeout);
     final id = created.id!;
     _folderCache[cacheKey] = id;
     return id;
@@ -58,13 +62,13 @@ class GoogleDriveService {
     final existingId = await findFileId(folderId: folderId, fileName: fileName);
     final media = drive.Media(Stream.value(bytes), bytes.length, contentType: mimeType);
     if (existingId != null) {
-      final updated = await _api.files.update(drive.File()..name = fileName, existingId, uploadMedia: media, $fields: 'id');
+      final updated = await _api.files.update(drive.File()..name = fileName, existingId, uploadMedia: media, $fields: 'id').timeout(_apiTimeout);
       return updated.id ?? existingId;
     }
     final meta = drive.File()
       ..name = fileName
       ..parents = [folderId];
-    final created = await _api.files.create(meta, uploadMedia: media, $fields: 'id');
+    final created = await _api.files.create(meta, uploadMedia: media, $fields: 'id').timeout(_apiTimeout);
     return created.id!;
   }
 
@@ -74,7 +78,7 @@ class GoogleDriveService {
   }) async {
     final escaped = _escapeQueryValue(fileName);
     final q = "name = '$escaped' and '$folderId' in parents and trashed = false";
-    final found = await _api.files.list(q: q, spaces: 'drive', $fields: 'files(id, name)');
+    final found = await _api.files.list(q: q, spaces: 'drive', $fields: 'files(id, name)').timeout(_apiTimeout);
     if (found.files == null || found.files!.isEmpty) return null;
     return found.files!.first.id;
   }
@@ -89,12 +93,12 @@ class GoogleDriveService {
   }
 
   Future<String> downloadTextById(String fileId) async {
-    final media = await _api.files.get(
+    final media = await (_api.files.get(
       fileId,
       downloadOptions: drive.DownloadOptions.fullMedia,
-    ) as drive.Media;
+    )).timeout(_apiTimeout) as drive.Media;
     final bytes = <int>[];
-    await for (final chunk in media.stream) {
+    await for (final chunk in media.stream.timeout(_apiTimeout)) {
       bytes.addAll(chunk);
     }
     return utf8.decode(bytes);
@@ -108,7 +112,7 @@ class GoogleDriveService {
       orderBy: 'modifiedTime desc',
       pageSize: 100,
       $fields: 'files(id, name, modifiedTime, size)',
-    );
+    ).timeout(_apiTimeout);
     return res.files ?? const [];
   }
 

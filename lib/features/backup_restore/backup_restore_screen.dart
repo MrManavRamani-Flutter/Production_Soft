@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_strings.dart';
+import '../../core/cloud/drive_sync_manager.dart';
 import '../../core/database/backup_restore_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/hotkey_catalog.dart';
@@ -18,6 +19,7 @@ import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
+import '../settings/cloud_sync_users_screen.dart';
 
 /// Upgraded full-screen Backup, Restore (.json / .db), and Excel-format Trash recovery center.
 class BackupRestoreScreen extends StatefulWidget {
@@ -248,27 +250,58 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
             color: AppTheme.cardBg(context, prefs),
             border: Border(bottom: BorderSide(color: border)),
           ),
-          child: Row(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
             children: [
-              Icon(Icons.cloud_sync_rounded, color: accent, size: 22),
-              const SizedBox(width: 8),
-              const Text('Backup, Restore & Trash Recovery', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      _statPill('Khatas: ${state.khatas.length}', accent),
-                      _statPill('Machines: ${state.machines.length}', AppTheme.infoBlue),
-                      _statPill('Operators: ${state.operators.length}', AppTheme.samplePurple),
-                      _statPill('Entries: ${state.entries.length}', AppTheme.successGreen),
-                      _statPill('Trash: ${state.trash.length}', state.trash.isEmpty ? AppTheme.textSecondary(context, prefs) : AppTheme.warningAmber),
+                      Icon(Icons.cloud_sync_rounded, color: accent, size: 22),
+                      const SizedBox(width: 8),
+                      const Text('Backup, Restore & Trash Recovery', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                     ],
                   ),
-                ),
+                  ElevatedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const CloudSyncUsersScreen(initialTab: 0)),
+                    ),
+                    icon: const Icon(Icons.cloud_done_rounded, size: 16),
+                    label: Builder(
+                      builder: (ctx) {
+                        DriveSyncManager? sync;
+                        try {
+                          sync = ctx.watch<DriveSyncManager>();
+                        } catch (_) {}
+                        final connected = sync?.isConnected ?? false;
+                        return Text(connected ? 'Google Drive Cloud Sync (Connected)' : 'Google Drive Cloud Backup & Restore');
+                      },
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: AppTheme.contrastText(accent),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  _statPill('Khatas: ${state.khatas.length}', accent),
+                  _statPill('Machines: ${state.machines.length}', AppTheme.infoBlue),
+                  _statPill('Operators: ${state.operators.length}', AppTheme.samplePurple),
+                  _statPill('Entries: ${state.entries.length}', AppTheme.successGreen),
+                  _statPill('Trash: ${state.trash.length}', state.trash.isEmpty ? AppTheme.textSecondary(context, prefs) : AppTheme.warningAmber),
+                ],
               ),
             ],
           ),

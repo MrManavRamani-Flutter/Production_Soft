@@ -8,17 +8,21 @@ import '../../core/cloud/google_drive_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_logo_badge.dart';
 import '../../core/widgets/app_snack_bar.dart';
+import '../../core/widgets/cloud_sync_badge.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../models/auth_user.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
+import '../backup_restore/backup_restore_screen.dart';
 
 /// Desktop-only admin screen with 3 tabs:
 /// 1. Google Drive Sync & Tiered Archives
 /// 2. Registered Users, Roles & Device Locks
 /// 3. Mobile Login & Active-User Audit Logs
 class CloudSyncUsersScreen extends StatefulWidget {
-  const CloudSyncUsersScreen({super.key});
+  final int initialTab;
+
+  const CloudSyncUsersScreen({super.key, this.initialTab = 0});
 
   @override
   State<CloudSyncUsersScreen> createState() => _CloudSyncUsersScreenState();
@@ -83,15 +87,33 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
 
     return DefaultTabController(
       length: 3,
+      initialIndex: widget.initialTab.clamp(0, 2),
       child: Scaffold(
         appBar: AppBar(
           title: Row(
             children: [
               AppLogoBadge(size: 26, borderRadius: 7, fallbackColor: accent, showBorder: true),
               const SizedBox(width: 10),
-              const Text('Cloud Sync, Users & Audit Logs'),
+              const Text('Backup, Restore, Users & Audit Logs'),
             ],
           ),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: const Text('Local .json / .db Backup, Restore & Trash')),
+                      body: const BackupRestoreScreen(),
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.folder_zip_rounded, size: 16),
+                label: const Text('Local Backup & Trash'),
+              ),
+            ),
+          ],
           bottom: TabBar(
             indicatorColor: accent,
             tabs: const [
@@ -493,6 +515,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                   children: [
                     Icon(u.isActive ? Icons.verified_user_rounded : Icons.block_rounded,
                         color: u.isActive ? AppTheme.successGreen : AppTheme.dangerRed, size: 20),
+                    CloudSyncBadge(synced: isSyncedWithDrive(context, u.updatedAt ?? u.createdAt), showLabel: true),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
