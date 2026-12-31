@@ -341,29 +341,41 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
               ),
               if (_busy || sync.isSyncing) ...[
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: LinearProgressIndicator(
-                          value: sync.progress > 0 ? sync.progress : null,
-                          minHeight: 8,
-                          color: accent,
-                        ),
+                TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0, end: sync.progress),
+                  duration: const Duration(milliseconds: 350),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, val, __) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: LinearProgressIndicator(
+                                value: val > 0 ? val : null,
+                                minHeight: 8,
+                                color: accent,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            '${(val * 100).round()}%',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: accent),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      '${(sync.progress * 100).round()}%',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: accent),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  sync.progressLabel ?? 'Preparing...',
-                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs)),
+                      const SizedBox(height: 4),
+                      Text(
+                        sync.progressTotalSteps > 0
+                            ? 'Step ${sync.progressStep} of ${sync.progressTotalSteps} • ${sync.progressLabel ?? 'Working...'}'
+                            : (sync.progressLabel ?? 'Preparing...'),
+                        style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs)),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ],

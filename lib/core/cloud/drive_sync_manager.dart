@@ -68,6 +68,8 @@ class DriveSyncManager extends ChangeNotifier {
   String? _lastError;
   String? _progressLabel;
   double _progress = 0.0;
+  int _progressStep = 0;
+  int _progressTotalSteps = 0;
   DateTime? _lastSyncAt;
   String? _lastBackupBy;
   DateTime? _cooldownUntil;
@@ -86,11 +88,24 @@ class DriveSyncManager extends ChangeNotifier {
   String? get lastError => _lastError;
   String? get progressLabel => _progressLabel;
   double get progress => _progress;
+  int get progressStep => _progressStep;
+  int get progressTotalSteps => _progressTotalSteps;
   DateTime? get lastSyncAt => _lastSyncAt;
 
-  void _setProgress(double value, String label) {
-    _progress = value.clamp(0.0, 1.0);
+  void _setStep(int step, int total, String label) {
+    _progressStep = step.clamp(0, total);
+    _progressTotalSteps = total;
+    _progress = total <= 0 ? 0.0 : (step / total).clamp(0.0, 1.0);
     _progressLabel = label;
+    notifyListeners();
+  }
+
+  void _resetProgress() {
+    _syncing = false;
+    _progressLabel = null;
+    _progress = 0.0;
+    _progressStep = 0;
+    _progressTotalSteps = 0;
     notifyListeners();
   }
   String? get lastBackupBy => _lastBackupBy;
@@ -268,18 +283,19 @@ class DriveSyncManager extends ChangeNotifier {
     if (_syncing) return;
     _syncing = true;
     _lastError = null;
-    _setProgress(0.05, 'Calculating backup steps...');
+    final totalSteps = 6 + (mergeRemoteFirst ? 1 : 0) + (includeArchives ? 5 : 0);
+    var step = 0;
+    _setStep(++step, totalSteps, 'Connecting Google Drive...');
     try {
-      final totalItems = state.entries.length + state.machines.length + state.khatas.length;
       final client = await authService.getClient();
       if (client == null) throw StateError('Google Drive is not connected.');
       final driveSvc = GoogleDriveService(client);
-      _setProgress(0.15, 'Preparing Drive folders ($totalItems records)...');
+      _setStep(++step, totalSteps, 'Preparing Drive folders...');
       final folders = await driveSvc.ensureCoreFolders().timeout(const Duration(seconds: 25));
       final passphrase = await authService.getSyncPassphrase();
 
       if (mergeRemoteFirst) {
-        _setProgress(0.25, 'Checking remote backup...');
+        _setStep(++step, totalSteps, 'Merging remote backup...');
         final remoteEnc = await driveSvc
             .downloadText(
               folderId: folders.liveSyncId,
@@ -296,7 +312,7 @@ class DriveSyncManager extends ChangeNotifier {
 
       // Preserve any newer self-service Mobile profile/password updates before overwriting pp_users.enc
       try {
-        _setProgress(0.35, 'Syncing user updates...');
+        _setStep(++step, totalSteps, 'Syncing user updates...');
         final remoteUsersEnc = await driveSvc
             .downloadText(
               folderId: folders.liveSyncId,
@@ -320,7 +336,7 @@ class DriveSyncManager extends ChangeNotifier {
         debugPrint('DriveSyncManager remote users merge skipped: $e');
       }
 
-      _setProgress(0.45, 'Encrypting backup & users...');
+      _setStep(++step, totalSteps, 'Encrypting backup (${state.entries.length} entries)...');
       final backupJson = await state.backupService.exportBackupJson();
       final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
       final encryptedPair = await Isolate.run(() => (
@@ -343,7 +359,7 @@ class DriveSyncManager extends ChangeNotifier {
         sourcePlatform: Platform.operatingSystem,
       );
 
-      _setProgress(0.65, 'Uploading LiveSync files...');
+      _setStep(++step, totalSteps, 'Uploading LiveSync backup...');
       await Future.wait([
         driveSvc.upsertBytes(
           folderId: folders.liveSyncId,
@@ -364,7 +380,7 @@ class DriveSyncManager extends ChangeNotifier {
       ]).timeout(const Duration(seconds: 40));
 
       if (includeArchives) {
-        _setProgress(0.82, 'Preparing archive folders...');
+        _setStep(++step, totalSteps, 'Preparing archive folders...');
         final year = DateFormat('yyyy').format(now);
         final month = DateFormat('MM').format(now);
         final day = DateFormat('yyyy-MM-dd').format(now);
@@ -378,16 +394,23 @@ class DriveSyncManager extends ChangeNotifier {
           driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.yearlyFolder]),
         ]).timeout(const Duration(seconds: 30));
 
-        _setProgress(0.92, 'Uploading Daily / Weekly / Monthly / Yearly archives...');
         await Future.wait([
-          driveSvc.upsertBytes(folderId: folderIds[0], fileName: 'pp_daily_$day.enc', bytes: encBytes),
-          driveSvc.upsertBytes(folderId: folderIds[1], fileName: 'pp_week_${year}_W$week.enc', bytes: encBytes),
-          driveSvc.upsertBytes(folderId: folderIds[2], fileName: 'pp_month_${year}_$month.enc', bytes: encBytes),
-          driveSvc.upsertBytes(folderId: folderIds[3], fileName: 'pp_year_$year.enc', bytes: encBytes),
+          driveSvc.upsertBytes(folderId: folderIds[0], fileName: 'pp_daily_$day.enc', bytes: encBytes).then((_) {
+            _setStep(++step, totalSteps, 'Uploaded Daily archive...');
+          }),
+          driveSvc.upsertBytes(folderId: folderIds[1], fileName: 'pp_week_${year}_W$week.enc', bytes: encBytes).then((_) {
+            _setStep(++step, totalSteps, 'Uploaded Weekly archive...');
+          }),
+          driveSvc.upsertBytes(folderId: folderIds[2], fileName: 'pp_month_${year}_$month.enc', bytes: encBytes).then((_) {
+            _setStep(++step, totalSteps, 'Uploaded Monthly archive...');
+          }),
+          driveSvc.upsertBytes(folderId: folderIds[3], fileName: 'pp_year_$year.enc', bytes: encBytes).then((_) {
+            _setStep(++step, totalSteps, 'Uploaded Yearly archive...');
+          }),
         ]).timeout(const Duration(seconds: 40));
       }
 
-      _setProgress(1.0, 'Backup complete!');
+      _setStep(totalSteps, totalSteps, 'Backup complete!');
       _remoteMeta = meta;
       _lastSyncAt = now;
       _lastBackupBy = byUser;
@@ -397,10 +420,7 @@ class DriveSyncManager extends ChangeNotifier {
       _lastError = e.toString();
       rethrow;
     } finally {
-      _syncing = false;
-      _progressLabel = null;
-      _progress = 0.0;
-      notifyListeners();
+      _resetProgress();
     }
   }
 
@@ -413,16 +433,18 @@ class DriveSyncManager extends ChangeNotifier {
     if (_syncing) return false;
     _syncing = true;
     _lastError = null;
-    _setProgress(0.10, 'Connecting Google Drive...');
+    const totalSteps = 7;
+    var step = 0;
+    _setStep(++step, totalSteps, 'Connecting Google Drive...');
     try {
       final client = await authService.getClient();
       if (client == null) return false;
       final driveSvc = GoogleDriveService(client);
-      _setProgress(0.22, 'Checking Drive folders...');
+      _setStep(++step, totalSteps, 'Checking Drive folders...');
       final folders = await driveSvc.ensureCoreFolders().timeout(const Duration(seconds: 25));
       final passphrase = await authService.getSyncPassphrase();
 
-      _setProgress(0.35, 'Reading backup metadata...');
+      _setStep(++step, totalSteps, 'Reading backup metadata...');
       final metaText = await driveSvc
           .downloadText(
             folderId: folders.liveSyncId,
@@ -439,7 +461,7 @@ class DriveSyncManager extends ChangeNotifier {
         _remoteMeta = nextMeta;
       }
 
-      _setProgress(0.50, 'Syncing user accounts...');
+      _setStep(++step, totalSteps, 'Syncing user accounts...');
       final encUsers = await driveSvc
           .downloadText(
             folderId: folders.liveSyncId,
@@ -460,7 +482,7 @@ class DriveSyncManager extends ChangeNotifier {
         }
       }
 
-      _setProgress(0.68, 'Downloading encrypted backup...');
+      _setStep(++step, totalSteps, 'Downloading encrypted backup...');
       final encBackup = await driveSvc
           .downloadText(
             folderId: folders.liveSyncId,
@@ -468,7 +490,7 @@ class DriveSyncManager extends ChangeNotifier {
           )
           .timeout(const Duration(seconds: 35));
       if (encBackup == null || encBackup.trim().isEmpty) return false;
-      _setProgress(0.85, 'Decrypting & restoring local database...');
+      _setStep(++step, totalSteps, 'Decrypting & restoring database...');
       final backupJson = await Isolate.run(
         () => CryptoBackupService.decrypt(encBackup, passphrase: passphrase),
       );
@@ -480,7 +502,7 @@ class DriveSyncManager extends ChangeNotifier {
         _skipAutoRestore = false;
         await authService.setSkipAutoRestore(false);
       }
-      _setProgress(1.0, 'Restore complete!');
+      _setStep(totalSteps, totalSteps, 'Restore complete!');
       _lastSyncAt = DateTime.now();
       if (_remoteMeta != null) {
         _lastBackupBy = _remoteMeta!.updatedBy;
@@ -496,10 +518,7 @@ class DriveSyncManager extends ChangeNotifier {
       debugPrint('DriveSyncManager pullLatestFromDrive error: $e');
       return false;
     } finally {
-      _syncing = false;
-      _progressLabel = null;
-      _progress = 0.0;
-      notifyListeners();
+      _resetProgress();
     }
   }
 
