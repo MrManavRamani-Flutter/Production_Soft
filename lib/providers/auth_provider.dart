@@ -190,11 +190,16 @@ class AuthProvider extends ChangeNotifier {
       } else {
         var migrated = false;
         _users = _users.map((u) {
-          if (!PasswordHasher.isHashed(u.password)) {
+          var next = u;
+          if (!PasswordHasher.isHashed(next.password)) {
             migrated = true;
-            return u.copyWith(password: PasswordHasher.hash(u.password));
+            next = next.copyWith(password: PasswordHasher.hash(next.password));
           }
-          return u;
+          if (isProtectedAccount(next.username) && (next.email.isNotEmpty || next.phone.isNotEmpty)) {
+            migrated = true;
+            next = next.copyWith(email: '', phone: '');
+          }
+          return next;
         }).toList();
         if (!_users.any((u) => u.username.toUpperCase() == defaultOwnerUsername)) {
           _users.add(
