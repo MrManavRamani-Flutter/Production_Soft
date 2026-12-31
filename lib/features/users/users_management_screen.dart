@@ -146,55 +146,63 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
             ),
             const SizedBox(height: 12),
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: filtered.isEmpty
-                        ? const Center(child: Text('No users match the current filter.'))
-                        : ListView.builder(
-                            itemCount: filtered.length,
-                            itemBuilder: (_, i) => _buildUserCard(context, state, auth, filtered[i], border, accent),
-                          ),
-                  ),
-                  if (_showLogs) ...[
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: border),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Recent Profile & Login Activity (${logs.length})',
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                            ),
-                            const SizedBox(height: 8),
-                            Expanded(
-                              child: logs.isEmpty
-                                  ? Text(
-                                      sync.isConnected
-                                          ? 'No logs yet. Click "Sync Users & Changes" to load latest Mobile updates.'
-                                          : 'Connect Google Drive in Settings → Cloud Sync to see Mobile profile updates.',
-                                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs)),
-                                    )
-                                  : ListView.builder(
-                                      itemCount: logs.length,
-                                      itemBuilder: (_, i) => _buildLogRow(context, logs[i], border, accent),
-                                    ),
-                            ),
-                          ],
-                        ),
-                      ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final listPane = filtered.isEmpty
+                      ? const Center(child: Text('No users match the current filter.'))
+                      : ListView.builder(
+                          itemCount: filtered.length,
+                          itemBuilder: (_, i) => _buildUserCard(context, state, auth, filtered[i], border, accent),
+                        );
+                  if (!_showLogs) return listPane;
+                  final logsPane = Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: border),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                  ],
-                ],
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Recent Profile & Login Activity (${logs.length})',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                        ),
+                        const SizedBox(height: 8),
+                        Expanded(
+                          child: logs.isEmpty
+                              ? Text(
+                                  sync.isConnected
+                                      ? 'No logs yet. Click "Sync Users & Changes" to load latest Mobile updates.'
+                                      : 'Connect Google Drive in Settings → Cloud Sync to see Mobile profile updates.',
+                                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context, prefs)),
+                                )
+                              : ListView.builder(
+                                  itemCount: logs.length,
+                                  itemBuilder: (_, i) => _buildLogRow(context, logs[i], border, accent),
+                                ),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (constraints.maxWidth < 860) {
+                    return Column(
+                      children: [
+                        Expanded(flex: 3, child: listPane),
+                        const SizedBox(height: 10),
+                        Expanded(flex: 2, child: logsPane),
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 3, child: listPane),
+                      const SizedBox(width: 12),
+                      Expanded(flex: 2, child: logsPane),
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -292,13 +300,27 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
               spacing: 6,
               children: [
                 TextButton.icon(
-                  onPressed: () => auth.toggleUserActive(u.id),
+                  onPressed: () async {
+                    final wasActive = u.isActive;
+                    await auth.toggleUserActive(u.id);
+                    if (context.mounted) {
+                      AppSnackBar.showInfo(
+                        context,
+                        message: '${u.username} ${wasActive ? 'disabled' : 'enabled'}. Upload backup to sync Mobile.',
+                      );
+                    }
+                  },
                   icon: Icon(u.isActive ? Icons.block_rounded : Icons.check_circle_outline_rounded, size: 15),
                   label: Text(u.isActive ? 'Disable' : 'Enable'),
                 ),
                 if (u.boundDeviceId != null)
                   TextButton.icon(
-                    onPressed: () => auth.resetUserDeviceLock(u.id),
+                    onPressed: () async {
+                      await auth.resetUserDeviceLock(u.id);
+                      if (context.mounted) {
+                        AppSnackBar.showInfo(context, message: 'Device lock reset for ${u.username}.');
+                      }
+                    },
                     icon: const Icon(Icons.phonelink_erase_rounded, size: 15),
                     label: const Text('Reset Device'),
                   ),
@@ -480,6 +502,11 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
             ElevatedButton(
               onPressed: () async {
                 try {
+                  final newPass = passCtrl.text.trim();
+                  if (existing != null && newPass.isNotEmpty && newPass.length < 4) {
+                    setDlg(() => err = 'New password must be at least 4 characters (or leave blank to keep current).');
+                    return;
+                  }
                   if (existing == null) {
                     await auth.addUser(
                       username: userCtrl.text,
@@ -497,7 +524,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                     if (existing.normalizedRole != role) {
                       changes.add('Role: ${UserRoles.label(role)}');
                     }
-                    if (passCtrl.text.trim().length >= 4) {
+                    if (newPass.isNotEmpty) {
                       changes.add('Password reset by Admin');
                     }
                     await auth.updateUser(
@@ -509,7 +536,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
                         canViewUsers: canViewUsers,
                         lastUpdateSummary: changes.isEmpty ? existing.lastUpdateSummary : changes.join(' • '),
                       ),
-                      newPlainPassword: passCtrl.text,
+                      newPlainPassword: newPass.isEmpty ? null : newPass,
                     );
                   }
                   if (ctx.mounted) Navigator.pop(ctx);

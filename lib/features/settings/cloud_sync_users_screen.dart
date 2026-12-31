@@ -610,6 +610,11 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
             ElevatedButton(
               onPressed: () async {
                 try {
+                  final newPass = passCtrl.text.trim();
+                  if (existing != null && newPass.isNotEmpty && newPass.length < 4) {
+                    setDlg(() => err = 'New password must be at least 4 characters (or leave blank to keep current).');
+                    return;
+                  }
                   if (existing == null) {
                     await auth.addUser(
                       username: userCtrl.text,
@@ -628,7 +633,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                         allowedKhatas: selectedKhatas.toList(),
                         canViewUsers: canViewUsers,
                       ),
-                      newPlainPassword: passCtrl.text,
+                      newPlainPassword: newPass.isEmpty ? null : newPass,
                     );
                   }
                   if (ctx.mounted) Navigator.pop(ctx);

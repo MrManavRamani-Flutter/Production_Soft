@@ -354,7 +354,10 @@ class DriveSyncManager extends ChangeNotifier {
       final driveSvc = GoogleDriveService(client);
       final folders = await driveSvc.ensureCoreFolders();
       final day = DateFormat('yyyy-MM-dd').format(log.lastActiveAt);
-      final fileName = 'log_${day}_${log.username}_${log.deviceId}.json';
+      final isOverwriteEvent = log.eventType == ActivityEventTypes.heartbeatActive;
+      final fileName = isOverwriteEvent
+          ? 'log_${day}_${log.username}_${log.deviceId}.json'
+          : 'log_${day}_${log.username}_${log.deviceId}_${log.eventType}_${log.id}.json';
       await driveSvc.upsertBytes(
         folderId: folders.logsId,
         fileName: fileName,
