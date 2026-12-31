@@ -30,7 +30,7 @@ abstract final class GoogleDriveConfig {
   static const String metaFile = 'pp_meta.json';
   static const String usersFile = 'pp_users.enc';
 
-  static const Duration autoBackupInterval = Duration(hours: 2);
+  static const Duration autoBackupInterval = Duration(hours: 12);
 
   static bool get hasDesktopCredentials =>
       desktopClientId.trim().isNotEmpty && desktopClientSecret.trim().isNotEmpty;

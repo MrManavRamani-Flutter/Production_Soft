@@ -26,6 +26,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
   final TextEditingController _passphraseCtrl = TextEditingController();
   bool _mergeBeforeUpload = false;
   bool _includeArchives = true;
+  bool _autoBackup12h = true;
   bool _busy = false;
   bool _usingCustomPassphrase = true;
   final DateFormat _dtFmt = DateFormat('dd-MM-yyyy hh:mm a');
@@ -38,6 +39,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
       final sync = context.read<DriveSyncManager>();
       _passphraseCtrl.text = await sync.authService.getSyncPassphrase();
       _usingCustomPassphrase = await sync.authService.isUsingCustomPassphrase();
+      _autoBackup12h = await sync.authService.getAutoBackupEnabled();
       if (mounted) setState(() {});
     });
   }
@@ -220,6 +222,28 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                 ),
               ],
               const SizedBox(height: 12),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _autoBackup12h,
+                onChanged: (v) async {
+                  setState(() => _autoBackup12h = v);
+                  await sync.authService.setAutoBackupEnabled(v);
+                  if (context.mounted) {
+                    AppSnackBar.showInfo(
+                      context,
+                      message: v
+                          ? 'Auto Backup & Sync enabled (every 12 hours).'
+                          : 'Auto Backup & Sync paused.',
+                    );
+                  }
+                },
+                title: const Text('Auto Backup & Sync (Every 12 Hours)'),
+                subtitle: const Text(
+                  'Automatically merges remote updates and uploads encrypted backup every 12 hours.',
+                  style: TextStyle(fontSize: 11),
+                ),
+              ),
               CheckboxListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -235,42 +259,16 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                 title: const Text('Also upload Daily / Weekly / Monthly / Yearly archives'),
               ),
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  ElevatedButton.icon(
-                    onPressed: (_busy || !sync.isConnected)
-                        ? null
-                        : () => _run(() async {
-                              await sync.uploadDesktopBackup(
-                                state: state,
-                                auth: auth,
-                                mergeRemoteFirst: _mergeBeforeUpload,
-                                includeArchives: _includeArchives,
-                              );
-                              if (context.mounted) AppSnackBar.showSuccess(context, message: 'Encrypted backup & users uploaded to Google Drive.');
-                            }),
-                    style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastText(accent)),
-                    icon: const Icon(Icons.cloud_upload_rounded, size: 17),
-                    label: Text(_busy ? 'Working...' : 'Upload Now (Desktop Master)'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: (_busy || !sync.isConnected)
-                        ? null
-                        : () => _run(() async {
-                              final ok = await sync.pullLatestFromDrive(state: state, auth: auth);
-                              if (context.mounted) {
-                                AppSnackBar.showInfo(
-                                  context,
-                                  message: ok ? 'Latest Drive backup restored.' : 'No backup found on Drive.',
-                                );
-                              }
-                            }),
-                    icon: const Icon(Icons.cloud_download_rounded, size: 17),
-                    label: const Text('Restore Latest from Drive'),
-                  ),
-                ],
+              ElevatedButton.icon(
+                onPressed: (_busy || !sync.isConnected)
+                    ? null
+                    : () => _openBackupRestoreDialog(context, state, auth, sync, accent),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: AppTheme.contrastText(accent),
+                ),
+                icon: const Icon(Icons.sync_rounded, size: 18),
+                label: Text(_busy ? 'Working...' : 'Backup & Restore'),
               ),
             ],
           ),
@@ -660,6 +658,106 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
         ),
         child: child,
       );
+
+  Future<void> _openBackupRestoreDialog(
+    BuildContext context,
+    ProductionState state,
+    AuthProvider auth,
+    DriveSyncManager sync,
+    Color accent,
+  ) async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.cloud_sync_rounded, size: 22),
+            SizedBox(width: 8),
+            Text('Backup & Restore'),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                _autoBackup12h
+                    ? 'Auto Backup & Sync is ON (every 12 hours).'
+                    : 'Auto Backup & Sync is paused.',
+                style: const TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'backup'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: AppTheme.contrastText(accent),
+                ),
+                icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+                label: const Text('Backup Now (Upload to Drive)'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'smart'),
+                icon: const Icon(Icons.sync_rounded, size: 18),
+                label: const Text('Smart Sync (Merge & Backup)'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'restore'),
+                icon: const Icon(Icons.cloud_download_rounded, size: 18),
+                label: const Text('Restore Latest from Drive'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (action == null || !context.mounted) return;
+    if (action == 'backup') {
+      await _run(() async {
+        await sync.uploadDesktopBackup(
+          state: state,
+          auth: auth,
+          mergeRemoteFirst: _mergeBeforeUpload,
+          includeArchives: _includeArchives,
+        );
+        if (context.mounted) {
+          AppSnackBar.showSuccess(context, message: 'Encrypted backup & users uploaded to Google Drive.');
+        }
+      });
+    } else if (action == 'smart') {
+      await _run(() async {
+        await sync.uploadDesktopBackup(
+          state: state,
+          auth: auth,
+          mergeRemoteFirst: true,
+          includeArchives: _includeArchives,
+        );
+        if (context.mounted) {
+          AppSnackBar.showSuccess(context, message: 'Remote merged & latest backup uploaded to Google Drive.');
+        }
+      });
+    } else if (action == 'restore') {
+      await _run(() async {
+        final ok = await sync.pullLatestFromDrive(state: state, auth: auth);
+        if (context.mounted) {
+          AppSnackBar.showInfo(
+            context,
+            message: ok ? 'Latest Drive backup restored.' : 'No backup found on Drive.',
+          );
+        }
+      });
+    }
+  }
 
   Future<void> _run(Future<void> Function() task) async {
     setState(() => _busy = true);

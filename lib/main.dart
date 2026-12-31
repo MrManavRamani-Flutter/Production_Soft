@@ -119,10 +119,12 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         if (!mounted) return;
         final sync = context.read<DriveSyncManager>();
         if (!sync.isConnected) return;
+        final autoOn = await sync.authService.getAutoBackupEnabled();
+        if (!autoOn || !mounted) return;
         await sync.uploadDesktopBackup(
           state: context.read<ProductionState>(),
           auth: context.read<AuthProvider>(),
-          mergeRemoteFirst: false,
+          mergeRemoteFirst: true,
           includeArchives: true,
         );
       },

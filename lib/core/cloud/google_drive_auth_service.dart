@@ -35,6 +35,7 @@ class GoogleDriveAuthService {
   static const String _keyConnectedEmail = 'pp_gdrive_connected_email_v1';
   static const String _keySyncPassphrase = 'pp_gdrive_sync_passphrase_v1';
   static const String _keyLastMetaUpdatedAt = 'pp_gdrive_last_meta_v1';
+  static const String _keyAutoBackupEnabled = 'pp_gdrive_auto_sync_12h_v1';
 
   final FlutterSecureStorage _storage;
   final GoogleSignIn _googleSignIn;
@@ -88,6 +89,24 @@ class GoogleDriveAuthService {
 
   Future<void> setSyncPassphrase(String passphrase) async {
     await _storage.write(key: _keySyncPassphrase, value: passphrase.trim());
+  }
+
+  Future<bool> getAutoBackupEnabled() async {
+    try {
+      final v = await _storage.read(key: _keyAutoBackupEnabled);
+      if (v == null || v.isEmpty) return true;
+      return v == 'true';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> setAutoBackupEnabled(bool enabled) async {
+    try {
+      await _storage.write(key: _keyAutoBackupEnabled, value: enabled ? 'true' : 'false');
+    } catch (e) {
+      debugPrint('SecureStorage autoBackup write error: $e');
+    }
   }
 
   Future<bool> restoreSession() async {
