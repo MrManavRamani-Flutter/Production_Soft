@@ -11,13 +11,8 @@ import '../../models/user_activity_log.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
 
-/// Dedicated Desktop Users Tab Screen with separate role-wise tabs:
-/// - Owner Admin
-/// - Desktop Operator
-/// - Mobile Viewer (All Khatas)
-/// - Mobile Khata Viewer
-/// - Disabled
-/// - Activity Logs
+/// Dedicated Desktop Users Tab Screen with clean modern cards, responsive grid,
+/// role-wise tabs, summary KPIs, search, and synced profile/password activity logs.
 class UsersManagementScreen extends StatefulWidget {
   const UsersManagementScreen({super.key});
 
@@ -51,6 +46,14 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
     }).toList();
   }
 
+  String _initials(AuthUser u) {
+    final parts = u.displayName.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.length >= 2) return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+    if (parts.isNotEmpty && parts[0].length >= 2) return parts[0].substring(0, 2).toUpperCase();
+    final un = u.username.trim();
+    return un.isEmpty ? 'U' : un.substring(0, un.length >= 2 ? 2 : 1).toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<ProductionState>();
@@ -59,85 +62,158 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
+    final cardBg = AppTheme.cardBg(context, prefs);
+    final textSec = AppTheme.textSecondary(context, prefs);
     final users = auth.users;
     final logs = sync.activityLogs;
 
+    final activeCount = users.where((u) => u.isActive).length;
+    final disabled = users.length - activeCount;
     final admins = users.where((u) => u.normalizedRole == UserRoles.ownerAdmin).length;
     final desktops = users.where((u) => u.normalizedRole == UserRoles.desktopOperator).length;
     final mobileAll = users.where((u) => u.normalizedRole == UserRoles.mobileViewer).length;
     final mobileKhata = users.where((u) => u.normalizedRole == UserRoles.mobileKhataViewer).length;
-    final disabled = users.where((u) => !u.isActive).length;
+    final updatedCount = users.where((u) => u.lastUpdateSummary != null && u.lastUpdateSummary!.isNotEmpty).length;
 
     return DefaultTabController(
       length: 7,
       child: Scaffold(
         body: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              // --- Header Row ---
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Icon(Icons.manage_accounts_rounded, color: accent, size: 24),
-                  const Text('Users', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(color: accent.withValues(alpha: 0.35)),
+                    ),
+                    child: Icon(Icons.manage_accounts_rounded, color: accent, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Users', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                        Text(
+                          'Manage accounts, data access scope & synced profile updates',
+                          style: TextStyle(fontSize: 12, color: textSec),
+                        ),
+                      ],
+                    ),
+                  ),
                   SizedBox(
-                    width: 240,
+                    width: 280,
                     child: TextField(
                       controller: _searchCtrl,
                       onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        hintText: 'Filter name, username, update...',
-                        prefixIcon: Icon(Icons.search_rounded, size: 18),
+                      decoration: InputDecoration(
+                        hintText: 'Search name, username or update...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        suffixIcon: _searchCtrl.text.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 16),
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() {});
+                                },
+                              ),
                         isDense: true,
-                        border: OutlineInputBorder(),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                   ),
+                  const SizedBox(width: 10),
                   OutlinedButton.icon(
                     onPressed: (_busy || !sync.isConnected) ? null : () => _syncChanges(auth, sync),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
                     icon: _busy
                         ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.sync_rounded, size: 16),
+                        : Icon(sync.isConnected ? Icons.sync_rounded : Icons.cloud_off_rounded, size: 16),
                     label: Text(sync.isConnected ? 'Sync Updates' : 'Drive Offline'),
                   ),
+                  const SizedBox(width: 10),
                   ElevatedButton.icon(
                     onPressed: () => _openUserDialog(context, state, auth),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: accent,
                       foregroundColor: AppTheme.contrastText(accent),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
-                    icon: const Icon(Icons.person_add_rounded, size: 16),
-                    label: const Text('Add User'),
+                    icon: const Icon(Icons.person_add_rounded, size: 17),
+                    label: const Text('Add User', style: TextStyle(fontWeight: FontWeight.w600)),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              TabBar(
-                isScrollable: true,
-                indicatorColor: accent,
-                tabs: [
-                  Tab(text: 'All (${users.length})'),
-                  Tab(text: 'Owner Admin ($admins)'),
-                  Tab(text: 'Desktop Operator ($desktops)'),
-                  Tab(text: 'Mobile All ($mobileAll)'),
-                  Tab(text: 'Khata Viewer ($mobileKhata)'),
-                  Tab(text: 'Disabled ($disabled)'),
-                  Tab(text: 'Activity Logs (${logs.length})'),
+              const SizedBox(height: 16),
+
+              // --- KPI Summary Strip ---
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  _kpiTile('Total Users', '${users.length}', Icons.group_rounded, accent, cardBg, border, textSec),
+                  _kpiTile('Active', '$activeCount', Icons.verified_user_rounded, AppTheme.successGreen, cardBg, border, textSec),
+                  _kpiTile('Disabled', '$disabled', Icons.block_rounded, AppTheme.dangerRed, cardBg, border, textSec),
+                  _kpiTile('Mobile Viewers', '${mobileAll + mobileKhata}', Icons.phone_android_rounded, AppTheme.infoBlue, cardBg, border, textSec),
+                  _kpiTile('Profile Updates', '$updatedCount', Icons.edit_note_rounded, AppTheme.warningAmber, cardBg, border, textSec),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
+
+              // --- Tab Strip ---
+              Container(
+                decoration: BoxDecoration(
+                  color: cardBg,
+                  border: Border.all(color: border),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  indicatorColor: accent,
+                  indicatorWeight: 2.5,
+                  dividerColor: Colors.transparent,
+                  labelColor: accent,
+                  unselectedLabelColor: textSec,
+                  labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+                  tabs: [
+                    Tab(text: 'All (${users.length})'),
+                    Tab(text: 'Owner Admin ($admins)'),
+                    Tab(text: 'Desktop Operator ($desktops)'),
+                    Tab(text: 'Mobile All ($mobileAll)'),
+                    Tab(text: 'Khata Viewer ($mobileKhata)'),
+                    Tab(text: 'Disabled ($disabled)'),
+                    Tab(text: 'Activity Logs (${logs.length})'),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              // --- Tab Content ---
               Expanded(
                 child: TabBarView(
                   children: [
-                    _buildUserList(context, state, auth, _filterUsers(users, 'ALL'), border, accent, groupByRole: true),
-                    _buildUserList(context, state, auth, _filterUsers(users, UserRoles.ownerAdmin), border, accent),
-                    _buildUserList(context, state, auth, _filterUsers(users, UserRoles.desktopOperator), border, accent),
-                    _buildUserList(context, state, auth, _filterUsers(users, UserRoles.mobileViewer), border, accent),
-                    _buildUserList(context, state, auth, _filterUsers(users, UserRoles.mobileKhataViewer), border, accent),
-                    _buildUserList(context, state, auth, _filterUsers(users, 'DISABLED'), border, accent),
+                    _buildUserGrid(context, state, auth, _filterUsers(users, 'ALL'), border, accent, groupByRole: true),
+                    _buildUserGrid(context, state, auth, _filterUsers(users, UserRoles.ownerAdmin), border, accent),
+                    _buildUserGrid(context, state, auth, _filterUsers(users, UserRoles.desktopOperator), border, accent),
+                    _buildUserGrid(context, state, auth, _filterUsers(users, UserRoles.mobileViewer), border, accent),
+                    _buildUserGrid(context, state, auth, _filterUsers(users, UserRoles.mobileKhataViewer), border, accent),
+                    _buildUserGrid(context, state, auth, _filterUsers(users, 'DISABLED'), border, accent),
                     _buildLogsTab(context, sync, logs, border, accent),
                   ],
                 ),
@@ -149,7 +225,49 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
     );
   }
 
-  Widget _buildUserList(
+  Widget _kpiTile(
+    String label,
+    String value,
+    IconData icon,
+    Color color,
+    Color cardBg,
+    Color border,
+    Color textSec,
+  ) {
+    return Container(
+      constraints: const BoxConstraints(minWidth: 148),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: cardBg,
+        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, color: color, size: 18),
+          ),
+          const SizedBox(width: 10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(value, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              Text(label, style: TextStyle(fontSize: 11, color: textSec)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUserGrid(
     BuildContext context,
     ProductionState state,
     AuthProvider auth,
@@ -159,87 +277,74 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
     bool groupByRole = false,
   }) {
     if (list.isEmpty) {
-      return const Center(child: Text('No users found in this tab.'));
-    }
-    if (!groupByRole) {
-      return ListView.builder(
-        itemCount: list.length,
-        itemBuilder: (_, i) => _buildUserCard(context, state, auth, list[i], border, accent),
-      );
-    }
-
-    final children = <Widget>[];
-    for (final role in UserRoles.all) {
-      final group = list.where((u) => u.normalizedRole == role).toList();
-      if (group.isEmpty) continue;
-      children.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 6, bottom: 6),
-          child: Text(
-            '${UserRoles.label(role)} (${group.length})',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: accent),
-          ),
-        ),
-      );
-      for (final u in group) {
-        children.add(_buildUserCard(context, state, auth, u, border, accent));
-      }
-    }
-    return ListView(children: children);
-  }
-
-  Widget _buildLogsTab(
-    BuildContext context,
-    DriveSyncManager sync,
-    List<UserActivityLog> logs,
-    Color border,
-    Color accent,
-  ) {
-    final prefs = context.read<ProductionState>().prefs;
-    if (logs.isEmpty) {
       return Center(
-        child: Text(
-          sync.isConnected
-              ? 'No logs yet. Click "Sync Updates" to fetch Mobile activity.'
-              : 'Connect Google Drive in Settings → Drive Sync to view activity logs.',
-          style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary(context, prefs)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.person_search_rounded, size: 42, color: AppTheme.textSecondary(context, state.prefs).withValues(alpha: 0.5)),
+            const SizedBox(height: 8),
+            Text(
+              'No users found in this tab.',
+              style: TextStyle(fontSize: 13, color: AppTheme.textSecondary(context, state.prefs)),
+            ),
+          ],
         ),
       );
     }
-    return ListView.builder(
-      itemCount: logs.length,
-      itemBuilder: (_, i) {
-        final l = logs[i];
-        final isProfileChange = l.eventType == ActivityEventTypes.profileUpdated ||
-            l.eventType == ActivityEventTypes.passwordChanged;
-        return Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: isProfileChange ? AppTheme.warningAmber.withValues(alpha: 0.12) : null,
-            border: Border.all(color: isProfileChange ? AppTheme.warningAmber : border),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${l.username} • ${l.eventType}',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12.5,
-                  color: isProfileChange ? AppTheme.warningAmber : accent,
-                ),
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final cols = width >= 1220 ? 3 : (width >= 760 ? 2 : 1);
+        const spacing = 14.0;
+        final cardWidth = (width - spacing * (cols - 1)) / cols;
+
+        Widget wrapCards(List<AuthUser> items) => Wrap(
+              spacing: spacing,
+              runSpacing: spacing,
+              children: items
+                  .map(
+                    (u) => SizedBox(
+                      width: cardWidth,
+                      child: _buildUserCard(context, state, auth, u, border, accent),
+                    ),
+                  )
+                  .toList(),
+            );
+
+        if (!groupByRole) {
+          return SingleChildScrollView(child: wrapCards(list));
+        }
+
+        final sections = <Widget>[];
+        for (final role in UserRoles.all) {
+          final group = list.where((u) => u.normalizedRole == role).toList();
+          if (group.isEmpty) continue;
+          sections.add(
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 4,
+                    height: 16,
+                    decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(2)),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    UserRoles.label(role),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: accent),
+                  ),
+                  const SizedBox(width: 8),
+                  _pill('${group.length}', accent),
+                ],
               ),
-              if (l.details.isNotEmpty)
-                Text(l.details, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              Text(
-                '${l.platform.toUpperCase()} • ${l.deviceName} • ${_dtFmt.format(l.lastActiveAt)}',
-                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context, prefs)),
-              ),
-            ],
-          ),
-        );
+            ),
+          );
+          sections.add(wrapCards(group));
+          sections.add(const SizedBox(height: 18));
+        }
+        return SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: sections));
       },
     );
   }
@@ -254,120 +359,302 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
   ) {
     final isOwner = u.username.toUpperCase() == AuthProvider.defaultUsername;
     final hasUpdate = u.lastUpdateSummary != null && u.lastUpdateSummary!.isNotEmpty;
+    final textSec = AppTheme.textSecondary(context, state.prefs);
+    final statusColor = u.isActive ? AppTheme.successGreen : AppTheme.dangerRed;
+
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: AppTheme.cardBg(context, state.prefs),
-        border: Border.all(color: border),
-        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: u.isActive ? border : AppTheme.dangerRed.withValues(alpha: 0.45)),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Icon(
-                u.isActive ? Icons.verified_user_rounded : Icons.block_rounded,
-                color: u.isActive ? AppTheme.successGreen : AppTheme.dangerRed,
-                size: 19,
-              ),
-              Text('${u.displayName} (@${u.username})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-              _badge(UserRoles.label(u.role), accent),
-              if (u.canViewUsers) _badge('Can View Users', AppTheme.infoBlue),
-              if (!u.isActive) _badge('Disabled', AppTheme.dangerRed),
-              if (u.boundDeviceId != null) _badge('Device: ${u.deviceName ?? u.boundDeviceId}', AppTheme.warningAmber),
-            ],
-          ),
-          const SizedBox(height: 5),
-          Text(
-            '${u.isMobileKhataScoped ? 'Khatas: ${u.allowedKhatas.isEmpty ? "None" : u.allowedKhatas.join(", ")}  •  ' : ''}'
-            'Last Login: ${u.lastLogin != null ? _dtFmt.format(u.lastLogin!) : "Never"}'
-            '${u.lastActiveAt != null ? '  •  Active: ${_dtFmt.format(u.lastActiveAt!)}' : ''}',
-            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, state.prefs)),
-          ),
-          if (hasUpdate) ...[
-            const SizedBox(height: 5),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppTheme.warningAmber.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                'Last Update: ${u.lastUpdateSummary!}${u.updatedAt != null ? ' (${_dtFmt.format(u.updatedAt!)})' : ''}',
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-          if (!isOwner) ...[
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 6,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                TextButton.icon(
-                  onPressed: () async {
-                    final wasActive = u.isActive;
-                    await auth.toggleUserActive(u.id);
-                    if (context.mounted) {
-                      AppSnackBar.showInfo(
-                        context,
-                        message: '${u.username} ${wasActive ? 'disabled' : 'enabled'}. Backup to sync Mobile.',
-                      );
-                    }
-                  },
-                  icon: Icon(u.isActive ? Icons.block_rounded : Icons.check_circle_outline_rounded, size: 15),
-                  label: Text(u.isActive ? 'Disable' : 'Enable'),
+                // Avatar + Name + Status dot
+                Row(
+                  children: [
+                    Stack(
+                      children: [
+                        CircleAvatar(
+                          radius: 21,
+                          backgroundColor: accent.withValues(alpha: 0.16),
+                          child: Text(
+                            _initials(u),
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: accent),
+                          ),
+                        ),
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            width: 11,
+                            height: 11,
+                            decoration: BoxDecoration(
+                              color: statusColor,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: AppTheme.cardBg(context, state.prefs), width: 2),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            u.displayName,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            '@${u.username}',
+                            style: TextStyle(fontSize: 12, color: textSec),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _pill(u.isActive ? 'Active' : 'Disabled', statusColor),
+                  ],
                 ),
-                if (u.boundDeviceId != null)
-                  TextButton.icon(
-                    onPressed: () async {
-                      await auth.resetUserDeviceLock(u.id);
-                      if (context.mounted) {
-                        AppSnackBar.showInfo(context, message: 'Device lock reset for ${u.username}.');
-                      }
-                    },
-                    icon: const Icon(Icons.phonelink_erase_rounded, size: 15),
-                    label: const Text('Reset Device'),
+                const SizedBox(height: 10),
+                // Role & Permission Badges
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _pill(UserRoles.label(u.role), accent),
+                    if (isOwner) _pill('Master Account', AppTheme.infoBlue),
+                    if (u.canViewUsers) _pill('Can View Users', AppTheme.infoBlue),
+                    if (u.boundDeviceId != null) _pill('Locked: ${u.deviceName ?? "Device"}', AppTheme.warningAmber),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                // Structured Meta Rows
+                if (u.isMobileKhataScoped)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: _metaRow(
+                      Icons.layers_outlined,
+                      'Khatas: ${u.allowedKhatas.isEmpty ? "None" : u.allowedKhatas.join(", ")}',
+                      textSec,
+                    ),
                   ),
-                TextButton.icon(
-                  onPressed: () => _openUserDialog(context, state, auth, existing: u),
-                  icon: const Icon(Icons.edit_outlined, size: 15),
-                  label: const Text('Edit'),
+                _metaRow(
+                  Icons.login_rounded,
+                  'Last Login: ${u.lastLogin != null ? _dtFmt.format(u.lastLogin!) : "Never"}',
+                  textSec,
                 ),
-                TextButton.icon(
-                  onPressed: () async {
-                    final ok = await showConfirmDialog(
-                      context,
-                      title: 'Delete User?',
-                      message: 'Remove user "${u.username}"?',
-                      confirmLabel: 'Delete',
-                      confirmColor: AppTheme.dangerRed,
-                    );
-                    if (ok) await auth.deleteUser(u.id);
-                  },
-                  icon: const Icon(Icons.delete_outline, size: 15, color: AppTheme.dangerRed),
-                  label: const Text('Delete', style: TextStyle(color: AppTheme.dangerRed)),
+                const SizedBox(height: 3),
+                _metaRow(
+                  Icons.schedule_rounded,
+                  'Last Active: ${u.lastActiveAt != null ? _dtFmt.format(u.lastActiveAt!) : "—"}',
+                  textSec,
                 ),
+                if (hasUpdate) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.warningAmber.withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppTheme.warningAmber.withValues(alpha: 0.35)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.edit_note_rounded, size: 15, color: AppTheme.warningAmber),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${u.lastUpdateSummary!}${u.updatedAt != null ? '\n${_dtFmt.format(u.updatedAt!)}' : ''}',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
-          ],
+          ),
+          // Action Footer
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: border.withValues(alpha: 0.7))),
+            ),
+            child: Row(
+              children: [
+                if (isOwner)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text(
+                      'Protected Owner Account',
+                      style: TextStyle(fontSize: 11, color: textSec, fontStyle: FontStyle.italic),
+                    ),
+                  )
+                else ...[
+                  TextButton.icon(
+                    onPressed: () async {
+                      final wasActive = u.isActive;
+                      await auth.toggleUserActive(u.id);
+                      if (context.mounted) {
+                        AppSnackBar.showInfo(
+                          context,
+                          message: '${u.username} ${wasActive ? 'disabled' : 'enabled'}. Backup to sync Mobile.',
+                        );
+                      }
+                    },
+                    icon: Icon(u.isActive ? Icons.block_rounded : Icons.check_circle_outline_rounded, size: 15),
+                    label: Text(u.isActive ? 'Disable' : 'Enable', style: const TextStyle(fontSize: 12)),
+                  ),
+                  if (u.boundDeviceId != null)
+                    IconButton(
+                      tooltip: 'Reset Device Lock',
+                      onPressed: () async {
+                        await auth.resetUserDeviceLock(u.id);
+                        if (context.mounted) {
+                          AppSnackBar.showInfo(context, message: 'Device lock reset for ${u.username}.');
+                        }
+                      },
+                      icon: const Icon(Icons.phonelink_erase_rounded, size: 17, color: AppTheme.warningAmber),
+                    ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: 'Edit User',
+                    onPressed: () => _openUserDialog(context, state, auth, existing: u),
+                    icon: Icon(Icons.edit_outlined, size: 17, color: accent),
+                  ),
+                  IconButton(
+                    tooltip: 'Delete User',
+                    onPressed: () async {
+                      final ok = await showConfirmDialog(
+                        context,
+                        title: 'Delete User?',
+                        message: 'Remove user "${u.username}"?',
+                        confirmLabel: 'Delete',
+                        confirmColor: AppTheme.dangerRed,
+                      );
+                      if (ok) await auth.deleteUser(u.id);
+                    },
+                    icon: const Icon(Icons.delete_outline, size: 17, color: AppTheme.dangerRed),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _badge(String text, Color color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+  Widget _metaRow(IconData icon, String text, Color color) => Row(
+        children: [
+          Icon(icon, size: 13.5, color: color),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(text, style: TextStyle(fontSize: 11.5, color: color)),
+          ),
+        ],
+      );
+
+  Widget _pill(String text, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.14),
           borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
         ),
         child: Text(text, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color)),
       );
+
+  Widget _buildLogsTab(
+    BuildContext context,
+    DriveSyncManager sync,
+    List<UserActivityLog> logs,
+    Color border,
+    Color accent,
+  ) {
+    final prefs = context.read<ProductionState>().prefs;
+    final textSec = AppTheme.textSecondary(context, prefs);
+    if (logs.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.history_rounded, size: 42, color: textSec.withValues(alpha: 0.5)),
+            const SizedBox(height: 8),
+            Text(
+              sync.isConnected
+                  ? 'No activity logs yet. Click "Sync Updates" to load Mobile activity.'
+                  : 'Connect Google Drive in Settings → Google Drive Sync to view activity logs.',
+              style: TextStyle(fontSize: 12.5, color: textSec),
+            ),
+          ],
+        ),
+      );
+    }
+    return ListView.builder(
+      itemCount: logs.length,
+      itemBuilder: (_, i) {
+        final l = logs[i];
+        final isChange = l.eventType == ActivityEventTypes.profileUpdated ||
+            l.eventType == ActivityEventTypes.passwordChanged;
+        final color = isChange ? AppTheme.warningAmber : accent;
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppTheme.cardBg(context, prefs),
+            border: Border.all(color: isChange ? AppTheme.warningAmber.withValues(alpha: 0.5) : border),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(
+                  isChange ? Icons.edit_note_rounded : Icons.phone_android_rounded,
+                  size: 18,
+                  color: color,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${l.username} • ${l.eventType}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: color)),
+                    if (l.details.isNotEmpty)
+                      Text(l.details, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    Text(
+                      '${l.platform.toUpperCase()} • ${l.deviceName}',
+                      style: TextStyle(fontSize: 11, color: textSec),
+                    ),
+                  ],
+                ),
+              ),
+              Text(_dtFmt.format(l.lastActiveAt), style: TextStyle(fontSize: 11, color: textSec)),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   Future<void> _syncChanges(AuthProvider auth, DriveSyncManager sync) async {
     setState(() => _busy = true);
