@@ -15,6 +15,7 @@ class AppPreferences {
   final List<int> availableHeads;
   final List<String> designItems;
   final int lowStitchThreshold;
+  final int dailyStitchTarget;
   final String themeMode; // 'dark', 'light', 'midnight'
   final String accentColorHex;
   final double fontScale; // 0.85 .. 1.35
@@ -59,6 +60,7 @@ class AppPreferences {
     this.availableHeads = const [12, 18, 22, 23, 24, 26, 28, 30, 32, 38],
     this.designItems = const ['None', 'Sequins', 'Beads', 'Cording', 'Zari', 'Multi'],
     this.lowStitchThreshold = 300000,
+    this.dailyStitchTarget = 350000,
     this.themeMode = 'dark',
     this.accentColorHex = '#2563EB',
     this.fontScale = 1.0,
@@ -85,6 +87,7 @@ class AppPreferences {
     List<int>? availableHeads,
     List<String>? designItems,
     int? lowStitchThreshold,
+    int? dailyStitchTarget,
     String? themeMode,
     String? accentColorHex,
     double? fontScale,
@@ -108,6 +111,7 @@ class AppPreferences {
       availableHeads: availableHeads ?? this.availableHeads,
       designItems: designItems ?? this.designItems,
       lowStitchThreshold: lowStitchThreshold ?? this.lowStitchThreshold,
+      dailyStitchTarget: dailyStitchTarget ?? this.dailyStitchTarget,
       themeMode: themeMode ?? this.themeMode,
       accentColorHex: accentColorHex ?? this.accentColorHex,
       fontScale: fontScale ?? this.fontScale,
@@ -232,6 +236,7 @@ class AppPreferences {
       availableHeads: parseInts(map[SettingsCols.availableHeads], defaults.availableHeads),
       designItems: parseStrings(map[SettingsCols.designItems], defaults.designItems),
       lowStitchThreshold: toInt(map[SettingsCols.lowStitchThreshold], defaults.lowStitchThreshold),
+      dailyStitchTarget: toInt(map['daily_stitch_target'], defaults.dailyStitchTarget),
       themeMode: (map[SettingsCols.themeMode] ?? defaults.themeMode).toString(),
       accentColorHex: (map[SettingsCols.accentColorHex] ?? defaults.accentColorHex).toString(),
       fontScale: toDouble(map[SettingsCols.fontScale], defaults.fontScale).clamp(0.85, 1.35),

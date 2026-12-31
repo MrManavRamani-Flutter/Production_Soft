@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../core/cloud/drive_sync_manager.dart';
+import '../core/database/app_database.dart';
 import '../core/theme/app_theme.dart';
 import '../core/widgets/app_logo_badge.dart';
 import '../core/widgets/app_snack_bar.dart';
@@ -41,13 +42,31 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
   DateTime? _pickedDate;
   DateTime? _pickedMonth;
   String _khataFilter = 'All';
+  String? _mobileThemeOverride;
+  double? _mobileFontScaleOverride;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _startup());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadMobileAppearance();
+      _startup();
+    });
     _retryTimer = Timer.periodic(const Duration(seconds: 30), (_) => _retryIfPendingOrOffline());
+  }
+
+  Future<void> _loadMobileAppearance() async {
+    try {
+      final t = await AppDatabase.instance.getAuthValue('mobile_theme_override_v1');
+      final f = await AppDatabase.instance.getAuthValue('mobile_font_scale_v1');
+      if (!mounted) return;
+      setState(() {
+        _mobileThemeOverride = (t != null && t.trim().isNotEmpty) ? t.trim() : null;
+        final parsed = double.tryParse((f ?? '').trim());
+        _mobileFontScaleOverride = (parsed != null && (parsed - 1.0).abs() >= 0.03) ? parsed : null;
+      });
+    } catch (_) {}
   }
 
   @override
@@ -227,9 +246,14 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
     final state = context.watch<ProductionState>();
     final auth = context.watch<AuthProvider>();
     final sync = context.watch<DriveSyncManager>();
-    final prefs = state.prefs;
+    final prefs = state.prefs.copyWith(
+      themeMode: _mobileThemeOverride ?? state.prefs.themeMode,
+      fontScale: _mobileFontScaleOverride ?? state.prefs.fontScale,
+    );
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
+    final backupStale24h = sync.isConnected &&
+        (sync.lastSyncAt == null || DateTime.now().difference(sync.lastSyncAt!).inHours >= 24);
 
     if (_booting) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -319,11 +343,11 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
               ],
             ),
           )
-        : (sync.isOffline || sync.hasPendingUserBackup || _clearedNotice || sync.newBackupNotice != null)
+        : (sync.isOffline || sync.hasPendingUserBackup || _clearedNotice || sync.newBackupNotice != null || backupStale24h)
             ? Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: (sync.isOffline || sync.hasPendingUserBackup
+                  color: (sync.isOffline || sync.hasPendingUserBackup || backupStale24h
                           ? AppTheme.warningAmber
                           : sync.newBackupNotice != null
                               ? AppTheme.successGreen
@@ -331,7 +355,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                       .withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(prefs.borderRadius),
                   border: Border.all(
-                    color: sync.isOffline || sync.hasPendingUserBackup
+                    color: sync.isOffline || sync.hasPendingUserBackup || backupStale24h
                         ? AppTheme.warningAmber
                         : sync.newBackupNotice != null
                             ? AppTheme.successGreen
@@ -408,6 +432,22 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                           style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                         ),
                       ),
+                    if (backupStale24h)
+                      Padding(
+                        padding: EdgeInsets.only(top: (sync.isOffline || sync.hasPendingUserBackup || _clearedNotice) ? 4 : 0),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.schedule_rounded, size: 16, color: AppTheme.warningAmber),
+                            SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Desktop backup is older than 24h. Ask Desktop Admin to upload latest backup.',
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               )
@@ -458,7 +498,13 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
     ];
     final safeTab = tabs.isEmpty ? 0 : _tab.clamp(0, tabs.length - 1);
 
-    return Scaffold(
+    return Theme(
+      data: AppTheme.buildTheme(prefs),
+      child: MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(prefs.fontScale),
+        ),
+        child: Scaffold(
       appBar: AppBar(
         title: Row(
           children: [
@@ -494,6 +540,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                     });
                   }
                 },
+                onAppearanceChanged: _loadMobileAppearance,
               ),
             ),
             IconButton(
@@ -564,6 +611,8 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
               onDestinationSelected: (i) => setState(() => _tab = i),
               destinations: tabs.map((t) => t.nav).toList(),
             ),
+        ),
+      ),
     );
   }
 

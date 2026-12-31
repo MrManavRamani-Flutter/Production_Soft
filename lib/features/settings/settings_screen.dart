@@ -32,6 +32,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _hexCtrl;
   late TextEditingController _dividerCtrl;
   late TextEditingController _thresholdCtrl;
+  late TextEditingController _targetCtrl;
   late TextEditingController _rateCtrl;
   late TextEditingController _headsCtrl;
   final TextEditingController _newItemCtrl = TextEditingController();
@@ -59,6 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _hexCtrl = TextEditingController(text: p.accentColorHex);
     _dividerCtrl = TextEditingController(text: _formatDivider(p.stitchDivider));
     _thresholdCtrl = TextEditingController(text: '${p.lowStitchThreshold}');
+    _targetCtrl = TextEditingController(text: '${p.dailyStitchTarget}');
     _rateCtrl = TextEditingController(text: p.defaultRate.toString());
     _headsCtrl = TextEditingController(text: '${p.defaultHeads}');
   }
@@ -75,6 +77,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ed.controller == _hexCtrl ||
             ed.controller == _dividerCtrl ||
             ed.controller == _thresholdCtrl ||
+            ed.controller == _targetCtrl ||
             ed.controller == _rateCtrl ||
             ed.controller == _headsCtrl);
     if (editingCalc) return;
@@ -84,6 +87,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _hexCtrl.text = p.accentColorHex;
       _dividerCtrl.text = _formatDivider(p.stitchDivider);
       _thresholdCtrl.text = '${p.lowStitchThreshold}';
+      _targetCtrl.text = '${p.dailyStitchTarget}';
       _rateCtrl.text = p.defaultRate.toString();
       _headsCtrl.text = '${p.defaultHeads}';
     }
@@ -100,6 +104,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _hexCtrl.dispose();
     _dividerCtrl.dispose();
     _thresholdCtrl.dispose();
+    _targetCtrl.dispose();
     _rateCtrl.dispose();
     _headsCtrl.dispose();
     _newItemCtrl.dispose();
@@ -117,6 +122,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final prefs = state.prefs;
     final div = double.tryParse(_dividerCtrl.text.trim());
     final thr = int.tryParse(_thresholdCtrl.text.trim());
+    final tgt = int.tryParse(_targetCtrl.text.trim()) ?? prefs.dailyStitchTarget;
     final rate = double.tryParse(_rateCtrl.text.trim());
     final heads = int.tryParse(_headsCtrl.text.trim());
     final company = _companyCtrl.text.trim();
@@ -143,6 +149,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       companyName: company,
       stitchDivider: div,
       lowStitchThreshold: thr,
+      dailyStitchTarget: tgt > 0 ? tgt : prefs.dailyStitchTarget,
       defaultRate: rate,
       defaultHeads: heads,
     );
@@ -581,6 +588,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             child: AppTextField(
                               label: 'Low Stitch Alert (Red Highlight)',
                               controller: _thresholdCtrl,
+                              prefs: prefs,
+                              keyboardType: TextInputType.number,
+                              onChanged: (_) => _autoSaveCalculationFields(state),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: AppTextField(
+                              label: 'Shift Target Stitch',
+                              controller: _targetCtrl,
                               prefs: prefs,
                               keyboardType: TextInputType.number,
                               onChanged: (_) => _autoSaveCalculationFields(state),

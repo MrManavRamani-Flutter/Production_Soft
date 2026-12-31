@@ -61,6 +61,8 @@ class _MobileOverviewTabState extends State<MobileOverviewTab> {
     final runningMachines = (totalMachines - idleMachines).clamp(0, totalMachines);
     final activeShifts = s.entries.where((e) => !e.isBreakdown).length;
     final avgStitch = activeShifts == 0 ? 0 : (s.totalStitch / activeShifts).round();
+    final targetTotal = s.expectedSlots * prefs.dailyStitchTarget;
+    final targetPct = targetTotal <= 0 ? 0 : ((s.totalStitch / targetTotal) * 100).round();
 
     final trendEntries = s.dailyStitch.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
     final recentTrend = trendEntries.length > 7 ? trendEntries.sublist(trendEntries.length - 7) : trendEntries;
@@ -142,6 +144,17 @@ class _MobileOverviewTabState extends State<MobileOverviewTab> {
                   '${s.entries.length} of ${s.expectedSlots} shifts filled • Missing: ${s.missingSlots} • OFF: ${s.offCount} • Samples: ${s.sampleCount}',
                   style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                 ),
+                if (targetTotal > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Target: ${AppFormatters.formatInt(targetTotal)} stitch ($targetPct% achieved)',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: targetPct >= 85 ? AppTheme.successGreen : AppTheme.warningAmber,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 Container(
                   width: double.infinity,
@@ -250,6 +263,37 @@ class _MobileOverviewTabState extends State<MobileOverviewTab> {
                 ],
               );
             },
+          ),
+          const SizedBox(height: 12),
+          // Month-over-Month & Year-over-Year Comparison Card
+          Container(
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Month & Year Comparison', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 6,
+                  children: [
+                    Text(
+                      'Prev Month Total: ${AppFormatters.formatInt(s.prevMonthStitch)} stitch (${prefs.currencySymbol}${AppFormatters.formatAmount(s.prevMonthAmount)})',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      'Last Year (Same Period): ${AppFormatters.formatInt(s.prevYearStitch)} stitch (${prefs.currencySymbol}${AppFormatters.formatAmount(s.prevYearAmount)})',
+                      style: TextStyle(fontSize: 12, color: textSec, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           // Day vs Night Visual Comparison Card

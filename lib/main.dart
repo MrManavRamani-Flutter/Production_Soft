@@ -19,6 +19,7 @@ import 'features/pdf_export/pdf_export_screen.dart';
 import 'features/production/batch_matrix_screen.dart';
 import 'features/production/production_sheet_screen.dart';
 import 'features/rankings/rankings_screen.dart';
+import 'features/settings/cloud_sync_users_screen.dart';
 import 'features/settings/hotkey_settings_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/splash/splash_screen.dart';
@@ -380,20 +381,61 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           ),
           VerticalDivider(width: 1, color: AppTheme.border(context, prefs)),
           Expanded(
-            child: Stack(
-              fit: StackFit.expand,
+            child: Column(
               children: [
-                for (int i = 0; i < _pages.length; i++)
-                  if (!_visitedTabs.contains(i))
-                    const SizedBox.shrink()
-                  else
-                    TickerMode(
-                      enabled: _index == i,
-                      child: _FrozenOffstageTab(
-                        active: _index == i,
-                        child: RepaintBoundary(child: _pages[i]),
+                Builder(
+                  builder: (ctx) {
+                    DriveSyncManager? sync;
+                    try {
+                      sync = ctx.watch<DriveSyncManager>();
+                    } catch (_) {}
+                    final isStale24h = sync != null &&
+                        sync.isConnected &&
+                        (sync.lastSyncAt == null || DateTime.now().difference(sync.lastSyncAt!).inHours >= 24);
+                    if (!isStale24h) return const SizedBox.shrink();
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      color: AppTheme.warningAmber.withValues(alpha: 0.16),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.cloud_upload_outlined, size: 16, color: AppTheme.warningAmber),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Cloud Backup Overdue (>24h): Upload latest backup to Google Drive so Mobile stays up to date.',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const CloudSyncUsersScreen(initialTab: 0)),
+                            ),
+                            child: const Text('Backup Now'),
+                          ),
+                        ],
                       ),
-                    ),
+                    );
+                  },
+                ),
+                Expanded(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      for (int i = 0; i < _pages.length; i++)
+                        if (!_visitedTabs.contains(i))
+                          const SizedBox.shrink()
+                        else
+                          TickerMode(
+                            enabled: _index == i,
+                            child: _FrozenOffstageTab(
+                              active: _index == i,
+                              child: RepaintBoundary(child: _pages[i]),
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),

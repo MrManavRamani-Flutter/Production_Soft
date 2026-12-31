@@ -175,6 +175,10 @@ class MobileSnapshot {
   final int expectedSlots;
   final int prevStitch;
   final double prevAmount;
+  final int prevMonthStitch;
+  final double prevMonthAmount;
+  final int prevYearStitch;
+  final double prevYearAmount;
   final Map<DateTime, int> dailyStitch;
   final Map<DateTime, double> dailyAmount;
   final Map<DateTime, int> dailyActiveMachines;
@@ -198,6 +202,10 @@ class MobileSnapshot {
     required this.expectedSlots,
     required this.prevStitch,
     required this.prevAmount,
+    this.prevMonthStitch = 0,
+    this.prevMonthAmount = 0.0,
+    this.prevYearStitch = 0,
+    this.prevYearAmount = 0.0,
     required this.dailyStitch,
     this.dailyAmount = const {},
     this.dailyActiveMachines = const {},
@@ -238,7 +246,19 @@ class MobileSnapshot {
     final cur = <ProductionEntry>[];
     final prev = <ProductionEntry>[];
     final prevRange = range.previousPeriod();
+    final prevMonthStart = DateTime(range.start.year, range.start.month - 1, 1);
+    final prevMonthEnd = DateTime(range.start.year, range.start.month, 0);
+    final prevMonthRange = MobileDateRange(start: prevMonthStart, end: prevMonthEnd, label: 'Prev Month');
+    final prevYearRange = MobileDateRange(
+      start: DateTime(range.start.year - 1, range.start.month, range.start.day),
+      end: DateTime(range.end.year - 1, range.end.month, range.end.day),
+      label: 'Last Year',
+    );
     var sampleCount = 0;
+    var prevMonthStitch = 0;
+    var prevMonthAmount = 0.0;
+    var prevYearStitch = 0;
+    var prevYearAmount = 0.0;
 
     for (final e in allEntries) {
       if (!allowed(e.khataName)) continue;
@@ -248,8 +268,18 @@ class MobileSnapshot {
         } else {
           cur.add(e);
         }
-      } else if (!e.isSample && inRange(e.date, prevRange)) {
-        prev.add(e);
+      } else if (!e.isSample) {
+        if (inRange(e.date, prevRange)) {
+          prev.add(e);
+        }
+        if (inRange(e.date, prevMonthRange)) {
+          prevMonthStitch += e.totalStitch;
+          prevMonthAmount += e.finalAmount;
+        }
+        if (inRange(e.date, prevYearRange)) {
+          prevYearStitch += e.totalStitch;
+          prevYearAmount += e.finalAmount;
+        }
       }
     }
 
@@ -406,6 +436,10 @@ class MobileSnapshot {
       expectedSlots: expectedSlots,
       prevStitch: prevStitch,
       prevAmount: prevAmount,
+      prevMonthStitch: prevMonthStitch,
+      prevMonthAmount: prevMonthAmount,
+      prevYearStitch: prevYearStitch,
+      prevYearAmount: prevYearAmount,
       dailyStitch: dailyStitch,
       dailyAmount: dailyAmount,
       dailyActiveMachines: dailyActiveMachines,

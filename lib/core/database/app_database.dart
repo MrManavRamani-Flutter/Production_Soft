@@ -889,12 +889,18 @@ class AppDatabase {
       await db.insert(DbTables.settings, defaults.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
       return defaults;
     }
-    return AppPreferences.fromMap(rows.first);
+    final targetRaw = await getAuthValue('daily_stitch_target_v1');
+    final parsedTarget = int.tryParse((targetRaw ?? '').trim());
+    final base = AppPreferences.fromMap(rows.first);
+    return parsedTarget != null && parsedTarget > 0
+        ? base.copyWith(dailyStitchTarget: parsedTarget)
+        : base;
   }
 
   Future<void> savePreferences(AppPreferences prefs) async {
     final db = await database;
     await db.insert(DbTables.settings, prefs.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    await setAuthValue('daily_stitch_target_v1', '${prefs.dailyStitchTarget}');
   }
 
   // --- Auth Store ---

@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:provider/provider.dart';
 
 import '../core/cloud/drive_sync_manager.dart';
+import '../core/database/app_database.dart';
 import '../core/theme/app_theme.dart';
 import '../core/widgets/app_snack_bar.dart';
 import '../core/widgets/confirm_dialog.dart';
@@ -17,6 +18,7 @@ Future<void> showMobileProfileSheet(
   BuildContext context, {
   required VoidCallback onDataCleared,
   bool promptCompleteProfile = false,
+  VoidCallback? onAppearanceChanged,
 }) {
   return Navigator.of(context).push<void>(
     MaterialPageRoute(
@@ -26,6 +28,7 @@ Future<void> showMobileProfileSheet(
           child: MobileProfileSheet(
             onDataCleared: onDataCleared,
             promptCompleteProfile: promptCompleteProfile,
+            onAppearanceChanged: onAppearanceChanged,
           ),
         ),
       ),
@@ -36,16 +39,19 @@ Future<void> showMobileProfileSheet(
 /// Mobile self-service sheet:
 /// - Update own Display Name, Email ID & Phone Number (synced to Drive `pp_users.enc` only)
 /// - Change own Password (Old -> New -> Re-enter New, synced to Drive `pp_users.enc` only)
+/// - Phone-local Theme & Font Size switcher
 /// - Read-only Registered Users list visible ONLY when `user.canViewUsersList == true`
 /// - Clear Local App Data (Drive Safe: never modifies or deletes Google Drive data)
 class MobileProfileSheet extends StatefulWidget {
   final VoidCallback onDataCleared;
   final bool promptCompleteProfile;
+  final VoidCallback? onAppearanceChanged;
 
   const MobileProfileSheet({
     super.key,
     required this.onDataCleared,
     this.promptCompleteProfile = false,
+    this.onAppearanceChanged,
   });
 
   @override
@@ -65,6 +71,8 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
   bool _obscureConfirm = true;
   String? _statusMsg;
   bool _statusIsError = false;
+  String _mobileTheme = '';
+  double _mobileFontScale = 1.0;
 
   @override
   void initState() {
@@ -73,6 +81,31 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
     _nameCtrl.text = user?.displayName ?? '';
     _emailCtrl.text = user?.email ?? '';
     _phoneCtrl.text = user?.phone ?? '';
+    _loadAppearance();
+  }
+
+  Future<void> _loadAppearance() async {
+    try {
+      final t = await AppDatabase.instance.getAuthValue('mobile_theme_override_v1');
+      final f = await AppDatabase.instance.getAuthValue('mobile_font_scale_v1');
+      if (!mounted) return;
+      setState(() {
+        _mobileTheme = (t ?? '').trim();
+        _mobileFontScale = double.tryParse((f ?? '').trim()) ?? 1.0;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _setTheme(String mode) async {
+    await AppDatabase.instance.setAuthValue('mobile_theme_override_v1', mode);
+    if (mounted) setState(() => _mobileTheme = mode);
+    widget.onAppearanceChanged?.call();
+  }
+
+  Future<void> _setFontScale(double scale) async {
+    await AppDatabase.instance.setAuthValue('mobile_font_scale_v1', scale.toStringAsFixed(2));
+    if (mounted) setState(() => _mobileFontScale = scale);
+    widget.onAppearanceChanged?.call();
   }
 
   @override
@@ -536,6 +569,56 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
                 ),
               ),
             ],
+            const SizedBox(height: 12),
+            _sectionCard(
+              border,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Phone Appearance (This Device Only)',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Default', style: TextStyle(fontSize: 11.5)),
+                        selected: _mobileTheme.isEmpty,
+                        onSelected: (_) => _setTheme(''),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Dark', style: TextStyle(fontSize: 11.5)),
+                        selected: _mobileTheme == 'dark',
+                        onSelected: (_) => _setTheme('dark'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Light', style: TextStyle(fontSize: 11.5)),
+                        selected: _mobileTheme == 'light',
+                        onSelected: (_) => _setTheme('light'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text('Font:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      for (final opt in const [(0.9, 'Small'), (1.0, 'Normal'), (1.1, 'Large'), (1.2, 'XL')])
+                        ChoiceChip(
+                          label: Text(opt.$2, style: const TextStyle(fontSize: 11.5)),
+                          selected: (_mobileFontScale - opt.$1).abs() < 0.03,
+                          onSelected: (_) => _setFontScale(opt.$1),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 12),
             _sectionCard(
               AppTheme.dangerRed.withValues(alpha: 0.5),

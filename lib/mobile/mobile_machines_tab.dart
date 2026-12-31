@@ -184,6 +184,8 @@ class _MobileMachinesTabState extends State<MobileMachinesTab> {
     final ops = r.entries.map((e) => e.operatorName.trim()).where((o) => o.isNotEmpty).toSet().join(', ');
     final designs = r.entries.map((e) => e.designNo.trim()).where((d) => d.isNotEmpty).toSet().join(', ');
     final ratio = (r.totalStitch / maxStitch).clamp(0.0, 1.0);
+    final mTarget = widget.snapshot.range.dayCount * 2 * widget.prefs.dailyStitchTarget;
+    final mTargetPct = mTarget <= 0 ? 0 : ((r.totalStitch / mTarget) * 100).round();
 
     return InkWell(
       onTap: () => _openDetail(context, r),
@@ -237,6 +239,8 @@ class _MobileMachinesTabState extends State<MobileMachinesTab> {
                 Text('Stitch: ${AppFormatters.formatInt(r.totalStitch)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 Text('${widget.prefs.currencySymbol}${AppFormatters.formatAmount(r.totalAmount)}', style: const TextStyle(fontSize: 12, color: AppTheme.successGreen, fontWeight: FontWeight.bold)),
                 Text('Day: ${r.dayCount} • Night: ${r.nightCount}', style: const TextStyle(fontSize: 11.5)),
+                if (mTarget > 0)
+                  Text('Target: $mTargetPct%', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: mTargetPct >= 85 ? AppTheme.successGreen : AppTheme.warningAmber)),
               ],
             ),
             if (ops.isNotEmpty || designs.isNotEmpty) ...[
