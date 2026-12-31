@@ -66,6 +66,7 @@ class DriveSyncManager extends ChangeNotifier {
   int _pendingLogsCount = 0;
   String? _lastError;
   String? _progressLabel;
+  double _progress = 0.0;
   DateTime? _lastSyncAt;
   String? _lastBackupBy;
   DateTime? _cooldownUntil;
@@ -83,7 +84,14 @@ class DriveSyncManager extends ChangeNotifier {
   int get pendingLogsCount => _pendingLogsCount;
   String? get lastError => _lastError;
   String? get progressLabel => _progressLabel;
+  double get progress => _progress;
   DateTime? get lastSyncAt => _lastSyncAt;
+
+  void _setProgress(double value, String label) {
+    _progress = value.clamp(0.0, 1.0);
+    _progressLabel = label;
+    notifyListeners();
+  }
   String? get lastBackupBy => _lastBackupBy;
   DriveSyncMeta? get remoteMeta => _remoteMeta;
   DriveSyncMeta? get newBackupNotice => _newBackupNotice;
@@ -259,18 +267,18 @@ class DriveSyncManager extends ChangeNotifier {
     if (_syncing) return;
     _syncing = true;
     _lastError = null;
-    _progressLabel = 'Connecting Drive...';
-    notifyListeners();
+    _setProgress(0.05, 'Calculating backup steps...');
     try {
+      final totalItems = state.entries.length + state.machines.length + state.khatas.length;
       final client = await authService.getClient();
       if (client == null) throw StateError('Google Drive is not connected.');
       final driveSvc = GoogleDriveService(client);
+      _setProgress(0.15, 'Preparing Drive folders ($totalItems records)...');
       final folders = await driveSvc.ensureCoreFolders().timeout(const Duration(seconds: 25));
       final passphrase = await authService.getSyncPassphrase();
 
       if (mergeRemoteFirst) {
-        _progressLabel = 'Checking remote backup...';
-        notifyListeners();
+        _setProgress(0.25, 'Checking remote backup...');
         final remoteEnc = await driveSvc
             .downloadText(
               folderId: folders.liveSyncId,
@@ -285,6 +293,7 @@ class DriveSyncManager extends ChangeNotifier {
 
       // Preserve any newer self-service Mobile profile/password updates before overwriting pp_users.enc
       try {
+        _setProgress(0.35, 'Syncing user updates...');
         final remoteUsersEnc = await driveSvc
             .downloadText(
               folderId: folders.liveSyncId,
@@ -306,8 +315,7 @@ class DriveSyncManager extends ChangeNotifier {
         debugPrint('DriveSyncManager remote users merge skipped: $e');
       }
 
-      _progressLabel = 'Encrypting backup...';
-      notifyListeners();
+      _setProgress(0.45, 'Encrypting backup & users...');
       final backupJson = await state.backupService.exportBackupJson();
       final encBackup = CryptoBackupService.encrypt(backupJson, passphrase: passphrase);
       final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
@@ -326,8 +334,7 @@ class DriveSyncManager extends ChangeNotifier {
         sourcePlatform: Platform.operatingSystem,
       );
 
-      _progressLabel = 'Uploading LiveSync...';
-      notifyListeners();
+      _setProgress(0.65, 'Uploading LiveSync files...');
       await Future.wait([
         driveSvc.upsertBytes(
           folderId: folders.liveSyncId,
@@ -348,8 +355,7 @@ class DriveSyncManager extends ChangeNotifier {
       ]).timeout(const Duration(seconds: 40));
 
       if (includeArchives) {
-        _progressLabel = 'Uploading archives...';
-        notifyListeners();
+        _setProgress(0.82, 'Preparing archive folders...');
         final year = DateFormat('yyyy').format(now);
         final month = DateFormat('MM').format(now);
         final day = DateFormat('yyyy-MM-dd').format(now);
@@ -363,6 +369,7 @@ class DriveSyncManager extends ChangeNotifier {
           driveSvc.ensureFolderPath([GoogleDriveConfig.rootFolderName, GoogleDriveConfig.yearlyFolder]),
         ]).timeout(const Duration(seconds: 30));
 
+        _setProgress(0.92, 'Uploading Daily / Weekly / Monthly / Yearly archives...');
         await Future.wait([
           driveSvc.upsertBytes(folderId: folderIds[0], fileName: 'pp_daily_$day.enc', bytes: encBytes),
           driveSvc.upsertBytes(folderId: folderIds[1], fileName: 'pp_week_${year}_W$week.enc', bytes: encBytes),
@@ -371,6 +378,7 @@ class DriveSyncManager extends ChangeNotifier {
         ]).timeout(const Duration(seconds: 40));
       }
 
+      _setProgress(1.0, 'Backup complete!');
       _remoteMeta = meta;
       _lastSyncAt = now;
       _lastBackupBy = byUser;
@@ -382,6 +390,7 @@ class DriveSyncManager extends ChangeNotifier {
     } finally {
       _syncing = false;
       _progressLabel = null;
+      _progress = 0.0;
       notifyListeners();
     }
   }

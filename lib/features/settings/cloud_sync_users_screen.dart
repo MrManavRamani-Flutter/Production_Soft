@@ -337,8 +337,35 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                   foregroundColor: AppTheme.contrastText(accent),
                 ),
                 icon: const Icon(Icons.sync_rounded, size: 18),
-                label: Text(_busy ? (sync.progressLabel ?? 'Working...') : 'Backup & Restore'),
+                label: Text(_busy ? '${(sync.progress * 100).round()}% • ${sync.progressLabel ?? 'Working...'}' : 'Backup & Restore'),
               ),
+              if (_busy || sync.isSyncing) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: LinearProgressIndicator(
+                          value: sync.progress > 0 ? sync.progress : null,
+                          minHeight: 8,
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      '${(sync.progress * 100).round()}%',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: accent),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  sync.progressLabel ?? 'Preparing...',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary(context, prefs)),
+                ),
+              ],
             ],
           ),
         ),
