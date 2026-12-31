@@ -32,6 +32,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
   int _tab = 0;
   bool _booting = true;
   bool _needsLogin = false;
+  bool _clearedNotice = false;
   MobileDatePreset _preset = MobileDatePreset.today;
   DateTime? _pickedDate;
   DateTime? _pickedMonth;
@@ -51,7 +52,11 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
 
     final connected = await sync.init();
     if (connected) {
-      await sync.pullLatestFromDrive(state: state, auth: auth, onlyIfNewer: false);
+      await sync.pullLatestFromDrive(
+        state: state,
+        auth: auth,
+        onlyIfNewer: state.entries.isNotEmpty,
+      );
       if (mounted) {
         setState(() {
           _needsLogin = true;
@@ -74,9 +79,12 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
     final sync = context.read<DriveSyncManager>();
     try {
       await sync.connectGoogleDrive();
-      await sync.pullLatestFromDrive(state: state, auth: auth);
+      await sync.pullLatestFromDrive(state: state, auth: auth, onlyIfNewer: false);
       if (mounted) {
-        setState(() => _needsLogin = true);
+        setState(() {
+          _clearedNotice = false;
+          _needsLogin = true;
+        });
       }
     } catch (e) {
       if (mounted) AppSnackBar.showError(context, message: 'Drive connect failed: $e');
@@ -91,7 +99,10 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
       if (mounted) AppSnackBar.showWarning(context, message: 'Connect Google Drive first to sync.');
       return;
     }
-    await sync.pullLatestFromDrive(state: state, auth: auth);
+    final restored = await sync.pullLatestFromDrive(state: state, auth: auth);
+    if (restored && mounted && _clearedNotice) {
+      setState(() => _clearedNotice = false);
+    }
     final user = auth.currentUser;
     if (user != null) {
       final devId = await const FlutterSecureStorage().read(key: 'pp_mobile_device_id_v1') ?? 'mobile';
@@ -189,7 +200,12 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Connect Google Drive to Sync Latest Backup', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                Text(
+                  _clearedNotice
+                      ? 'Local data cleared — Connect Google Drive to restore (Drive is untouched).'
+                      : 'Connect Google Drive to Sync Latest Backup',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
                 const SizedBox(height: 6),
                 ElevatedButton.icon(
                   onPressed: sync.isSyncing ? null : _connectDrive,
@@ -199,7 +215,20 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
               ],
             ),
           )
-        : null;
+        : _clearedNotice
+            ? Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.infoBlue.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(prefs.borderRadius),
+                  border: Border.all(color: AppTheme.infoBlue),
+                ),
+                child: const Text(
+                  'Local data cleared — Pull down to refresh and restore from Google Drive.',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+                ),
+              )
+            : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -219,7 +248,12 @@ class _MobileHomeShellState extends State<MobileHomeShell> {
               onPressed: () => showMobileProfileSheet(
                 context,
                 onDataCleared: () {
-                  if (mounted) setState(() => _needsLogin = sync.isConnected);
+                  if (mounted) {
+                    setState(() {
+                      _clearedNotice = true;
+                      _needsLogin = sync.isConnected;
+                    });
+                  }
                 },
               ),
             ),

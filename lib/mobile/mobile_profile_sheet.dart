@@ -73,15 +73,18 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
     });
     try {
       await auth.updateOwnProfile(displayName: _nameCtrl.text);
+      var synced = false;
       if (sync.isConnected) {
-        await sync.uploadUsersOnly(auth);
+        synced = await sync.uploadUsersOnly(auth);
       }
       if (!mounted) return;
       setState(() {
-        _statusIsError = false;
-        _statusMsg = sync.isConnected
+        _statusIsError = !synced && sync.isConnected;
+        _statusMsg = synced
             ? 'Profile name saved and synced to Google Drive.'
-            : 'Profile name saved locally.';
+            : sync.isConnected
+                ? 'Profile name saved locally, but Drive sync is unavailable right now.'
+                : 'Profile name saved locally.';
       });
     } catch (e) {
       if (!mounted) return;
@@ -107,18 +110,21 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
         newPassword: _newPassCtrl.text,
         confirmPassword: _confirmPassCtrl.text,
       );
+      var synced = false;
       if (sync.isConnected) {
-        await sync.uploadUsersOnly(auth);
+        synced = await sync.uploadUsersOnly(auth);
       }
       _oldPassCtrl.clear();
       _newPassCtrl.clear();
       _confirmPassCtrl.clear();
       if (!mounted) return;
       setState(() {
-        _statusIsError = false;
-        _statusMsg = sync.isConnected
+        _statusIsError = !synced && sync.isConnected;
+        _statusMsg = synced
             ? 'Password updated and backed up to Google Drive.'
-            : 'Password updated locally.';
+            : sync.isConnected
+                ? 'Password updated locally, but Drive sync is unavailable right now.'
+                : 'Password updated locally.';
       });
     } catch (e) {
       if (!mounted) return;

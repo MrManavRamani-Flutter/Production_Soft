@@ -247,6 +247,7 @@ class AuthProvider extends ChangeNotifier {
     final next = updated.copyWith(
       username: cleanUser,
       role: UserRoles.normalize(updated.role),
+      updatedAt: DateTime.now(),
       password: (newPlainPassword != null && newPlainPassword.trim().length >= 4)
           ? PasswordHasher.hash(newPlainPassword.trim())
           : _users[idx].password,
@@ -320,6 +321,57 @@ class AuthProvider extends ChangeNotifier {
     _users = _users.where((u) => u.id != userId).toList();
     if (_currentUser?.id == userId) {
       await logout();
+    }
+    await _saveUsers();
+    notifyListeners();
+  }
+
+  /// Merges remote self-service profile/password updates from Drive into Desktop's
+  /// registry without letting Mobile override admin-controlled roles or active flags.
+  Future<void> mergeRemoteUsersForDesktop(List<AuthUser> remoteUsers) async {
+    if (remoteUsers.isEmpty) return;
+    var changed = false;
+    final updated = List<AuthUser>.from(_users);
+    for (final r in remoteUsers) {
+      final clean = r.username.trim().toUpperCase();
+      final idx = updated.indexWhere((u) => u.username.trim().toUpperCase() == clean);
+      if (idx == -1) continue;
+      final local = updated[idx];
+      final remoteNewer = r.updatedAt != null &&
+          (local.updatedAt == null || r.updatedAt!.isAfter(local.updatedAt!));
+      final nextActive = (local.lastActiveAt == null ||
+              (r.lastActiveAt != null && r.lastActiveAt!.isAfter(local.lastActiveAt!)))
+          ? (r.lastActiveAt ?? local.lastActiveAt)
+          : local.lastActiveAt;
+      final nextBound = (local.boundDeviceId == null || local.boundDeviceId!.isEmpty)
+          ? r.boundDeviceId
+          : local.boundDeviceId;
+      final nextDevName = (local.deviceName == null || local.deviceName!.isEmpty)
+          ? r.deviceName
+          : local.deviceName;
+      if (remoteNewer ||
+          nextActive != local.lastActiveAt ||
+          nextBound != local.boundDeviceId ||
+          nextDevName != local.deviceName) {
+        updated[idx] = local.copyWith(
+          displayName: remoteNewer ? r.displayName : local.displayName,
+          password: remoteNewer && PasswordHasher.isHashed(r.password) ? r.password : local.password,
+          updatedAt: remoteNewer ? r.updatedAt : local.updatedAt,
+          lastActiveAt: nextActive,
+          boundDeviceId: nextBound,
+          deviceName: nextDevName,
+        );
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    _users = updated;
+    if (_currentUser != null) {
+      final match = _users.where((u) => u.id == _currentUser!.id).firstOrNull;
+      if (match != null) {
+        _currentUser = match;
+        await _db.setAuthValue(_keySession, jsonEncode(match.toJson()));
+      }
     }
     await _saveUsers();
     notifyListeners();

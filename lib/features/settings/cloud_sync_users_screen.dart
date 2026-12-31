@@ -27,6 +27,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
   bool _mergeBeforeUpload = false;
   bool _includeArchives = true;
   bool _busy = false;
+  bool _usingCustomPassphrase = true;
   final DateFormat _dtFmt = DateFormat('dd-MM-yyyy hh:mm a');
 
   @override
@@ -36,6 +37,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
       if (!mounted) return;
       final sync = context.read<DriveSyncManager>();
       _passphraseCtrl.text = await sync.authService.getSyncPassphrase();
+      _usingCustomPassphrase = await sync.authService.isUsingCustomPassphrase();
       if (mounted) setState(() {});
     });
   }
@@ -194,12 +196,29 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
                         return;
                       }
                       await sync.authService.setSyncPassphrase(key);
+                      _usingCustomPassphrase = await sync.authService.isUsingCustomPassphrase();
+                      if (mounted) setState(() {});
                       if (context.mounted) AppSnackBar.showSuccess(context, message: 'Encryption passphrase saved securely.');
                     },
                     child: const Text('Save Key'),
                   ),
                 ],
               ),
+              if (!_usingCustomPassphrase) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warningAmber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'Security tip: Currently using the default sync passphrase. Set a custom key (min 6 chars) for stronger backup protection.',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               CheckboxListTile(
                 dense: true,

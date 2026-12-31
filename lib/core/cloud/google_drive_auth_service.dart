@@ -26,9 +26,11 @@ class _BearerAuthClient extends http.BaseClient {
 /// - Desktop (Windows/macOS): loopback OAuth via `googleapis_auth` + `url_launcher`, persisted in `FlutterSecureStorage`.
 /// - Mobile (Android/iOS): `google_sign_in` with `drive.file` scope.
 class GoogleDriveAuthService {
+  static const String defaultPassphrase = 'PRODUCTION_PULSE_SYNC_KEY_V1';
   static const String _keyDesktopCreds = 'pp_gdrive_desktop_creds_v1';
   static const String _keyConnectedEmail = 'pp_gdrive_connected_email_v1';
   static const String _keySyncPassphrase = 'pp_gdrive_sync_passphrase_v1';
+  static const String _keyLastMetaUpdatedAt = 'pp_gdrive_last_meta_v1';
 
   final FlutterSecureStorage _storage;
   final GoogleSignIn _googleSignIn;
@@ -44,7 +46,7 @@ class GoogleDriveAuthService {
   String? get connectedEmail => _connectedEmail;
   bool get isConnected => _activeClient != null;
 
-  Future<String> getSyncPassphrase({String fallback = 'PRODUCTION_PULSE_SYNC_KEY_V1'}) async {
+  Future<String> getSyncPassphrase({String fallback = defaultPassphrase}) async {
     try {
       final stored = await _storage.read(key: _keySyncPassphrase);
       if (stored != null && stored.trim().isNotEmpty) return stored.trim();
@@ -52,6 +54,32 @@ class GoogleDriveAuthService {
       debugPrint('SecureStorage passphrase read error: $e');
     }
     return fallback;
+  }
+
+  Future<bool> isUsingCustomPassphrase() async {
+    try {
+      final stored = await _storage.read(key: _keySyncPassphrase);
+      return stored != null && stored.trim().isNotEmpty && stored.trim() != defaultPassphrase;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> getLastRestoredMetaUpdatedAt() async {
+    try {
+      final v = await _storage.read(key: _keyLastMetaUpdatedAt);
+      return (v != null && v.trim().isNotEmpty) ? v.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setLastRestoredMetaUpdatedAt(String updatedAt) async {
+    try {
+      await _storage.write(key: _keyLastMetaUpdatedAt, value: updatedAt.trim());
+    } catch (e) {
+      debugPrint('SecureStorage meta write error: $e');
+    }
   }
 
   Future<void> setSyncPassphrase(String passphrase) async {
@@ -137,6 +165,21 @@ class GoogleDriveAuthService {
   }
 
   Future<http.Client?> getClient() async {
+    if (isMobilePlatform) {
+      try {
+        final account = _googleSignIn.currentUser ?? await _googleSignIn.signInSilently();
+        if (account != null) {
+          final headers = await account.authHeaders;
+          _connectedEmail = account.email;
+          _activeClient?.close();
+          _activeClient = _BearerAuthClient(http.Client(), headers);
+          return _activeClient;
+        }
+      } catch (e) {
+        debugPrint('GoogleDriveAuthService mobile token refresh error: $e');
+      }
+      return null;
+    }
     if (_activeClient != null) return _activeClient;
     final ok = await restoreSession();
     return ok ? _activeClient : null;

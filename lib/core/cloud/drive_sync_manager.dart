@@ -128,6 +128,27 @@ class DriveSyncManager extends ChangeNotifier {
         }
       }
 
+      // Preserve any newer self-service Mobile profile/password updates before overwriting pp_users.enc
+      try {
+        final remoteUsersEnc = await driveSvc.downloadText(
+          folderId: folders.liveSyncId,
+          fileName: GoogleDriveConfig.usersFile,
+        );
+        if (remoteUsersEnc != null && remoteUsersEnc.trim().isNotEmpty) {
+          final remoteUsersJson = CryptoBackupService.decrypt(remoteUsersEnc, passphrase: passphrase);
+          final decoded = jsonDecode(remoteUsersJson);
+          if (decoded is List) {
+            final remoteUsers = decoded
+                .whereType<Map>()
+                .map((m) => AuthUser.fromJson(Map<String, dynamic>.from(m)))
+                .toList();
+            await auth.mergeRemoteUsersForDesktop(remoteUsers);
+          }
+        }
+      } catch (e) {
+        debugPrint('DriveSyncManager remote users merge skipped: $e');
+      }
+
       final backupJson = await state.backupService.exportBackupJson();
       final encBackup = CryptoBackupService.encrypt(backupJson, passphrase: passphrase);
       final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
@@ -211,9 +232,11 @@ class DriveSyncManager extends ChangeNotifier {
         folderId: folders.liveSyncId,
         fileName: GoogleDriveConfig.metaFile,
       );
+      final persistedMetaAt = await authService.getLastRestoredMetaUpdatedAt();
       if (metaText != null && metaText.trim().isNotEmpty) {
         final nextMeta = DriveSyncMeta.fromJson(jsonDecode(metaText) as Map<String, dynamic>);
-        if (onlyIfNewer && _remoteMeta != null && nextMeta.updatedAt == _remoteMeta!.updatedAt) {
+        final knownAt = _remoteMeta?.updatedAt ?? persistedMetaAt;
+        if (onlyIfNewer && knownAt != null && nextMeta.updatedAt == knownAt) {
           return false;
         }
         _remoteMeta = nextMeta;
@@ -242,6 +265,9 @@ class DriveSyncManager extends ChangeNotifier {
       if (encBackup == null || encBackup.trim().isEmpty) return false;
       final backupJson = CryptoBackupService.decrypt(encBackup, passphrase: passphrase);
       await state.restoreBackupJson(backupJson, merge: false, allowWhenReadOnly: true);
+      if (_remoteMeta != null && _remoteMeta!.updatedAt.isNotEmpty) {
+        await authService.setLastRestoredMetaUpdatedAt(_remoteMeta!.updatedAt);
+      }
       _lastSyncAt = DateTime.now();
       return true;
     } catch (e) {
@@ -256,19 +282,32 @@ class DriveSyncManager extends ChangeNotifier {
 
   /// Uploads ONLY the encrypted user registry (`LiveSync/pp_users.enc`) without touching
   /// production backup data. Used after self-service profile/password updates on Mobile.
-  Future<void> uploadUsersOnly(AuthProvider auth) async {
-    final client = await authService.getClient();
-    if (client == null) return;
-    final driveSvc = GoogleDriveService(client);
-    final folders = await driveSvc.ensureCoreFolders();
-    final passphrase = await authService.getSyncPassphrase();
-    final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
-    final encUsers = CryptoBackupService.encrypt(usersJson, passphrase: passphrase);
-    await driveSvc.upsertBytes(
-      folderId: folders.liveSyncId,
-      fileName: GoogleDriveConfig.usersFile,
-      bytes: utf8.encode(encUsers),
-    );
+  /// Returns `true` when uploaded, `false` if Drive client is unavailable.
+  Future<bool> uploadUsersOnly(AuthProvider auth) async {
+    try {
+      final client = await authService.getClient();
+      if (client == null) {
+        _lastError = 'Google Drive session unavailable.';
+        notifyListeners();
+        return false;
+      }
+      final driveSvc = GoogleDriveService(client);
+      final folders = await driveSvc.ensureCoreFolders();
+      final passphrase = await authService.getSyncPassphrase();
+      final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
+      final encUsers = CryptoBackupService.encrypt(usersJson, passphrase: passphrase);
+      await driveSvc.upsertBytes(
+        folderId: folders.liveSyncId,
+        fileName: GoogleDriveConfig.usersFile,
+        bytes: utf8.encode(encUsers),
+      );
+      _lastError = null;
+      return true;
+    } catch (e) {
+      _lastError = e.toString();
+      notifyListeners();
+      rethrow;
+    }
   }
 
   /// Mobile writes lightweight login/active-time metadata JSON to `ActivityLogs/`.

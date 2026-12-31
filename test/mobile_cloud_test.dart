@@ -253,6 +253,18 @@ void main() {
     expect(await auth.login('MGR', 'OLD1234', rememberMe: false), isFalse);
     expect(await auth.login('MGR', 'NEW1234', rememberMe: false), isTrue);
 
+    // mergeRemoteUsersForDesktop preserves newer Mobile displayName/password while keeping admin role/active flags
+    final mgrNow = auth.users.firstWhere((u) => u.username == 'MGR');
+    final remoteUpdated = mgrNow.copyWith(
+      displayName: 'Manager From Phone',
+      role: UserRoles.ownerAdmin, // must NOT escalate privilege on Desktop
+      updatedAt: DateTime.now().add(const Duration(minutes: 5)),
+    );
+    await auth.mergeRemoteUsersForDesktop([remoteUpdated]);
+    final merged = auth.users.firstWhere((u) => u.username == 'MGR');
+    expect(merged.displayName, 'Manager From Phone');
+    expect(merged.normalizedRole, UserRoles.mobileViewer);
+
     // Clear local data works even in read-only mode
     await state.saveEntry(ProductionEntry(
       date: DateTime(2026, 12, 31),
