@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:isolate';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../models/app_preferences.dart';
@@ -40,6 +40,9 @@ class BackupPreview {
   });
 }
 
+String _encodePrettyJson(Map<String, dynamic> payload) =>
+    const JsonEncoder.withIndent('  ').convert(payload);
+
 /// Handles JSON export, legacy .json/.db conversion, integrity verification,
 /// Smart Merge, and Full Overwrite restores using typed [DbSchema] keys.
 class BackupRestoreService {
@@ -72,7 +75,7 @@ class BackupRestoreService {
           .map((e) => Map<String, dynamic>.from(e))
           .toList(),
     };
-    return Isolate.run(() => const JsonEncoder.withIndent('  ').convert(payload));
+    return compute(_encodePrettyJson, payload);
   }
 
   /// Reads an old or current SQLite `.db` file read-only and converts it to backup JSON.
@@ -116,7 +119,7 @@ class BackupRestoreService {
         BackupKeys.production: production,
         if (settingsRows.isNotEmpty) BackupKeys.settings: settingsRows.first,
       };
-      return await Isolate.run(() => const JsonEncoder.withIndent('  ').convert(payload));
+      return await compute(_encodePrettyJson, payload);
     } finally {
       await db.close();
     }
@@ -219,7 +222,7 @@ class BackupRestoreService {
   BackupPreview verifyIntegrity(String jsonString) => _verifyIntegritySync(jsonString);
 
   Future<BackupPreview> verifyIntegrityAsync(String jsonString) =>
-      Isolate.run(() => _verifyIntegritySync(jsonString));
+      compute(_verifyIntegritySync, jsonString);
 
   int _toInt(dynamic raw, int fallback) {
     if (raw == null) return fallback;
@@ -236,7 +239,7 @@ class BackupRestoreService {
   }
 
   Future<void> restoreFromJson(String jsonString, {bool merge = false}) async {
-    final data = await Isolate.run(() => _unwrapRoot(jsonString));
+    final data = await compute(_unwrapRoot, jsonString);
     if (data == null) {
       throw const FormatException('Invalid backup JSON root.');
     }

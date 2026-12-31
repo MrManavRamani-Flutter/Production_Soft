@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
@@ -13,6 +12,14 @@ import 'crypto_backup_service.dart';
 import 'google_drive_auth_service.dart';
 import 'google_drive_config.dart';
 import 'google_drive_service.dart';
+
+String _decryptPayloadIsolate(({String enc, String passphrase}) job) =>
+    CryptoBackupService.decrypt(job.enc, passphrase: job.passphrase);
+
+(String, String) _encryptPairIsolate(({String backupJson, String usersJson, String passphrase}) job) => (
+      CryptoBackupService.encrypt(job.backupJson, passphrase: job.passphrase),
+      CryptoBackupService.encrypt(job.usersJson, passphrase: job.passphrase),
+    );
 
 /// Metadata stored in `LiveSync/pp_meta.json`.
 class DriveSyncMeta {
@@ -320,8 +327,9 @@ class DriveSyncManager extends ChangeNotifier {
             )
             .timeout(const Duration(seconds: 75));
         if (remoteEnc != null && remoteEnc.trim().isNotEmpty) {
-          final remoteJson = await Isolate.run(
-            () => CryptoBackupService.decrypt(remoteEnc, passphrase: passphrase),
+          final remoteJson = await compute(
+            _decryptPayloadIsolate,
+            (enc: remoteEnc, passphrase: passphrase),
           );
           await state.restoreBackupJson(remoteJson, merge: true);
         }
@@ -337,8 +345,9 @@ class DriveSyncManager extends ChangeNotifier {
             )
             .timeout(const Duration(seconds: 60));
         if (remoteUsersEnc != null && remoteUsersEnc.trim().isNotEmpty) {
-          final remoteUsersJson = await Isolate.run(
-            () => CryptoBackupService.decrypt(remoteUsersEnc, passphrase: passphrase),
+          final remoteUsersJson = await compute(
+            _decryptPayloadIsolate,
+            (enc: remoteUsersEnc, passphrase: passphrase),
           );
           final decoded = jsonDecode(remoteUsersJson);
           if (decoded is List) {
@@ -356,10 +365,10 @@ class DriveSyncManager extends ChangeNotifier {
       _setStep(++step, totalSteps, 'Encrypting backup (${state.entries.length} entries)...');
       final backupJson = await state.backupService.exportBackupJson();
       final usersJson = jsonEncode(auth.users.map((u) => u.toJson()).toList());
-      final encryptedPair = await Isolate.run(() => (
-            CryptoBackupService.encrypt(backupJson, passphrase: passphrase),
-            CryptoBackupService.encrypt(usersJson, passphrase: passphrase),
-          ));
+      final encryptedPair = await compute(
+        _encryptPairIsolate,
+        (backupJson: backupJson, usersJson: usersJson, passphrase: passphrase),
+      );
       final encBackup = encryptedPair.$1;
       final encUsers = encryptedPair.$2;
       final now = DateTime.now();
@@ -489,8 +498,9 @@ class DriveSyncManager extends ChangeNotifier {
           )
           .timeout(const Duration(seconds: 60));
       if (encUsers != null && encUsers.trim().isNotEmpty) {
-        final usersJson = await Isolate.run(
-          () => CryptoBackupService.decrypt(encUsers, passphrase: passphrase),
+        final usersJson = await compute(
+          _decryptPayloadIsolate,
+          (enc: encUsers, passphrase: passphrase),
         );
         final decoded = jsonDecode(usersJson);
         if (decoded is List) {
@@ -511,8 +521,9 @@ class DriveSyncManager extends ChangeNotifier {
           .timeout(const Duration(seconds: 90));
       if (encBackup == null || encBackup.trim().isEmpty) return false;
       _setStep(++step, totalSteps, 'Decrypting & restoring database...');
-      final backupJson = await Isolate.run(
-        () => CryptoBackupService.decrypt(encBackup, passphrase: passphrase),
+      final backupJson = await compute(
+        _decryptPayloadIsolate,
+        (enc: encBackup, passphrase: passphrase),
       );
       await state.restoreBackupJson(backupJson, merge: false, allowWhenReadOnly: true);
       if (_remoteMeta != null && _remoteMeta!.updatedAt.isNotEmpty) {
