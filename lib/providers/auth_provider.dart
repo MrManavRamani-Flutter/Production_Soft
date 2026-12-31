@@ -19,7 +19,7 @@ class AuthProvider extends ChangeNotifier {
 
   static bool isProtectedAccount(String username) {
     final u = username.trim().toUpperCase();
-    return u == defaultUsername || u == defaultOwnerUsername;
+    return u == defaultUsername || u == defaultOwnerUsername || u == 'ADMIN';
   }
 
   static const String _keyUsers = 'auth_users_v1';
@@ -196,6 +196,25 @@ class AuthProvider extends ChangeNotifier {
           }
           return u;
         }).toList();
+        if (!_users.any((u) => u.username.toUpperCase() == defaultOwnerUsername)) {
+          _users.add(
+            AuthUser(
+              id: 'user_owner_default',
+              username: defaultOwnerUsername,
+              password: PasswordHasher.hash(defaultOwnerPassword),
+              displayName: 'Owner',
+              role: UserRoles.owner,
+              canViewProduction: true,
+              canViewMachines: true,
+              canViewOperators: true,
+              canViewAmounts: true,
+              canViewReports: true,
+              canViewUsers: true,
+              createdAt: DateTime.now(),
+            ),
+          );
+          migrated = true;
+        }
         if (!_users.any((u) => u.username.toUpperCase() == defaultUsername)) {
           _users.insert(
             0,

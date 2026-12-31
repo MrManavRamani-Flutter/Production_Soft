@@ -436,7 +436,7 @@ class _CloudSyncUsersScreenState extends State<CloudSyncUsersScreen> {
             itemCount: users.length,
             itemBuilder: (_, i) {
               final u = users[i];
-              final isOwner = u.username.toUpperCase() == AuthProvider.defaultUsername;
+              final isOwner = AuthProvider.isProtectedAccount(u.username);
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),

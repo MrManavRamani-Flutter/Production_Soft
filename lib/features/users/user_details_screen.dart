@@ -317,7 +317,7 @@ class UserDetailsScreen extends StatelessWidget {
                   children: [
                     Text(
                       isOwner
-                          ? 'Master account always has full visibility across all sections.'
+                          ? 'Default Developer and Owner accounts have full view access across all data.'
                           : 'Choose exactly which sections this user can view. Operator names inside Khata-wise production remain visible for clarity.',
                       style: TextStyle(fontSize: 12, color: textSec),
                     ),
