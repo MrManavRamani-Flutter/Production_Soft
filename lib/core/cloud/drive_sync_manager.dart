@@ -239,6 +239,7 @@ class DriveSyncManager extends ChangeNotifier {
   Future<void> disconnectGoogleDrive() async {
     await authService.signOut();
     _remoteMeta = null;
+    _lastError = null;
     notifyListeners();
   }
 

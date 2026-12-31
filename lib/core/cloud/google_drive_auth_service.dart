@@ -92,83 +92,45 @@ class GoogleDriveAuthService {
   bool get isConnected => _activeClient != null;
 
   Future<String> getSyncPassphrase({String fallback = defaultPassphrase}) async {
-    try {
-      final stored = await _storage.read(key: _keySyncPassphrase);
-      if (stored != null && stored.trim().isNotEmpty) return stored.trim();
-    } catch (e) {
-      debugPrint('SecureStorage passphrase read error: $e');
-    }
+    final stored = await _readKey(_keySyncPassphrase);
+    if (stored != null && stored.trim().isNotEmpty) return stored.trim();
     return fallback;
   }
 
   Future<bool> isUsingCustomPassphrase() async {
-    try {
-      final stored = await _storage.read(key: _keySyncPassphrase);
-      return stored != null && stored.trim().isNotEmpty && stored.trim() != defaultPassphrase;
-    } catch (_) {
-      return false;
-    }
+    final stored = await _readKey(_keySyncPassphrase);
+    return stored != null && stored.trim().isNotEmpty && stored.trim() != defaultPassphrase;
   }
 
   Future<String?> getLastRestoredMetaUpdatedAt() async {
-    try {
-      final v = await _storage.read(key: _keyLastMetaUpdatedAt);
-      return (v != null && v.trim().isNotEmpty) ? v.trim() : null;
-    } catch (_) {
-      return null;
-    }
+    final v = await _readKey(_keyLastMetaUpdatedAt);
+    return (v != null && v.trim().isNotEmpty) ? v.trim() : null;
   }
 
-  Future<void> setLastRestoredMetaUpdatedAt(String updatedAt) async {
-    try {
-      await _storage.write(key: _keyLastMetaUpdatedAt, value: updatedAt.trim());
-    } catch (e) {
-      debugPrint('SecureStorage meta write error: $e');
-    }
-  }
+  Future<void> setLastRestoredMetaUpdatedAt(String updatedAt) =>
+      _writeKey(_keyLastMetaUpdatedAt, updatedAt.trim());
 
-  Future<void> setSyncPassphrase(String passphrase) async {
-    await _writeKey(_keySyncPassphrase, passphrase.trim());
-  }
+  Future<void> setSyncPassphrase(String passphrase) =>
+      _writeKey(_keySyncPassphrase, passphrase.trim());
 
   Future<bool> getAutoBackupEnabled() async {
-    try {
-      final v = await _storage.read(key: _keyAutoBackupEnabled);
-      if (v == null || v.isEmpty) return true;
-      return v == 'true';
-    } catch (_) {
-      return true;
-    }
+    final v = await _readKey(_keyAutoBackupEnabled);
+    if (v == null || v.isEmpty) return true;
+    return v == 'true';
   }
 
-  Future<void> setAutoBackupEnabled(bool enabled) async {
-    try {
-      await _storage.write(key: _keyAutoBackupEnabled, value: enabled ? 'true' : 'false');
-    } catch (e) {
-      debugPrint('SecureStorage autoBackup write error: $e');
-    }
-  }
+  Future<void> setAutoBackupEnabled(bool enabled) =>
+      _writeKey(_keyAutoBackupEnabled, enabled ? 'true' : 'false');
 
-  Future<bool> getPendingUserBackup() async {
-    try {
-      final v = await _storage.read(key: _keyPendingUserBackup);
-      return v == 'true';
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<bool> getPendingUserBackup() async =>
+      (await _readKey(_keyPendingUserBackup)) == 'true';
 
-  Future<void> setPendingUserBackup(bool pending) async {
-    try {
-      await _storage.write(key: _keyPendingUserBackup, value: pending ? 'true' : 'false');
-    } catch (e) {
-      debugPrint('SecureStorage pendingBackup write error: $e');
-    }
-  }
+  Future<void> setPendingUserBackup(bool pending) =>
+      _writeKey(_keyPendingUserBackup, pending ? 'true' : 'false');
 
   Future<List<Map<String, dynamic>>> getPendingActivityLogs() async {
     try {
-      final raw = await _storage.read(key: _keyPendingLogs);
+      final raw = await _readKey(_keyPendingLogs);
       if (raw == null || raw.trim().isEmpty) return const [];
       final decoded = jsonDecode(raw);
       if (decoded is List) {
@@ -178,56 +140,28 @@ class GoogleDriveAuthService {
     return const [];
   }
 
-  Future<void> setPendingActivityLogs(List<Map<String, dynamic>> logs) async {
-    try {
-      await _storage.write(key: _keyPendingLogs, value: jsonEncode(logs));
-    } catch (e) {
-      debugPrint('SecureStorage pendingLogs write error: $e');
-    }
-  }
+  Future<void> setPendingActivityLogs(List<Map<String, dynamic>> logs) =>
+      _writeKey(_keyPendingLogs, jsonEncode(logs));
 
-  Future<bool> getSkipAutoRestore() async {
-    try {
-      final v = await _storage.read(key: _keySkipAutoRestore);
-      return v == 'true';
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<bool> getSkipAutoRestore() async =>
+      (await _readKey(_keySkipAutoRestore)) == 'true';
 
-  Future<void> setSkipAutoRestore(bool skip) async {
-    try {
-      await _storage.write(key: _keySkipAutoRestore, value: skip ? 'true' : 'false');
-    } catch (e) {
-      debugPrint('SecureStorage skipAutoRestore write error: $e');
-    }
-  }
+  Future<void> setSkipAutoRestore(bool skip) =>
+      _writeKey(_keySkipAutoRestore, skip ? 'true' : 'false');
 
   Future<DateTime?> getLastBackupAt() async {
-    try {
-      final raw = await _storage.read(key: _keyLastBackupAt);
-      return (raw != null && raw.trim().isNotEmpty) ? DateTime.tryParse(raw.trim()) : null;
-    } catch (_) {
-      return null;
-    }
+    final raw = await _readKey(_keyLastBackupAt);
+    return (raw != null && raw.trim().isNotEmpty) ? DateTime.tryParse(raw.trim()) : null;
   }
 
   Future<String?> getLastBackupBy() async {
-    try {
-      final raw = await _storage.read(key: _keyLastBackupBy);
-      return (raw != null && raw.trim().isNotEmpty) ? raw.trim() : null;
-    } catch (_) {
-      return null;
-    }
+    final raw = await _readKey(_keyLastBackupBy);
+    return (raw != null && raw.trim().isNotEmpty) ? raw.trim() : null;
   }
 
   Future<void> setLastBackupInfo(DateTime at, String by) async {
-    try {
-      await _storage.write(key: _keyLastBackupAt, value: at.toIso8601String());
-      await _storage.write(key: _keyLastBackupBy, value: by.trim());
-    } catch (e) {
-      debugPrint('SecureStorage lastBackup write error: $e');
-    }
+    await _writeKey(_keyLastBackupAt, at.toIso8601String());
+    await _writeKey(_keyLastBackupBy, by.trim());
   }
 
   Future<bool> restoreSession() async {
