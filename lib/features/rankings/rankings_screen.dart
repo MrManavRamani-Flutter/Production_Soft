@@ -1,4 +1,4 @@
-import 'dart:isolate';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -21,6 +21,30 @@ import '../../providers/production_state.dart';
 import '../masters/operator_detail_screen.dart';
 import 'widgets/rankings_filter_bar.dart';
 import 'widgets/rankings_summary_tables.dart';
+
+typedef _RankingsPdfJob = ({
+  String title,
+  String periodLabel,
+  String filterSummary,
+  RankingCalcMode calcMode,
+  AppPreferences prefs,
+  List<String> headers,
+  List<List<String>> rows,
+  List<bool> rightAligns,
+  List<({String title, List<List<String>> rows})>? sections,
+});
+
+Future<Uint8List> _runRankingsPdfIsolate(_RankingsPdfJob job) => RankingsPdfBuilder.build(
+      title: job.title,
+      periodLabel: job.periodLabel,
+      filterSummary: job.filterSummary,
+      calcMode: job.calcMode,
+      prefs: job.prefs,
+      headers: job.headers,
+      rows: job.rows,
+      rightAligns: job.rightAligns,
+      sections: job.sections,
+    );
 
 /// Dedicated Rankings & Operator Attendance screen with single clean Rank column,
 /// user-selectable ranking calculation modes, customizable columns, and live PDF preview.
@@ -411,22 +435,18 @@ class _RankingsScreenState extends State<RankingsScreen> {
                   versionKey: '$title|${pdfRows.length}',
                   fileName: 'ProductionPulse_${title.replaceAll(' ', '_')}.pdf',
                   buildPdf: () {
-                    final calc = _tab == 0 ? _calcMode : RankingCalcMode.totalStitch;
-                    final summary = _filterSummary();
-                    final period = report.periodLabel;
-                    return Isolate.run(
-                      () => RankingsPdfBuilder.build(
-                        title: title,
-                        periodLabel: period,
-                        filterSummary: summary,
-                        calcMode: calc,
-                        prefs: prefs,
-                        headers: headers,
-                        rows: pdfRows,
-                        rightAligns: rightAligns,
-                        sections: pdfSections,
-                      ),
+                    final job = (
+                      title: title,
+                      periodLabel: report.periodLabel,
+                      filterSummary: _filterSummary(),
+                      calcMode: _tab == 0 ? _calcMode : RankingCalcMode.totalStitch,
+                      prefs: prefs,
+                      headers: headers,
+                      rows: pdfRows,
+                      rightAligns: rightAligns,
+                      sections: pdfSections,
                     );
+                    return compute(_runRankingsPdfIsolate, job);
                   },
                 ),
               ),

@@ -1,4 +1,4 @@
-import 'dart:isolate';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -17,6 +17,27 @@ import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
+
+typedef _OperatorPdfJob = ({
+  String title,
+  String periodLabel,
+  String filterSummary,
+  AppPreferences prefs,
+  List<String> headers,
+  List<List<String>> rows,
+  List<bool> rightAligns,
+});
+
+Future<Uint8List> _runOperatorPdfIsolate(_OperatorPdfJob job) => RankingsPdfBuilder.build(
+      title: job.title,
+      periodLabel: job.periodLabel,
+      filterSummary: job.filterSummary,
+      calcMode: RankingCalcMode.totalStitch,
+      prefs: job.prefs,
+      headers: job.headers,
+      rows: job.rows,
+      rightAligns: job.rightAligns,
+    );
 
 /// Detailed Operator Attendance & Work History screen:
 /// - Total work done (Total Stitch, Working-Day Avg, Day/Night Avg, Total Amount)
@@ -170,18 +191,16 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                     buildPdf: () {
                       final opName = widget.operatorName;
                       final summary = 'Present: $presentDays/${factoryDates.length} | Shifts: ${stats?.totalShifts ?? 0} | Total Stitch: ${fmt.format(stats?.totalStitch ?? 0)}';
-                      return Isolate.run(
-                        () => RankingsPdfBuilder.build(
-                          title: '$opName Attendance & Work Log',
-                          periodLabel: periodLabel,
-                          filterSummary: summary,
-                          calcMode: RankingCalcMode.totalStitch,
-                          prefs: prefs,
-                          headers: headers,
-                          rows: pdfRows,
-                          rightAligns: rightAligns,
-                        ),
+                      final job = (
+                        title: '$opName Attendance & Work Log',
+                        periodLabel: periodLabel,
+                        filterSummary: summary,
+                        prefs: prefs,
+                        headers: headers,
+                        rows: pdfRows,
+                        rightAligns: rightAligns,
                       );
+                      return compute(_runOperatorPdfIsolate, job);
                     },
                   ),
                 ),

@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -24,6 +24,37 @@ import '../../models/machine_unit.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 import 'widgets/pdf_filter_groups.dart';
+
+typedef _PdfIsolateJob = ({
+  String reportType,
+  String sampleFilter,
+  AppPreferences prefs,
+  PdfReportConfig cfg,
+  List<ProductionEntry> rows,
+  List<String> knownOps,
+  Map<String, List<String>> knownMachines,
+});
+
+Future<Uint8List> _runPdfBuildIsolate(_PdfIsolateJob job) {
+  if (job.reportType == 'operator_ranking') {
+    return ProductionPdfBuilder.buildOperatorRanking(
+      report: ProductionAnalytics.analyze(
+        job.rows,
+        knownOperators: job.knownOps,
+        knownOperatorMachines: job.knownMachines,
+        sampleMode: job.sampleFilter,
+      ),
+      prefs: job.prefs,
+      config: job.cfg,
+      rawEntries: job.rows,
+    );
+  }
+  return ProductionPdfBuilder.build(
+    rows: job.rows,
+    prefs: job.prefs,
+    config: job.cfg,
+  );
+}
 
 /// Dedicated PDF Export & Live Preview Studio with grouped filter sections,
 /// Khata-wise Stitch & Amount rankings, Machine Ascending ordering, and live preview.
@@ -87,32 +118,16 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     ProductionState state,
     PdfReportConfig cfg,
   ) {
-    final reportType = _reportType;
-    final sampleFilter = _sampleFilter;
-    final prefs = state.prefs;
-    final knownOps = _scopedKnownOperators(state);
-    final knownMachines = _scopedOperatorMachines(state);
-    final snapshotRows = List<ProductionEntry>.unmodifiable(rows);
-    return Isolate.run(() {
-      if (reportType == 'operator_ranking') {
-        return ProductionPdfBuilder.buildOperatorRanking(
-          report: ProductionAnalytics.analyze(
-            snapshotRows,
-            knownOperators: knownOps,
-            knownOperatorMachines: knownMachines,
-            sampleMode: sampleFilter,
-          ),
-          prefs: prefs,
-          config: cfg,
-          rawEntries: snapshotRows,
-        );
-      }
-      return ProductionPdfBuilder.build(
-        rows: snapshotRows,
-        prefs: prefs,
-        config: cfg,
-      );
-    });
+    final job = (
+      reportType: _reportType,
+      sampleFilter: _sampleFilter,
+      prefs: state.prefs,
+      cfg: cfg,
+      rows: List<ProductionEntry>.unmodifiable(rows),
+      knownOps: _scopedKnownOperators(state),
+      knownMachines: _scopedOperatorMachines(state),
+    );
+    return compute(_runPdfBuildIsolate, job);
   }
 
   Future<Uint8List> _buildPreviewPdfBytes() {
