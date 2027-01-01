@@ -119,6 +119,7 @@ class _AppDateFieldState extends State<AppDateField> {
         builder: (_) => ProductionCalendarDialog(
           initialDate: widget.value ?? DateTime.now(),
           shiftFilter: widget.shiftFilter,
+          preferLatestIfEmpty: widget.value == null,
         ),
       );
     } else {

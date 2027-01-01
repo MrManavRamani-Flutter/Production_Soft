@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/auth_user.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/production_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_formatters.dart';
@@ -32,11 +34,13 @@ class _DayCalendarInfo {
 class ProductionCalendarDialog extends StatefulWidget {
   final DateTime initialDate;
   final String shiftFilter; // 'All', 'Day', 'Night'
+  final bool preferLatestIfEmpty;
 
   const ProductionCalendarDialog({
     super.key,
     required this.initialDate,
     this.shiftFilter = 'All',
+    this.preferLatestIfEmpty = false,
   });
 
   @override
@@ -46,6 +50,7 @@ class ProductionCalendarDialog extends StatefulWidget {
 class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
   late DateTime _month;
   late DateTime _selected;
+  bool _didAutoJump = false;
   String _cachedSig = '';
   Map<String, _DayCalendarInfo> _cachedByDay = const {};
 
@@ -56,24 +61,28 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
     _month = DateTime(_selected.year, _selected.month, 1);
   }
 
-  Map<String, _DayCalendarInfo> _computeByDay(ProductionState state) {
-    final sig = '${state.revision}|${widget.shiftFilter}';
+  Map<String, _DayCalendarInfo> _computeByDay(ProductionState state, AuthUser? user) {
+    final sig = '${state.revision}|${widget.shiftFilter}|${user?.id ?? ""}|${user?.allowedKhatas.join(",") ?? ""}';
     if (_cachedSig == sig) return _cachedByDay;
 
-    final filterLower = widget.shiftFilter.toLowerCase();
+    final filterLower = widget.shiftFilter.trim().toLowerCase();
     final map = <String, _DayCalendarInfo>{};
     for (final e in state.entries) {
-      if (filterLower != 'all' && e.shift.toLowerCase() != filterLower) continue;
+      if (user != null && !user.canAccessKhata(e.khataName)) continue;
+      if (filterLower != 'all' && e.shift.trim().toLowerCase() != filterLower) continue;
       final iso = DateParseUtils.formatIso(e.date);
       final info = map.putIfAbsent(iso, _DayCalendarInfo.new);
       if (e.isSample) {
         info.sampleCount++;
         continue;
       }
-      final slotKey = '${e.khataName.toLowerCase()}|${e.machineNo.toUpperCase()}|${e.shift.toLowerCase()}';
+      final khataNorm = e.khataName.trim().toLowerCase();
+      final machineNorm = e.machineNo.trim().toUpperCase();
+      final shiftNorm = e.shift.trim().toLowerCase();
+      final slotKey = '$khataNorm|$machineNorm|$shiftNorm';
       info.realSlots.add(slotKey);
-      info.khataSlots.putIfAbsent(e.khataName.trim().toLowerCase(), () => {}).add(slotKey);
-      if (e.shift.toLowerCase() == 'night') {
+      info.khataSlots.putIfAbsent(khataNorm, () => {}).add(slotKey);
+      if (shiftNorm == 'night') {
         info.nightCount++;
       } else {
         info.dayCount++;
@@ -87,31 +96,70 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
     return map;
   }
 
+  DateTime? _latestEntryDate(ProductionState state, AuthUser? user) {
+    DateTime? latest;
+    for (final e in state.entries) {
+      if (user != null && !user.canAccessKhata(e.khataName)) continue;
+      final d = DateParseUtils.dateOnly(e.date);
+      if (latest == null || d.isAfter(latest)) latest = d;
+    }
+    return latest;
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<ProductionState>();
+    AuthUser? user;
+    try {
+      user = context.watch<AuthProvider>().currentUser;
+    } catch (_) {}
     final prefs = state.prefs;
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
 
-    final activeMachines = state.activeMachines;
-    final multiplier = widget.shiftFilter == 'All' ? 2 : 1;
+    final infoByDay = _computeByDay(state, user);
+    final latestDate = _latestEntryDate(state, user);
+    if (!_didAutoJump && widget.preferLatestIfEmpty && latestDate != null) {
+      _didAutoJump = true;
+      final monthPrefix = '${_month.year}-${_month.month.toString().padLeft(2, '0')}-';
+      final hasMonthData = infoByDay.keys.any((k) => k.startsWith(monthPrefix));
+      if (!hasMonthData) {
+        _selected = latestDate;
+        _month = DateTime(latestDate.year, latestDate.month, 1);
+      }
+    }
+
+    final activeMachines = state.activeMachines
+        .where((m) => user == null || user.canAccessKhata(m.khataName))
+        .toList();
+    final filterLower = widget.shiftFilter.trim().toLowerCase();
+    final multiplier = filterLower == 'all' ? 2 : 1;
     final expectedByKhata = <String, int>{};
     final khataDisplayOrder = <String>[];
-    final sortedKhatas = state.activeKhatas.toList()
+    final seenKhataKeys = <String>{};
+    final sortedKhatas = state.activeKhatas
+        .where((k) => user == null || user.canAccessKhata(k.name))
+        .toList()
       ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
     var expectedPerDay = 0;
     for (final k in sortedKhatas) {
       final key = k.name.trim().toLowerCase();
       final count = activeMachines.where((m) => m.khataName.trim().toLowerCase() == key).length * multiplier;
-      if (count > 0) {
-        khataDisplayOrder.add(k.name);
+      if (count > 0 && seenKhataKeys.add(key)) {
+        khataDisplayOrder.add(k.name.trim());
         expectedByKhata[key] = count;
         expectedPerDay += count;
       }
     }
+    // Include any historical khatas present in entries that are not in activeKhatas.
+    for (final e in state.entries) {
+      if (user != null && !user.canAccessKhata(e.khataName)) continue;
+      final key = e.khataName.trim().toLowerCase();
+      if (key.isNotEmpty && seenKhataKeys.add(key)) {
+        khataDisplayOrder.add(e.khataName.trim());
+      }
+    }
 
-    final infoByDay = _computeByDay(state);
     final daysInMonth = DateUtils.getDaysInMonth(_month.year, _month.month);
     final firstWeekday = DateTime(_month.year, _month.month, 1).weekday % 7;
 
@@ -121,11 +169,15 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
     final missingDates = <int>[];
     for (var d = 1; d <= daysInMonth; d++) {
       final dt = DateTime(_month.year, _month.month, d);
-      final done = infoByDay[DateParseUtils.formatIso(dt)]?.done ?? 0;
-      if (done == 0) {
+      final info = infoByDay[DateParseUtils.formatIso(dt)];
+      final done = info?.done ?? 0;
+      final samples = info?.sampleCount ?? 0;
+      if (done == 0 && samples == 0) {
         emptyDays++;
         missingDates.add(d);
-      } else if (expectedPerDay > 0 && done >= expectedPerDay) {
+      } else if (done == 0 && samples > 0) {
+        partialDays++;
+      } else if (expectedPerDay == 0 || done >= expectedPerDay) {
         completeDays++;
       } else {
         partialDays++;
@@ -161,6 +213,18 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
         _month = DateTime(today.year, today.month, 1);
       });
     }
+
+    void jumpLatest() {
+      if (latestDate == null) return;
+      setState(() {
+        _selected = latestDate;
+        _month = DateTime(latestDate.year, latestDate.month, 1);
+      });
+    }
+
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isCompact = screenWidth < 600;
+    final dialogWidth = (screenWidth - 28).clamp(300.0, 720.0);
 
     String buildCellTooltip(DateTime dt, _DayCalendarInfo info) {
       final parts = <String>[
@@ -216,38 +280,62 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
       },
       child: AlertDialog(
         backgroundColor: AppTheme.cardBg(context, prefs),
-        titlePadding: const EdgeInsets.fromLTRB(18, 14, 14, 8),
-        contentPadding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-        title: Row(
+        insetPadding: EdgeInsets.symmetric(horizontal: isCompact ? 10 : 24, vertical: 16),
+        titlePadding: EdgeInsets.fromLTRB(isCompact ? 12 : 18, 12, isCompact ? 10 : 14, 6),
+        contentPadding: EdgeInsets.fromLTRB(isCompact ? 10 : 18, 0, isCompact ? 10 : 18, 10),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.calendar_month_rounded, color: accent),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Production Calendar (${widget.shiftFilter == 'All' ? 'Day + Night' : widget.shiftFilter})',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-              ),
+            Row(
+              children: [
+                Icon(Icons.calendar_month_rounded, color: accent, size: isCompact ? 18 : 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Production Calendar (${filterLower == 'all' ? 'Day + Night' : widget.shiftFilter})',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: isCompact ? 14 : 16),
+                  ),
+                ),
+              ],
             ),
-            TextButton.icon(
-              onPressed: jumpToday,
-              icon: const Icon(Icons.today_rounded, size: 15),
-              label: const Text('Today', style: TextStyle(fontSize: 12)),
-            ),
-            IconButton(
-              icon: const Icon(Icons.chevron_left_rounded),
-              tooltip: 'Previous Month (PgUp)',
-              onPressed: () => moveMonth(-1),
-            ),
-            Text(DateFormat('MMMM yyyy').format(_month), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            IconButton(
-              icon: const Icon(Icons.chevron_right_rounded),
-              tooltip: 'Next Month (PgDn)',
-              onPressed: () => moveMonth(1),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                if (latestDate != null)
+                  TextButton.icon(
+                    onPressed: jumpLatest,
+                    icon: const Icon(Icons.bolt_rounded, size: 15),
+                    label: const Text('Latest', style: TextStyle(fontSize: 12)),
+                  ),
+                TextButton.icon(
+                  onPressed: jumpToday,
+                  icon: const Icon(Icons.today_rounded, size: 15),
+                  label: const Text('Today', style: TextStyle(fontSize: 12)),
+                ),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  tooltip: 'Previous Month (PgUp)',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => moveMonth(-1),
+                ),
+                Text(
+                  DateFormat(isCompact ? 'MMM yyyy' : 'MMMM yyyy').format(_month),
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: isCompact ? 13 : 14),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  tooltip: 'Next Month (PgDn)',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => moveMonth(1),
+                ),
+              ],
             ),
           ],
         ),
         content: SizedBox(
-          width: 720,
+          width: dialogWidth,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -282,11 +370,11 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
                 GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 7,
-                    mainAxisSpacing: 4,
-                    crossAxisSpacing: 4,
-                    childAspectRatio: 1.28,
+                    mainAxisSpacing: isCompact ? 3 : 4,
+                    crossAxisSpacing: isCompact ? 3 : 4,
+                    childAspectRatio: isCompact ? 0.85 : 1.28,
                   ),
                   itemCount: firstWeekday + daysInMonth,
                   itemBuilder: (_, idx) {
@@ -297,15 +385,16 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
                     final isSelected = DateParseUtils.isSameDay(dt, _selected);
                     final isToday = DateParseUtils.isSameDay(dt, DateTime.now());
                     final Color statusColor;
-                    if (info.done == 0) {
+                    if (info.done == 0 && info.sampleCount == 0) {
                       statusColor = AppTheme.dangerRed;
-                    } else if (expectedPerDay > 0 && info.done >= expectedPerDay) {
+                    } else if (info.done == 0 && info.sampleCount > 0) {
+                      statusColor = sampleColor;
+                    } else if (expectedPerDay == 0 || info.done >= expectedPerDay) {
                       statusColor = AppTheme.successGreen;
                     } else {
                       statusColor = amberText;
                     }
 
-                    final filterLower = widget.shiftFilter.toLowerCase();
                     final shortTag = info.done == 0
                         ? (info.sampleCount > 0 ? 'S:${info.sampleCount}' : 'Empty')
                         : (filterLower == 'day'
@@ -435,7 +524,7 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
                                 ? AppTheme.dangerRed
                                 : (done >= exp ? AppTheme.successGreen : amberText);
                             return Text(
-                              '$kName: $done/$exp',
+                              exp > 0 ? '$kName: $done/$exp' : '$kName: $done',
                               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: kc),
                             );
                           }).toList(),

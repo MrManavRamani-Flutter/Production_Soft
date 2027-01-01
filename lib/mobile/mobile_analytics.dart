@@ -261,9 +261,15 @@ class MobileSnapshot {
     final prevMonthStart = DateTime(range.start.year, range.start.month - 1, 1);
     final prevMonthEnd = DateTime(range.start.year, range.start.month, 0);
     final prevMonthRange = MobileDateRange(start: prevMonthStart, end: prevMonthEnd, label: 'Prev Month');
+    DateTime shiftYear(DateTime d, int deltaYears) {
+      final targetYear = d.year + deltaYears;
+      final maxDay = DateTime(targetYear, d.month + 1, 0).day;
+      return DateTime(targetYear, d.month, d.day > maxDay ? maxDay : d.day);
+    }
+
     final prevYearRange = MobileDateRange(
-      start: DateTime(range.start.year - 1, range.start.month, range.start.day),
-      end: DateTime(range.end.year - 1, range.end.month, range.end.day),
+      start: shiftYear(range.start, -1),
+      end: shiftYear(range.end, -1),
       label: 'Last Year',
     );
     var sampleCount = 0;
@@ -330,11 +336,16 @@ class MobileSnapshot {
     }
 
     final expectedSlots = scopedMachines.length * 2 * range.dayCount;
-    final khataNames = <String>{
-      for (final m in scopedMachines) m.khataName,
-      for (final e in cur) e.khataName,
-    }.toList()
-      ..sort();
+    final khataMap = <String, String>{};
+    for (final m in scopedMachines) {
+      final k = m.khataName.trim();
+      if (k.isNotEmpty) khataMap.putIfAbsent(k.toLowerCase(), () => k);
+    }
+    for (final e in cur) {
+      final k = e.khataName.trim();
+      if (k.isNotEmpty) khataMap.putIfAbsent(k.toLowerCase(), () => k);
+    }
+    final khataNames = khataMap.values.toList()..sort();
 
     final khataStats = khataNames.map((kName) {
       final kLower = kName.trim().toLowerCase();

@@ -11,8 +11,12 @@ import '../core/cloud/app_update_service.dart';
 import '../core/cloud/drive_sync_manager.dart';
 import '../core/database/app_database.dart';
 import '../core/theme/app_theme.dart';
+import '../core/utils/app_formatters.dart';
+import '../core/utils/date_parse_utils.dart';
 import '../core/widgets/app_logo_badge.dart';
 import '../core/widgets/app_snack_bar.dart';
+import '../core/widgets/production_calendar_dialog.dart';
+import '../models/auth_user.dart';
 import '../models/user_activity_log.dart';
 import '../providers/auth_provider.dart';
 import '../providers/production_state.dart';
@@ -43,6 +47,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
   bool _booting = true;
   bool _needsLogin = false;
   bool _clearedNotice = false;
+  bool _didAutoSelectDate = false;
   Timer? _retryTimer;
   MobileDatePreset _preset = MobileDatePreset.today;
   DateTime? _pickedDate;
@@ -279,6 +284,28 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
 
     if (_booting) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (!_didAutoSelectDate && state.entries.isNotEmpty) {
+      _didAutoSelectDate = true;
+      final today = DateParseUtils.dateOnly(DateTime.now());
+      final user = auth.currentUser;
+      DateTime? latest;
+      var hasToday = false;
+      for (final e in state.entries) {
+        if (user != null && !user.canAccessKhata(e.khataName)) continue;
+        final d = DateParseUtils.dateOnly(e.date);
+        if (DateParseUtils.isSameDay(d, today)) hasToday = true;
+        if (latest == null || d.isAfter(latest)) latest = d;
+      }
+      if (!hasToday && latest != null && _preset == MobileDatePreset.today) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() {
+            _pickedDate = latest;
+            _preset = MobileDatePreset.selectDate;
+          });
+        });
+      }
     }
     if (_needsLogin || (sync.isConnected && !auth.isAuthenticated)) {
       return MobileLoginScreen(onLoggedIn: () async {
@@ -739,6 +766,9 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                 selected: _preset == p.$1,
                 onSelected: (_) async {
                   if (p.$1 == MobileDatePreset.customRange) {
+                    final state = context.read<ProductionState>();
+                    final user = context.read<AuthProvider>().currentUser;
+                    final fallbackEnd = _latestEntryDate(state, user) ?? DateTime.now();
                     final picked = await showDateRangePicker(
                       context: context,
                       firstDate: DateTime(2015),
@@ -746,8 +776,8 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                       initialDateRange: (_rangeStart != null && _rangeEnd != null)
                           ? DateTimeRange(start: _rangeStart!, end: _rangeEnd!)
                           : DateTimeRange(
-                              start: DateTime.now().subtract(const Duration(days: 6)),
-                              end: DateTime.now(),
+                              start: fallbackEnd.subtract(const Duration(days: 6)),
+                              end: fallbackEnd,
                             ),
                     );
                     if (picked != null && mounted) {
@@ -760,11 +790,15 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                     return;
                   }
                   if (p.$1 == MobileDatePreset.selectDate) {
-                    final picked = await showDatePicker(
+                    final state = context.read<ProductionState>();
+                    final user = context.read<AuthProvider>().currentUser;
+                    final latest = _latestEntryDate(state, user);
+                    final picked = await showDialog<DateTime>(
                       context: context,
-                      initialDate: _pickedDate ?? DateTime.now(),
-                      firstDate: DateTime(2015),
-                      lastDate: DateTime(2050),
+                      builder: (_) => ProductionCalendarDialog(
+                        initialDate: _pickedDate ?? latest ?? DateTime.now(),
+                        preferLatestIfEmpty: _pickedDate == null,
+                      ),
                     );
                     if (picked != null && mounted) {
                       setState(() {
@@ -775,12 +809,9 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                     return;
                   }
                   if (p.$1 == MobileDatePreset.pickMonth) {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: _pickedMonth ?? DateTime.now(),
-                      firstDate: DateTime(2015),
-                      lastDate: DateTime(2050),
-                    );
+                    final state = context.read<ProductionState>();
+                    final user = context.read<AuthProvider>().currentUser;
+                    final picked = await _pickMonthDialog(context, state, user);
                     if (picked != null && mounted) {
                       setState(() {
                         _pickedMonth = DateTime(picked.year, picked.month, 1);
@@ -813,6 +844,82 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
               .toList(),
         ),
       ],
+    );
+  }
+
+  DateTime? _latestEntryDate(ProductionState state, AuthUser? user) {
+    DateTime? latest;
+    for (final e in state.entries) {
+      if (user != null && !user.canAccessKhata(e.khataName)) continue;
+      final d = DateParseUtils.dateOnly(e.date);
+      if (latest == null || d.isAfter(latest)) latest = d;
+    }
+    return latest;
+  }
+
+  Future<DateTime?> _pickMonthDialog(
+    BuildContext context,
+    ProductionState state,
+    AuthUser? user,
+  ) async {
+    final monthStats = <String, ({int count, int stitch, DateTime month})>{};
+    for (final e in state.entries) {
+      if (user != null && !user.canAccessKhata(e.khataName)) continue;
+      final m = DateTime(e.date.year, e.date.month, 1);
+      final key = '${m.year}-${m.month.toString().padLeft(2, '0')}';
+      final prev = monthStats[key];
+      monthStats[key] = (
+        count: (prev?.count ?? 0) + 1,
+        stitch: (prev?.stitch ?? 0) + (e.isSample ? 0 : e.totalStitch),
+        month: m,
+      );
+    }
+    final sortedMonths = monthStats.values.toList()
+      ..sort((a, b) => b.month.compareTo(a.month));
+    if (sortedMonths.isEmpty) {
+      return showDatePicker(
+        context: context,
+        initialDate: _pickedMonth ?? DateTime.now(),
+        firstDate: DateTime(2015),
+        lastDate: DateTime(2050),
+      );
+    }
+    return showDialog<DateTime>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Select Month', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: SizedBox(
+          width: 320,
+          height: (sortedMonths.length * 56.0).clamp(120.0, 360.0),
+          child: ListView.separated(
+            itemCount: sortedMonths.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (_, i) {
+              final item = sortedMonths[i];
+              final isSelected = _pickedMonth != null &&
+                  _pickedMonth!.year == item.month.year &&
+                  _pickedMonth!.month == item.month.month;
+              return ListTile(
+                dense: true,
+                selected: isSelected,
+                leading: Icon(
+                  Icons.calendar_month_rounded,
+                  color: isSelected ? Theme.of(ctx).colorScheme.primary : AppTheme.successGreen,
+                ),
+                title: Text(
+                  DateFormat('MMMM yyyy').format(item.month),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text('${item.count} entries • ${AppFormatters.formatInt(item.stitch)} stitch'),
+                onTap: () => Navigator.of(ctx).pop(item.month),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+        ],
+      ),
     );
   }
 }
