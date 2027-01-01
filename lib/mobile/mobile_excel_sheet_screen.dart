@@ -228,18 +228,22 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
           Expanded(
             child: rows.isEmpty
                 ? const Center(child: Text('No entries match your filter.'))
-                : InteractiveViewer(
-                    transformationController: _txCtrl,
-                    minScale: 0.65,
-                    maxScale: 3.0,
-                    constrained: false,
-                    onInteractionEnd: (_) {
-                      final s = _txCtrl.value.getMaxScaleOnAxis();
-                      if ((s - _scale).abs() > 0.02 && mounted) {
-                        setState(() => _scale = s.clamp(0.65, 3.0));
-                      }
-                    },
-                    child: DataTable(
+                : GestureDetector(
+                    onDoubleTap: () => _setScale(_scale > 1.2 ? 1.0 : 2.0),
+                    child: ClipRect(
+                      child: InteractiveViewer(
+                        transformationController: _txCtrl,
+                        minScale: 0.5,
+                        maxScale: 4.0,
+                        constrained: false,
+                        boundaryMargin: const EdgeInsets.all(60),
+                        onInteractionEnd: (_) {
+                          final s = _txCtrl.value.getMaxScaleOnAxis();
+                          if ((s - _scale).abs() > 0.02 && mounted) {
+                            setState(() => _scale = s.clamp(0.5, 4.0));
+                          }
+                        },
+                        child: DataTable(
                           headingRowHeight: 40,
                           dataRowMinHeight: 38,
                           dataRowMaxHeight: 52,
@@ -328,6 +332,8 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
                           ],
                         ),
                       ),
+                    ),
+                  ),
           ),
           if (rows.isNotEmpty)
             Container(
