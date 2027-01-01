@@ -6,6 +6,7 @@ import '../models/app_preferences.dart';
 import 'mobile_analytics.dart';
 import 'mobile_excel_sheet_screen.dart';
 import 'mobile_machine_detail_screen.dart';
+import 'widgets/mobile_excel_table.dart';
 
 /// Mobile Tab 2: Search, Filter (`All`, `Day`, `Night`, `Low`, `Idle`), Sort (`M.No`, `Amt ↓`, `Stitch ↓`, `Low ↑`),
 /// Card / Excel Table view switcher, machine run progress bars, and full-screen Machine Detail page.
@@ -39,7 +40,7 @@ class _MobileMachinesTabState extends State<MobileMachinesTab> {
   final _searchCtrl = TextEditingController();
   String _filter = 'All';
   String _sort = 'M.No';
-  bool _excelMode = false;
+  bool _excelMode = true;
 
   @override
   void dispose() {
@@ -279,88 +280,44 @@ class _MobileMachinesTabState extends State<MobileMachinesTab> {
   }
 
   Widget _buildExcelSummaryTable(BuildContext context, List<MobileMachineRow> rows) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.cardBg(context, widget.prefs),
-        border: Border.all(color: widget.border),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: widget.accent.withValues(alpha: 0.14),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
-            ),
-            child: const Row(
-              children: [
-                Expanded(flex: 3, child: Text('Machine', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-                Expanded(flex: 2, child: Text('D/N', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-                Expanded(flex: 3, child: Text('Stitch', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-                Expanded(flex: 3, child: Text('Amount', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-                Expanded(flex: 2, child: Text('Sts', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-              ],
-            ),
-          ),
-          for (int i = 0; i < rows.length; i++)
-            () {
-              final r = rows[i];
-              final statusColor = r.statusTag == 'OK'
-                  ? AppTheme.successGreen
-                  : (r.isLow ? AppTheme.warningAmber : AppTheme.dangerRed);
-              return InkWell(
-                onTap: () => _openDetail(context, r),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: i.isEven ? Colors.transparent : widget.border.withValues(alpha: 0.12),
-                    border: Border(top: BorderSide(color: widget.border.withValues(alpha: 0.45), width: 0.6)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          '${r.machine.khataName} ${r.machine.machineNo}',
-                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5, color: widget.accent),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 2,
-                        child: Text('${r.dayCount}/${r.nightCount}', style: const TextStyle(fontSize: 11.5)),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          AppFormatters.formatInt(r.totalStitch),
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          '${widget.prefs.currencySymbol}${AppFormatters.formatAmount(r.totalAmount)}',
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.successGreen),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          r.statusTag,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: statusColor),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }(),
-        ],
-      ),
+    final totalStitch = rows.fold<int>(0, (s, r) => s + r.totalStitch);
+    final totalAmount = rows.fold<double>(0.0, (s, r) => s + r.totalAmount);
+    final totalDay = rows.fold<int>(0, (s, r) => s + r.dayCount);
+    final totalNight = rows.fold<int>(0, (s, r) => s + r.nightCount);
+
+    return MobileZoomableExcelTable(
+      title: 'Machines Excel (${rows.length})',
+      accent: widget.accent,
+      border: widget.border,
+      cardBg: AppTheme.cardBg(context, widget.prefs),
+      headers: const ['#', 'Machine', 'D/N', 'Stitch', 'Amount', 'Sts'],
+      rightAligns: const [false, false, false, true, true, false],
+      onRowTap: (i) => _openDetail(context, rows[i]),
+      rows: [
+        for (int i = 0; i < rows.length; i++)
+          () {
+            final r = rows[i];
+            final statusColor = r.statusTag == 'OK'
+                ? AppTheme.successGreen
+                : (r.isLow ? AppTheme.warningAmber : AppTheme.dangerRed);
+            return [
+              MobileZoomableExcelTable.cell('${i + 1}'),
+              MobileZoomableExcelTable.cell('${r.machine.khataName} ${r.machine.machineNo}', color: widget.accent, weight: FontWeight.bold),
+              MobileZoomableExcelTable.cell('${r.dayCount}/${r.nightCount}'),
+              MobileZoomableExcelTable.cell(AppFormatters.formatInt(r.totalStitch), weight: FontWeight.w600),
+              MobileZoomableExcelTable.cell('${widget.prefs.currencySymbol}${AppFormatters.formatAmount(r.totalAmount)}', color: AppTheme.successGreen, weight: FontWeight.bold),
+              MobileZoomableExcelTable.cell(r.statusTag, color: statusColor, weight: FontWeight.bold),
+            ];
+          }(),
+      ],
+      footerRow: [
+        '',
+        'Total (${rows.length})',
+        '$totalDay/$totalNight',
+        AppFormatters.formatInt(totalStitch),
+        '${widget.prefs.currencySymbol}${AppFormatters.formatAmount(totalAmount)}',
+        '',
+      ],
     );
   }
 }

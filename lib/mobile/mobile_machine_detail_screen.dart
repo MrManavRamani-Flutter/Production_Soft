@@ -6,6 +6,7 @@ import '../core/utils/date_parse_utils.dart';
 import '../models/app_preferences.dart';
 import 'mobile_analytics.dart';
 import 'mobile_excel_sheet_screen.dart';
+import 'widgets/mobile_excel_table.dart';
 
 /// Full-screen read-only Machine Performance & Shift Breakdown page (replaces bottom sheet).
 class MobileMachineDetailScreen extends StatelessWidget {
@@ -206,61 +207,35 @@ class MobileMachineDetailScreen extends StatelessWidget {
               child: const Text('No production entries recorded for this machine in the selected date range.'),
             )
           else
-            for (final e in row.entries)
-              Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppTheme.cardBg(context, prefs),
-                  border: Border.all(color: e.isBreakdown ? AppTheme.dangerRed.withValues(alpha: 0.45) : border),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          '${DateParseUtils.formatDmy(e.date)} • ${e.shift} Shift',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                        ),
-                        if (e.operatorName.isNotEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: accent.withValues(alpha: 0.13),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(e.operatorName, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: accent)),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 4,
-                      children: [
-                        Text('Stitch: ${AppFormatters.formatInt(e.totalStitch)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                        Text('Amt: ${prefs.currencySymbol}${AppFormatters.formatAmount(e.finalAmount)}', style: const TextStyle(fontSize: 12.5, color: AppTheme.successGreen, fontWeight: FontWeight.bold)),
-                        Text('Time: ${e.embTime}', style: TextStyle(fontSize: 12, color: textSec)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Design: ${e.designNo.isEmpty ? '-' : e.designNo} • Frame: ${e.frame.isEmpty ? '-' : e.frame} • T.Break: ${e.threadBreakCount}',
-                      style: TextStyle(fontSize: 12, color: textSec),
-                    ),
-                    if (e.notes.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 5),
-                        child: Text('Notes: ${e.notes}', style: const TextStyle(fontSize: 12)),
-                      ),
+            MobileZoomableExcelTable(
+              title: 'Shift Log (${row.entries.length})',
+              accent: accent,
+              border: border,
+              cardBg: AppTheme.cardBg(context, prefs),
+              headers: const ['Date', 'Sh', 'Operator', 'Design', 'T.Brk', 'Stitch', 'Amount'],
+              rightAligns: const [false, false, false, false, true, true, true],
+              rows: [
+                for (final e in row.entries)
+                  [
+                    MobileZoomableExcelTable.cell(DateParseUtils.formatDmy(e.date)),
+                    MobileZoomableExcelTable.cell(e.shift == 'Night' ? 'N' : 'D'),
+                    MobileZoomableExcelTable.cell(e.operatorName.isEmpty ? '-' : e.operatorName, color: accent, weight: FontWeight.w600),
+                    MobileZoomableExcelTable.cell(e.designNo.isEmpty ? '-' : e.designNo),
+                    MobileZoomableExcelTable.cell('${e.threadBreakCount}'),
+                    MobileZoomableExcelTable.cell(AppFormatters.formatInt(e.totalStitch), weight: FontWeight.w600),
+                    MobileZoomableExcelTable.cell('${prefs.currencySymbol}${AppFormatters.formatAmount(e.finalAmount)}', color: AppTheme.successGreen, weight: FontWeight.bold),
                   ],
-                ),
-              ),
+              ],
+              footerRow: [
+                'Total',
+                '${row.entries.length}',
+                '',
+                '',
+                '',
+                AppFormatters.formatInt(row.totalStitch),
+                '${prefs.currencySymbol}${AppFormatters.formatAmount(row.totalAmount)}',
+              ],
+            ),
         ],
       ),
     );

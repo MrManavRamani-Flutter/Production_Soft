@@ -5,6 +5,7 @@ import '../core/utils/app_formatters.dart';
 import '../core/utils/date_parse_utils.dart';
 import '../models/app_preferences.dart';
 import 'mobile_analytics.dart';
+import 'widgets/mobile_excel_table.dart';
 
 /// Full-screen Mobile Operator / Karigar Performance & Attendance page.
 class MobileOperatorsScreen extends StatefulWidget {
@@ -24,7 +25,7 @@ class MobileOperatorsScreen extends StatefulWidget {
 class _MobileOperatorsScreenState extends State<MobileOperatorsScreen> {
   final _searchCtrl = TextEditingController();
   String _sort = 'Stitch ↓';
-  bool _excelMode = false;
+  bool _excelMode = true;
 
   @override
   void dispose() {
@@ -181,55 +182,40 @@ class _MobileOperatorsScreenState extends State<MobileOperatorsScreen> {
   }
 
   Widget _buildTable(BuildContext context, List<MobileOperatorStat> rows, Color accent, Color border) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.cardBg(context, widget.prefs),
-        border: Border.all(color: border),
-        borderRadius: BorderRadius.circular(10),
+    final totalStitch = rows.fold<int>(0, (s, o) => s + o.totalStitch);
+    final totalAmount = rows.fold<double>(0.0, (s, o) => s + o.totalAmount);
+    return MobileZoomableExcelTable(
+      title: 'Operators Excel (${rows.length})',
+      accent: accent,
+      border: border,
+      cardBg: AppTheme.cardBg(context, widget.prefs),
+      headers: const ['#', 'Operator', 'D/Sh', 'Avg', 'Stitch', 'Amount'],
+      rightAligns: const [false, false, false, true, true, true],
+      onRowTap: (i) => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => MobileOperatorDetailScreen(stat: rows[i], prefs: widget.prefs)),
       ),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.14),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
-            ),
-            child: const Row(
-              children: [
-                Expanded(flex: 3, child: Text('Operator', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-                Expanded(flex: 2, child: Text('Days/Sh', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-                Expanded(flex: 3, child: Text('Stitch', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-                Expanded(flex: 3, child: Text('Amount', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-              ],
-            ),
-          ),
-          for (int i = 0; i < rows.length; i++)
-            () {
-              final o = rows[i];
-              return InkWell(
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => MobileOperatorDetailScreen(stat: o, prefs: widget.prefs)),
-                ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: i.isEven ? Colors.transparent : border.withValues(alpha: 0.12),
-                    border: Border(top: BorderSide(color: border.withValues(alpha: 0.45), width: 0.6)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(flex: 3, child: Text(o.operatorName, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5, color: accent))),
-                      Expanded(flex: 2, child: Text('${o.presentDays}/${o.totalShifts}', style: const TextStyle(fontSize: 11.5))),
-                      Expanded(flex: 3, child: Text(AppFormatters.formatInt(o.totalStitch), textAlign: TextAlign.right, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600))),
-                      Expanded(flex: 3, child: Text('${widget.prefs.currencySymbol}${AppFormatters.formatAmount(o.totalAmount)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.successGreen))),
-                    ],
-                  ),
-                ),
-              );
-            }(),
-        ],
-      ),
+      rows: [
+        for (int i = 0; i < rows.length; i++)
+          () {
+            final o = rows[i];
+            return [
+              MobileZoomableExcelTable.cell('${i + 1}'),
+              MobileZoomableExcelTable.cell(o.operatorName, color: accent, weight: FontWeight.bold),
+              MobileZoomableExcelTable.cell('${o.presentDays}/${o.totalShifts}'),
+              MobileZoomableExcelTable.cell(AppFormatters.formatInt(o.avgStitch)),
+              MobileZoomableExcelTable.cell(AppFormatters.formatInt(o.totalStitch), weight: FontWeight.w600),
+              MobileZoomableExcelTable.cell('${widget.prefs.currencySymbol}${AppFormatters.formatAmount(o.totalAmount)}', color: AppTheme.successGreen, weight: FontWeight.bold),
+            ];
+          }(),
+      ],
+      footerRow: [
+        '',
+        'Total (${rows.length})',
+        '',
+        '',
+        AppFormatters.formatInt(totalStitch),
+        '${widget.prefs.currencySymbol}${AppFormatters.formatAmount(totalAmount)}',
+      ],
     );
   }
 }

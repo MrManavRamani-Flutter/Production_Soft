@@ -32,6 +32,8 @@ class MobileExcelSheetScreen extends StatefulWidget {
 
 class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
   final _searchCtrl = TextEditingController();
+  final _txCtrl = TransformationController();
+  double _scale = 1.0;
   String _shiftFilter = 'All';
   String _sort = 'Default';
   bool _sharing = false;
@@ -39,7 +41,14 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _txCtrl.dispose();
     super.dispose();
+  }
+
+  void _setScale(double next) {
+    final clamped = next.clamp(0.65, 3.0);
+    _txCtrl.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
+    setState(() => _scale = clamped);
   }
 
   List<ProductionEntry> _filtered() {
@@ -180,6 +189,37 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
                       AppTheme.successGreen,
                     ),
                     if (offCount > 0) _summaryChip('OFF: $offCount', AppTheme.dangerRed),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          icon: Icon(Icons.zoom_out_rounded, size: 18, color: accent),
+                          onPressed: () => _setScale(_scale - 0.2),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text('${(_scale * 100).round()}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          icon: Icon(Icons.zoom_in_rounded, size: 18, color: accent),
+                          onPressed: () => _setScale(_scale + 0.2),
+                        ),
+                        if ((_scale - 1.0).abs() > 0.05)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            icon: Icon(Icons.fit_screen_rounded, size: 18, color: accent),
+                            onPressed: () => _setScale(1.0),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               ],
@@ -188,13 +228,18 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
           Expanded(
             child: rows.isEmpty
                 ? const Center(child: Text('No entries match your filter.'))
-                : Scrollbar(
-                    thumbVisibility: true,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.vertical,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
+                : InteractiveViewer(
+                    transformationController: _txCtrl,
+                    minScale: 0.65,
+                    maxScale: 3.0,
+                    constrained: false,
+                    onInteractionEnd: (_) {
+                      final s = _txCtrl.value.getMaxScaleOnAxis();
+                      if ((s - _scale).abs() > 0.02 && mounted) {
+                        setState(() => _scale = s.clamp(0.65, 3.0));
+                      }
+                    },
+                    child: DataTable(
                           headingRowHeight: 40,
                           dataRowMinHeight: 38,
                           dataRowMaxHeight: 52,
@@ -283,8 +328,6 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
                           ],
                         ),
                       ),
-                    ),
-                  ),
           ),
           if (rows.isNotEmpty)
             Container(

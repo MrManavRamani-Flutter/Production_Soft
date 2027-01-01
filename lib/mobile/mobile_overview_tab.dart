@@ -15,6 +15,7 @@ import 'mobile_machine_detail_screen.dart';
 import 'mobile_operators_screen.dart';
 import 'mobile_pdf_preview_screen.dart';
 import 'mobile_sample_off_screen.dart';
+import 'widgets/mobile_excel_table.dart';
 
 /// Mobile Tab 1: Executive Read-Only Overview with KPI grid, interactive charts,
 /// Khata share bar, Top Designs, quick Excel/PDF/Operators/WhatsApp actions,
@@ -591,79 +592,77 @@ class _MobileOverviewTabState extends State<MobileOverviewTab> {
                     const SizedBox(height: 8),
                   ],
                   for (final k in s.khataStats)
-                    InkWell(
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => MobileExcelSheetScreen(snapshot: s, prefs: prefs, initialKhata: k.khataName),
-                        ),
-                      ),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 2,
-                              children: [
-                                Text('${k.khataName}: ${k.entries}/${k.expectedSlots} slots', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                                Text('${prefs.currencySymbol}${AppFormatters.formatAmount(k.totalAmount)}', style: const TextStyle(fontSize: 12, color: AppTheme.successGreen, fontWeight: FontWeight.w600)),
-                                Text('${AppFormatters.formatInt(k.totalStitch)} stitch', style: TextStyle(fontSize: 11.5, color: accent)),
-                                if (k.offCount > 0) Text('OFF: ${k.offCount}', style: const TextStyle(fontSize: 11.5, color: AppTheme.dangerRed, fontWeight: FontWeight.w600)),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            LinearProgressIndicator(
-                              value: k.capacityRatio,
-                              minHeight: 7,
-                              borderRadius: BorderRadius.circular(4),
-                              color: k.capacityRatio >= 0.85 ? AppTheme.successGreen : (k.capacityRatio >= 0.5 ? AppTheme.warningAmber : AppTheme.dangerRed),
-                              backgroundColor: border.withValues(alpha: 0.35),
-                            ),
-                          ],
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: LinearProgressIndicator(
+                        value: k.capacityRatio,
+                        minHeight: 5,
+                        borderRadius: BorderRadius.circular(4),
+                        color: k.capacityRatio >= 0.85 ? AppTheme.successGreen : (k.capacityRatio >= 0.5 ? AppTheme.warningAmber : AppTheme.dangerRed),
+                        backgroundColor: border.withValues(alpha: 0.35),
                       ),
                     ),
+                  const SizedBox(height: 6),
+                  MobileZoomableExcelTable(
+                    title: 'Khata Excel (${s.khataStats.length})',
+                    accent: accent,
+                    border: border,
+                    cardBg: cardBg,
+                    headers: const ['Khata', 'Slots', 'Stitch', 'Amount', 'OFF'],
+                    rightAligns: const [false, false, true, true, true],
+                    onRowTap: (i) => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => MobileExcelSheetScreen(snapshot: s, prefs: prefs, initialKhata: s.khataStats[i].khataName),
+                      ),
+                    ),
+                    rows: [
+                      for (final k in s.khataStats)
+                        [
+                          MobileZoomableExcelTable.cell(k.khataName, color: accent, weight: FontWeight.bold),
+                          MobileZoomableExcelTable.cell('${k.entries}/${k.expectedSlots}'),
+                          MobileZoomableExcelTable.cell(AppFormatters.formatInt(k.totalStitch), weight: FontWeight.w600),
+                          MobileZoomableExcelTable.cell('${prefs.currencySymbol}${AppFormatters.formatAmount(k.totalAmount)}', color: AppTheme.successGreen, weight: FontWeight.bold),
+                          MobileZoomableExcelTable.cell('${k.offCount}', color: k.offCount > 0 ? AppTheme.dangerRed : null),
+                        ],
+                    ],
+                    footerRow: [
+                      'Total',
+                      '${s.entries.length}/${s.expectedSlots}',
+                      AppFormatters.formatInt(s.totalStitch),
+                      '${prefs.currencySymbol}${AppFormatters.formatAmount(s.totalAmount)}',
+                      '${s.offCount}',
+                    ],
+                  ),
                 ],
               ],
             ),
           ),
-          // Top Designs & Thread-Break Alert
+          // Top Designs & Thread-Break Alert (Excel)
           if (s.designStats.isNotEmpty) ...[
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(13),
-              decoration: BoxDecoration(
-                color: cardBg,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: border),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Top Designs (${s.designStats.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                  const SizedBox(height: 8),
-                  for (final d in s.designStats.take(5))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 7),
-                      child: Wrap(
-                        spacing: 10,
-                        runSpacing: 2,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(d.designNo, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: accent)),
-                          Text('${AppFormatters.formatInt(d.totalStitch)} stitch', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                          Text('${prefs.currencySymbol}${AppFormatters.formatAmount(d.totalAmount)}', style: const TextStyle(fontSize: 12, color: AppTheme.successGreen, fontWeight: FontWeight.w600)),
-                          Text('${d.shifts} shifts • T.Brk: ${d.totalTBreak}', style: TextStyle(fontSize: 11, color: d.totalTBreak > 20 ? AppTheme.warningAmber : textSec)),
-                        ],
-                      ),
-                    ),
+            () {
+              final topDesigns = s.designStats.take(5).toList();
+              return MobileZoomableExcelTable(
+                title: 'Top Designs Excel (${s.designStats.length})',
+                accent: accent,
+                border: border,
+                cardBg: cardBg,
+                headers: const ['Design', 'Sh', 'Stitch', 'Amount', 'T.Brk'],
+                rightAligns: const [false, true, true, true, true],
+                rows: [
+                  for (final d in topDesigns)
+                    [
+                      MobileZoomableExcelTable.cell(d.designNo, color: accent, weight: FontWeight.bold),
+                      MobileZoomableExcelTable.cell('${d.shifts}'),
+                      MobileZoomableExcelTable.cell(AppFormatters.formatInt(d.totalStitch), weight: FontWeight.w600),
+                      MobileZoomableExcelTable.cell('${prefs.currencySymbol}${AppFormatters.formatAmount(d.totalAmount)}', color: AppTheme.successGreen, weight: FontWeight.bold),
+                      MobileZoomableExcelTable.cell('${d.totalTBreak}', color: d.totalTBreak > 20 ? AppTheme.warningAmber : null),
+                    ],
                 ],
-              ),
-            ),
+              );
+            }(),
           ],
-          // Top 5 Best & Bottom 5 Weak Machines
+          // Top 5 Best & Bottom 5 Weak Machines (Excel)
           if (s.machineRows.length >= 2) ...[
             const SizedBox(height: 12),
             () {
@@ -672,53 +671,35 @@ class _MobileOverviewTabState extends State<MobileOverviewTab> {
               final top5 = running.take(5).toList();
               final bottom5 = running.length > 1 ? running.reversed.take(5).toList() : const <MobileMachineRow>[];
               if (top5.isEmpty) return const SizedBox.shrink();
-              return Container(
-                padding: const EdgeInsets.all(13),
-                decoration: BoxDecoration(
-                  color: cardBg,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: border),
+              final combined = [...top5, ...bottom5];
+              return MobileZoomableExcelTable(
+                title: 'Top 5 & Bottom 5 Machines Excel',
+                accent: accent,
+                border: border,
+                cardBg: cardBg,
+                headers: const ['Type', 'Machine', 'Stitch', 'Amount', 'Sts'],
+                rightAligns: const [false, false, true, true, false],
+                onRowTap: (i) => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => MobileMachineDetailScreen(row: combined[i], snapshot: s, prefs: prefs)),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Top 5 & Bottom 5 Machines', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                    const SizedBox(height: 8),
-                    const Text('Top 5 Output', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.successGreen)),
-                    const SizedBox(height: 4),
-                    for (final r in top5)
-                      InkWell(
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => MobileMachineDetailScreen(row: r, snapshot: s, prefs: prefs)),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2.5),
-                          child: Text(
-                            '${r.machine.khataName} • ${r.machine.machineNo}: ${AppFormatters.formatInt(r.totalStitch)} stitch (${prefs.currencySymbol}${AppFormatters.formatAmount(r.totalAmount)})',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                      ),
-                    if (bottom5.isNotEmpty) ...[
-                      const Divider(height: 14),
-                      const Text('Bottom 5 Output', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.warningAmber)),
-                      const SizedBox(height: 4),
-                      for (final r in bottom5)
-                        InkWell(
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => MobileMachineDetailScreen(row: r, snapshot: s, prefs: prefs)),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2.5),
-                            child: Text(
-                              '${r.machine.khataName} • ${r.machine.machineNo}: ${AppFormatters.formatInt(r.totalStitch)} stitch (${r.statusTag})',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ),
-                        ),
+                rows: [
+                  for (int i = 0; i < top5.length; i++)
+                    [
+                      MobileZoomableExcelTable.cell('TOP ${i + 1}', color: AppTheme.successGreen, weight: FontWeight.bold),
+                      MobileZoomableExcelTable.cell('${top5[i].machine.khataName} ${top5[i].machine.machineNo}', color: accent, weight: FontWeight.w600),
+                      MobileZoomableExcelTable.cell(AppFormatters.formatInt(top5[i].totalStitch), weight: FontWeight.w600),
+                      MobileZoomableExcelTable.cell('${prefs.currencySymbol}${AppFormatters.formatAmount(top5[i].totalAmount)}', color: AppTheme.successGreen, weight: FontWeight.bold),
+                      MobileZoomableExcelTable.cell(top5[i].statusTag),
                     ],
-                  ],
-                ),
+                  for (int i = 0; i < bottom5.length; i++)
+                    [
+                      MobileZoomableExcelTable.cell('LOW ${i + 1}', color: AppTheme.warningAmber, weight: FontWeight.bold),
+                      MobileZoomableExcelTable.cell('${bottom5[i].machine.khataName} ${bottom5[i].machine.machineNo}', weight: FontWeight.w600),
+                      MobileZoomableExcelTable.cell(AppFormatters.formatInt(bottom5[i].totalStitch)),
+                      MobileZoomableExcelTable.cell('${prefs.currencySymbol}${AppFormatters.formatAmount(bottom5[i].totalAmount)}'),
+                      MobileZoomableExcelTable.cell(bottom5[i].statusTag, color: AppTheme.warningAmber, weight: FontWeight.bold),
+                    ],
+                ],
               );
             }(),
           ],
