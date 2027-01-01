@@ -58,12 +58,13 @@ jobs:
           OutputBaseFilename=ProductionPulse-Setup-Windows-x64
           SetupIconFile=windows\runner\resources\app_icon.ico
           UninstallDisplayIcon={app}\production_pulse.exe
-          Compression=zip
+          Compression=zip/1
           SolidCompression=no
-          CloseApplications=force
+          CloseApplications=no
           RestartApplications=no
           PrivilegesRequired=lowest
-          PrivilegesRequiredOverridesAllowed=dialog
+          DisableStartupPrompt=yes
+          AllowNoIcons=yes
           WizardStyle=modern
 
           [Files]
