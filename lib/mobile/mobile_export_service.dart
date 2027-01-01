@@ -170,47 +170,128 @@ abstract final class MobileExportService {
     );
   }
 
-  static Future<void> shareExcelReport({
+  static Future<Uint8List> buildExcelBytes({
     required MobileSnapshot snapshot,
     required bool includeAmount,
   }) async {
     final excel = Excel.createExcel();
-    final sheet = excel['Production'];
-    final headers = <CellValue>[
-      TextCellValue('Date'),
+    final summary = excel['Summary'];
+    summary.appendRow([TextCellValue('Production Pulse Report'), TextCellValue(snapshot.range.label)]);
+    summary.appendRow([
+      TextCellValue('Period'),
+      TextCellValue('${DateParseUtils.formatDmy(snapshot.range.start)} to ${DateParseUtils.formatDmy(snapshot.range.end)}'),
+    ]);
+    summary.appendRow([TextCellValue('Total Entries'), IntCellValue(snapshot.entries.length)]);
+    summary.appendRow([TextCellValue('Total Stitch'), IntCellValue(snapshot.totalStitch)]);
+    if (includeAmount) {
+      summary.appendRow([TextCellValue('Total Amount'), DoubleCellValue(snapshot.totalAmount)]);
+    }
+    summary.appendRow([TextCellValue('Day Stitch'), IntCellValue(snapshot.dayStitch)]);
+    summary.appendRow([TextCellValue('Night Stitch'), IntCellValue(snapshot.nightStitch)]);
+    summary.appendRow([TextCellValue('OFF / Samples'), TextCellValue('${snapshot.offCount} / ${snapshot.sampleCount}')]);
+    summary.appendRow([TextCellValue('')]);
+    summary.appendRow([
       TextCellValue('Khata'),
-      TextCellValue('M.No'),
-      TextCellValue('Shift'),
-      TextCellValue('Operator'),
-      TextCellValue('Design'),
-      TextCellValue('Frame'),
-      TextCellValue('T.Break'),
-      TextCellValue('Stitch'),
-      if (includeAmount) TextCellValue('Amount'),
-      TextCellValue('Status'),
-      TextCellValue('Notes'),
-    ];
-    sheet.appendRow(headers);
-
-    for (final e in snapshot.entries) {
-      sheet.appendRow([
-        TextCellValue(DateParseUtils.formatDmy(e.date)),
-        TextCellValue(e.khataName),
-        TextCellValue(e.machineNo),
-        TextCellValue(e.shift),
-        TextCellValue(e.operatorName),
-        TextCellValue(e.designNo),
-        TextCellValue(e.frame),
-        IntCellValue(e.threadBreakCount),
-        IntCellValue(e.totalStitch),
-        if (includeAmount) DoubleCellValue(e.finalAmount),
-        TextCellValue(e.isBreakdown ? 'OFF' : (e.isSample ? 'SAMPLE' : 'OK')),
-        TextCellValue(e.notes),
+      TextCellValue('Slots'),
+      TextCellValue('OFF'),
+      TextCellValue('Total Stitch'),
+      if (includeAmount) TextCellValue('Total Amount'),
+    ]);
+    for (final k in snapshot.khataStats) {
+      summary.appendRow([
+        TextCellValue(k.khataName),
+        TextCellValue('${k.entries}/${k.expectedSlots}'),
+        IntCellValue(k.offCount),
+        IntCellValue(k.totalStitch),
+        if (includeAmount) DoubleCellValue(k.totalAmount),
       ]);
+    }
+    summary.appendRow([
+      TextCellValue('TOTAL'),
+      TextCellValue('${snapshot.entries.length}/${snapshot.expectedSlots}'),
+      IntCellValue(snapshot.offCount),
+      IntCellValue(snapshot.totalStitch),
+      if (includeAmount) DoubleCellValue(snapshot.totalAmount),
+    ]);
+
+    void writeEntriesSheet(String rawName, List entries) {
+      final safeName = rawName.replaceAll(RegExp(r'[\\/:*?\[\]]'), '_');
+      final sheetName = safeName.length > 31 ? safeName.substring(0, 31) : safeName;
+      final sheet = excel[sheetName];
+      sheet.appendRow([
+        TextCellValue('Date'),
+        TextCellValue('Khata'),
+        TextCellValue('M.No'),
+        TextCellValue('Shift'),
+        TextCellValue('Operator'),
+        TextCellValue('Design'),
+        TextCellValue('Frame'),
+        TextCellValue('T.Break'),
+        TextCellValue('Stitch'),
+        if (includeAmount) TextCellValue('Amount'),
+        TextCellValue('Status'),
+        TextCellValue('Notes'),
+      ]);
+      var sumStitch = 0;
+      var sumAmount = 0.0;
+      for (final e in entries) {
+        sumStitch += e.totalStitch as int;
+        sumAmount += e.finalAmount as double;
+        sheet.appendRow([
+          TextCellValue(DateParseUtils.formatDmy(e.date)),
+          TextCellValue(e.khataName),
+          TextCellValue(e.machineNo),
+          TextCellValue(e.shift),
+          TextCellValue(e.operatorName),
+          TextCellValue(e.designNo),
+          TextCellValue(e.frame),
+          IntCellValue(e.threadBreakCount),
+          IntCellValue(e.totalStitch),
+          if (includeAmount) DoubleCellValue(e.finalAmount),
+          TextCellValue(e.isBreakdown ? 'OFF' : (e.isSample ? 'SAMPLE' : 'OK')),
+          TextCellValue(e.notes),
+        ]);
+      }
+      sheet.appendRow([
+        TextCellValue('TOTAL (${entries.length})'),
+        TextCellValue(''),
+        TextCellValue(''),
+        TextCellValue(''),
+        TextCellValue(''),
+        TextCellValue(''),
+        TextCellValue(''),
+        TextCellValue(''),
+        IntCellValue(sumStitch),
+        if (includeAmount) DoubleCellValue(sumAmount),
+        TextCellValue(''),
+        TextCellValue(''),
+      ]);
+    }
+
+    writeEntriesSheet('Production', snapshot.entries);
+    for (final k in snapshot.khataStats) {
+      if (k.khataName.toLowerCase() == 'summary' || k.khataName.toLowerCase() == 'production') continue;
+      final kEntries = snapshot.entries
+          .where((e) => e.khataName.trim().toLowerCase() == k.khataName.trim().toLowerCase())
+          .toList();
+      if (kEntries.isNotEmpty) {
+        writeEntriesSheet(k.khataName, kEntries);
+      }
+    }
+    if (excel.sheets.containsKey('Sheet1')) {
+      excel.delete('Sheet1');
     }
 
     final bytes = excel.encode();
     if (bytes == null) throw StateError('Unable to generate Excel workbook.');
+    return Uint8List.fromList(bytes);
+  }
+
+  static Future<void> shareExcelReport({
+    required MobileSnapshot snapshot,
+    required bool includeAmount,
+  }) async {
+    final bytes = await buildExcelBytes(snapshot: snapshot, includeAmount: includeAmount);
     final dir = await getTemporaryDirectory();
     final path = p.join(dir.path, 'production_pulse_report.xlsx');
     await File(path).writeAsBytes(bytes, flush: true);

@@ -77,7 +77,10 @@ class _MobileOverviewTabState extends State<MobileOverviewTab> {
     final runningMachines = (totalMachines - idleMachines).clamp(0, totalMachines);
     final activeShifts = s.entries.where((e) => !e.isBreakdown).length;
     final avgStitch = activeShifts == 0 ? 0 : (s.totalStitch / activeShifts).round();
-    final targetTotal = s.expectedSlots * prefs.dailyStitchTarget;
+    final targetTotal = s.machineRows.fold<int>(
+      0,
+      (sum, r) => sum + s.range.dayCount * 2 * prefs.targetFor(r.machine.khataName, r.machine.machineNo),
+    );
     final targetPct = targetTotal <= 0 ? 0 : ((s.totalStitch / targetTotal) * 100).round();
 
     final trendEntries = s.dailyStitch.entries.toList()..sort((a, b) => a.key.compareTo(b.key));

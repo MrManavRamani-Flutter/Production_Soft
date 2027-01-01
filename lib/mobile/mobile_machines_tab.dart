@@ -192,7 +192,7 @@ class _MobileMachinesTabState extends State<MobileMachinesTab> {
     final ops = r.entries.map((e) => e.operatorName.trim()).where((o) => o.isNotEmpty).toSet().join(', ');
     final designs = r.entries.map((e) => e.designNo.trim()).where((d) => d.isNotEmpty).toSet().join(', ');
     final ratio = (r.totalStitch / maxStitch).clamp(0.0, 1.0);
-    final mTarget = widget.snapshot.range.dayCount * 2 * widget.prefs.dailyStitchTarget;
+    final mTarget = widget.snapshot.range.dayCount * 2 * widget.prefs.targetFor(r.machine.khataName, r.machine.machineNo);
     final mTargetPct = mTarget <= 0 ? 0 : ((r.totalStitch / mTarget) * 100).round();
 
     return InkWell(

@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../core/cloud/app_update_service.dart';
 import '../core/cloud/drive_sync_manager.dart';
 import '../core/database/app_database.dart';
 import '../core/theme/app_theme.dart';
@@ -49,6 +51,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
   DateTime? _rangeEnd;
   String _khataFilter = 'All';
   Set<String> _pinnedMachines = {};
+  AppUpdateInfo? _updateInfo;
 
   @override
   void initState() {
@@ -58,6 +61,9 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
       MobileAppearanceController.instance.load();
       _loadMobileAppearance();
       _startup();
+      AppUpdateService.checkForUpdate().then((info) {
+        if (mounted && info != null) setState(() => _updateInfo = info);
+      });
     });
     _retryTimer = Timer.periodic(const Duration(seconds: 30), (_) => _retryIfPendingOrOffline());
   }
@@ -361,7 +367,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
               ],
             ),
           )
-        : (sync.isOffline || sync.hasPendingUserBackup || _clearedNotice || sync.newBackupNotice != null || backupStale24h)
+        : (sync.isOffline || sync.hasPendingUserBackup || _clearedNotice || sync.newBackupNotice != null || backupStale24h || _updateInfo != null)
             ? Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
@@ -462,6 +468,26 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                                 'Desktop backup is older than 24h. Ask Desktop Admin to upload latest backup.',
                                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                               ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (_updateInfo != null)
+                      Padding(
+                        padding: EdgeInsets.only(top: (sync.isOffline || sync.hasPendingUserBackup || _clearedNotice || backupStale24h) ? 4 : 0),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.system_update_rounded, size: 16, color: AppTheme.infoBlue),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'New Update Available (${_updateInfo!.latestTag})',
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => launchUrl(Uri.parse(_updateInfo!.releaseUrl), mode: LaunchMode.externalApplication),
+                              child: const Text('Update'),
                             ),
                           ],
                         ),

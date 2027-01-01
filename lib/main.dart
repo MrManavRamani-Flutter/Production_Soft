@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import 'core/cloud/app_update_service.dart';
 import 'core/cloud/auto_backup_scheduler.dart';
 import 'core/cloud/drive_sync_manager.dart';
 import 'core/constants/app_strings.dart';
@@ -104,6 +106,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   int _index = 0;
   final Set<int> _visitedTabs = {0};
   AutoBackupScheduler? _autoBackup;
+  AppUpdateInfo? _updateInfo;
 
   static const List<Widget> _pages = [
     ProductionSheetScreen(),
@@ -123,6 +126,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<DriveSyncManager>().init();
+      AppUpdateService.checkForUpdate().then((info) {
+        if (mounted && info != null) setState(() => _updateInfo = info);
+      });
     });
     _autoBackup = AutoBackupScheduler(
       onTick: () async {
@@ -426,6 +432,28 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                     );
                   },
                 ),
+                if (_updateInfo != null)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    color: AppTheme.infoBlue.withValues(alpha: 0.14),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.system_update_rounded, size: 16, color: AppTheme.infoBlue),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'New Update Available (${_updateInfo!.latestTag}): ${_updateInfo!.notes}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => launchUrl(Uri.parse(_updateInfo!.releaseUrl), mode: LaunchMode.externalApplication),
+                          child: const Text('Download'),
+                        ),
+                      ],
+                    ),
+                  ),
                 Expanded(
                   child: Stack(
                     fit: StackFit.expand,

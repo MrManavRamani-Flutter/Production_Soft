@@ -891,16 +891,41 @@ class AppDatabase {
     }
     final targetRaw = await getAuthValue('daily_stitch_target_v1');
     final parsedTarget = int.tryParse((targetRaw ?? '').trim());
+    final overridesRaw = await getAuthValue('target_overrides_v1');
+    final overrides = <String, int>{};
+    if (overridesRaw != null && overridesRaw.trim().isNotEmpty) {
+      try {
+        final dec = jsonDecode(overridesRaw);
+        if (dec is Map) {
+          dec.forEach((k, v) {
+            final iv = (v as num?)?.toInt() ?? int.tryParse(v.toString()) ?? 0;
+            if (iv > 0) overrides[k.toString().trim()] = iv;
+          });
+        }
+      } catch (_) {}
+    }
     final base = AppPreferences.fromMap(rows.first);
-    return parsedTarget != null && parsedTarget > 0
-        ? base.copyWith(dailyStitchTarget: parsedTarget)
-        : base;
+    return base.copyWith(
+      dailyStitchTarget: (parsedTarget != null && parsedTarget > 0) ? parsedTarget : base.dailyStitchTarget,
+      targetOverrides: overrides.isNotEmpty ? overrides : base.targetOverrides,
+    );
   }
 
   Future<void> savePreferences(AppPreferences prefs) async {
     final db = await database;
-    await db.insert(DbTables.settings, prefs.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
-    await setAuthValue('daily_stitch_target_v1', '${prefs.dailyStitchTarget}');
+    final batch = db.batch();
+    batch.insert(DbTables.settings, prefs.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    batch.insert(
+      DbTables.auth,
+      {AuthCols.key: 'daily_stitch_target_v1', AuthCols.value: '${prefs.dailyStitchTarget}'},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    batch.insert(
+      DbTables.auth,
+      {AuthCols.key: 'target_overrides_v1', AuthCols.value: jsonEncode(prefs.targetOverrides)},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await batch.commit(noResult: true);
   }
 
   // --- Auth Store ---

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/database/operator_ledger_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/app_formatters.dart';
 import '../../core/utils/date_parse_utils.dart';
@@ -15,6 +16,7 @@ import '../../core/widgets/app_pdf_viewer.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/shortcut_badge.dart';
 import '../../models/app_preferences.dart';
+import '../../models/operator_advance.dart';
 import '../../models/production_entry.dart';
 import '../../providers/production_state.dart';
 
@@ -64,6 +66,138 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
   int _cachedPresentDays = 0;
   int _cachedAbsentDays = 0;
   List<_TimelineRow> _cachedTimelineRows = const [];
+  List<OperatorAdvanceEntry> _ledger = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLedger();
+  }
+
+  Future<void> _loadLedger() async {
+    final rows = await OperatorLedgerService.loadForOperator(widget.operatorName);
+    if (mounted) setState(() => _ledger = rows);
+  }
+
+  Future<void> _openLedgerDialog(AppPreferences prefs, double earnedAmount) async {
+    final amtCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    var type = 'Advance';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          final totalPaid = OperatorLedgerService.totalPaidOrAdvance(_ledger);
+          final net = earnedAmount - totalPaid;
+          return AlertDialog(
+            title: Text('${widget.operatorName} — Advance / Hisab Ledger'),
+            content: SizedBox(
+              width: 460,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Earned: ${prefs.currencySymbol}${AppFormatters.formatAmount(earnedAmount)}  •  '
+                    'Advance/Paid: ${prefs.currencySymbol}${AppFormatters.formatAmount(totalPaid)}  •  '
+                    'Net: ${prefs.currencySymbol}${AppFormatters.formatAmount(net)}',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      DropdownButton<String>(
+                        value: type,
+                        items: const [
+                          DropdownMenuItem(value: 'Advance', child: Text('Advance')),
+                          DropdownMenuItem(value: 'Kharch', child: Text('Kharch')),
+                          DropdownMenuItem(value: 'Payment', child: Text('Payment')),
+                          DropdownMenuItem(value: 'Bonus', child: Text('Bonus (+)')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setDlg(() => type = v);
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: amtCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Amount', isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: notesCtrl,
+                          decoration: const InputDecoration(labelText: 'Notes', isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ElevatedButton(
+                        onPressed: () async {
+                          final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+                          if (amt <= 0) return;
+                          await OperatorLedgerService.addEntry(
+                            OperatorAdvanceEntry(
+                              id: '${DateTime.now().microsecondsSinceEpoch}',
+                              date: DateTime.now(),
+                              operatorName: widget.operatorName,
+                              type: type,
+                              amount: amt,
+                              notes: notesCtrl.text.trim(),
+                            ),
+                          );
+                          amtCtrl.clear();
+                          notesCtrl.clear();
+                          await _loadLedger();
+                          setDlg(() {});
+                        },
+                        child: const Text('Add'),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 18),
+                  if (_ledger.isEmpty)
+                    const Text('No advance or payment records yet.', style: TextStyle(fontSize: 12))
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: _ledger.length,
+                        itemBuilder: (_, i) {
+                          final r = _ledger[i];
+                          return ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('${r.type} • ${prefs.currencySymbol}${AppFormatters.formatAmount(r.amount)}'),
+                            subtitle: Text('${DateParseUtils.formatDmy(r.date)}${r.notes.isNotEmpty ? ' • ${r.notes}' : ''}'),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete_outline, size: 17, color: AppTheme.dangerRed),
+                              onPressed: () async {
+                                await OperatorLedgerService.deleteEntry(r.id);
+                                await _loadLedger();
+                                setDlg(() {});
+                              },
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ],
+          );
+        },
+      ),
+    );
+    amtCtrl.dispose();
+    notesCtrl.dispose();
+  }
 
   @override
   void dispose() {
@@ -288,6 +422,15 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
           const SizedBox(width: 8),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
+            child: OutlinedButton.icon(
+              onPressed: () => _openLedgerDialog(prefs, stats?.totalAmount ?? 0),
+              icon: const Icon(Icons.account_balance_wallet_outlined, size: 16),
+              label: Text(_ledger.isEmpty ? 'Advance / Hisab' : 'Hisab (${_ledger.length})'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
             child: ElevatedButton.icon(
               onPressed: openOperatorPdf,
               icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
@@ -326,6 +469,24 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                 _statCard('Stitch / Working Day', fmt.format((stats?.avgStitchPerDay ?? 0).round()), AppTheme.warningAmber, prefs, border, context),
                 _statCard('Day Avg / Night Avg', '${fmt.format((stats?.dayAvgStitch ?? 0).round())} / ${fmt.format((stats?.nightAvgStitch ?? 0).round())}', AppTheme.samplePurple, prefs, border, context),
                 _statCard('Total Amount', '${prefs.currencySymbol}${AppFormatters.formatAmount(stats?.totalAmount ?? 0)}', AppTheme.successGreen, prefs, border, context),
+                if (_ledger.isNotEmpty) ...[
+                  _statCard(
+                    'Advance / Paid',
+                    '${prefs.currencySymbol}${AppFormatters.formatAmount(OperatorLedgerService.totalPaidOrAdvance(_ledger))}',
+                    AppTheme.warningAmber,
+                    prefs,
+                    border,
+                    context,
+                  ),
+                  _statCard(
+                    'Net Balance',
+                    '${prefs.currencySymbol}${AppFormatters.formatAmount((stats?.totalAmount ?? 0) - OperatorLedgerService.totalPaidOrAdvance(_ledger))}',
+                    AppTheme.infoBlue,
+                    prefs,
+                    border,
+                    context,
+                  ),
+                ],
               ],
             ),
           ),

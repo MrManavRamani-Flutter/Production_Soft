@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../core/database/operator_ledger_service.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/app_formatters.dart';
 import '../core/utils/date_parse_utils.dart';
 import '../models/app_preferences.dart';
+import '../models/operator_advance.dart';
 import 'mobile_analytics.dart';
 import 'widgets/mobile_excel_table.dart';
 
@@ -272,7 +274,42 @@ class MobileOperatorDetailScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          FutureBuilder<List<OperatorAdvanceEntry>>(
+            future: OperatorLedgerService.loadForOperator(stat.operatorName),
+            builder: (context, snap) {
+              final ledger = snap.data ?? const [];
+              if (ledger.isEmpty) return const SizedBox.shrink();
+              final paid = OperatorLedgerService.totalPaidOrAdvance(ledger);
+              final net = stat.totalAmount - paid;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: MobileZoomableExcelTable(
+                  title: 'Advance / Hisab (Net: ${prefs.currencySymbol}${AppFormatters.formatAmount(net)})',
+                  accent: accent,
+                  border: border,
+                  cardBg: AppTheme.cardBg(context, prefs),
+                  headers: const ['Date', 'Type', 'Amount', 'Notes'],
+                  rightAligns: const [false, false, true, false],
+                  rows: [
+                    for (final r in ledger)
+                      [
+                        MobileZoomableExcelTable.cell(DateParseUtils.formatDmy(r.date)),
+                        MobileZoomableExcelTable.cell(r.type, color: accent, weight: FontWeight.w600),
+                        MobileZoomableExcelTable.cell('${prefs.currencySymbol}${AppFormatters.formatAmount(r.amount)}', color: AppTheme.warningAmber, weight: FontWeight.bold),
+                        MobileZoomableExcelTable.cell(r.notes.isEmpty ? '-' : r.notes),
+                      ],
+                  ],
+                  footerRow: [
+                    'Total Paid',
+                    '${ledger.length}',
+                    '${prefs.currencySymbol}${AppFormatters.formatAmount(paid)}',
+                    'Net: ${prefs.currencySymbol}${AppFormatters.formatAmount(net)}',
+                  ],
+                ),
+              );
+            },
+          ),
           Text('Shift Work Log (${stat.entries.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
           const SizedBox(height: 8),
           for (final e in stat.entries)

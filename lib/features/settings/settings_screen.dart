@@ -163,6 +163,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _openKhataTargetsDialog(ProductionState state) async {
+    final map = Map<String, int>.from(state.prefs.targetOverrides);
+    final ctrls = <String, TextEditingController>{
+      for (final k in state.khatas)
+        k.name.trim().toLowerCase(): TextEditingController(
+          text: map[k.name.trim().toLowerCase()]?.toString() ?? '',
+        ),
+    };
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Per-Khata Shift Target Stitch'),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Leave blank to use the global Shift Target Stitch.',
+                  style: TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 10),
+                for (final k in state.khatas)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: TextField(
+                      controller: ctrls[k.name.trim().toLowerCase()],
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: '${k.name} Target Stitch',
+                        hintText: '${state.prefs.dailyStitchTarget}',
+                        isDense: true,
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () async {
+              final nextMap = <String, int>{};
+              for (final e in ctrls.entries) {
+                final v = int.tryParse(e.value.text.trim());
+                if (v != null && v > 0) nextMap[e.key] = v;
+              }
+              await state.updatePreferences(state.prefs.copyWith(targetOverrides: nextMap));
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Save Targets'),
+          ),
+        ],
+      ),
+    );
+    for (final c in ctrls.values) {
+      c.dispose();
+    }
+  }
+
   Future<void> _resetDefaults(ProductionState state) async {
     final ok = await showConfirmDialog(
       context,
@@ -601,6 +664,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               prefs: prefs,
                               keyboardType: TextInputType.number,
                               onChanged: (_) => _autoSaveCalculationFields(state),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: () => _openKhataTargetsDialog(state),
+                            icon: const Icon(Icons.tune_rounded, size: 15),
+                            label: Text(
+                              prefs.targetOverrides.isEmpty
+                                  ? 'Khata Targets'
+                                  : 'Khata Targets (${prefs.targetOverrides.length})',
                             ),
                           ),
                         ],

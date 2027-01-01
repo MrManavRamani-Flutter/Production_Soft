@@ -16,6 +16,7 @@ class AppPreferences {
   final List<String> designItems;
   final int lowStitchThreshold;
   final int dailyStitchTarget;
+  final Map<String, int> targetOverrides;
   final String themeMode; // 'dark', 'light', 'midnight'
   final String accentColorHex;
   final double fontScale; // 0.85 .. 1.35
@@ -61,6 +62,7 @@ class AppPreferences {
     this.designItems = const ['None', 'Sequins', 'Beads', 'Cording', 'Zari', 'Multi'],
     this.lowStitchThreshold = 300000,
     this.dailyStitchTarget = 350000,
+    this.targetOverrides = const {},
     this.themeMode = 'dark',
     this.accentColorHex = '#2563EB',
     this.fontScale = 1.0,
@@ -76,6 +78,20 @@ class AppPreferences {
 
   bool get isDark => themeMode != 'light' && themeMode != 'cream';
 
+  /// Resolves per-machine (`khata|M-01`) or per-khata (`khata`) shift target stitch,
+  /// falling back to [dailyStitchTarget].
+  int targetFor(String khataName, [String? machineNo]) {
+    final kLow = khataName.trim().toLowerCase();
+    if (machineNo != null && machineNo.trim().isNotEmpty) {
+      final mk = '$kLow|${machineNo.trim().toUpperCase()}';
+      final mHit = targetOverrides[mk];
+      if (mHit != null && mHit > 0) return mHit;
+    }
+    final kHit = targetOverrides[kLow];
+    if (kHit != null && kHit > 0) return kHit;
+    return dailyStitchTarget;
+  }
+
   AppPreferences copyWith({
     String? companyName,
     String? currencySymbol,
@@ -88,6 +104,7 @@ class AppPreferences {
     List<String>? designItems,
     int? lowStitchThreshold,
     int? dailyStitchTarget,
+    Map<String, int>? targetOverrides,
     String? themeMode,
     String? accentColorHex,
     double? fontScale,
@@ -112,6 +129,7 @@ class AppPreferences {
       designItems: designItems ?? this.designItems,
       lowStitchThreshold: lowStitchThreshold ?? this.lowStitchThreshold,
       dailyStitchTarget: dailyStitchTarget ?? this.dailyStitchTarget,
+      targetOverrides: targetOverrides ?? this.targetOverrides,
       themeMode: themeMode ?? this.themeMode,
       accentColorHex: accentColorHex ?? this.accentColorHex,
       fontScale: fontScale ?? this.fontScale,
@@ -220,6 +238,27 @@ class AppPreferences {
       return fallback;
     }
 
+    Map<String, int> parseTargetMap(dynamic raw) {
+      final out = <String, int>{};
+      if (raw is Map) {
+        raw.forEach((k, v) {
+          final val = toInt(v, 0);
+          if (val > 0) out[k.toString().trim()] = val;
+        });
+      } else if (raw is String && raw.trim().isNotEmpty) {
+        try {
+          final dec = jsonDecode(raw);
+          if (dec is Map) {
+            dec.forEach((k, v) {
+              final val = toInt(v, 0);
+              if (val > 0) out[k.toString().trim()] = val;
+            });
+          }
+        } catch (_) {}
+      }
+      return out;
+    }
+
     const defaults = AppPreferences();
     final rawFormula = (map[SettingsCols.stitchFormulaMode] ?? defaults.stitchFormulaMode).toString().trim();
     final stitchFormulaMode = (rawFormula == CalculationEngine.modeDirectTotal || rawFormula == 'direct_rate')
@@ -237,6 +276,7 @@ class AppPreferences {
       designItems: parseStrings(map[SettingsCols.designItems], defaults.designItems),
       lowStitchThreshold: toInt(map[SettingsCols.lowStitchThreshold], defaults.lowStitchThreshold),
       dailyStitchTarget: toInt(map['daily_stitch_target'], defaults.dailyStitchTarget),
+      targetOverrides: parseTargetMap(map['target_overrides']),
       themeMode: (map[SettingsCols.themeMode] ?? defaults.themeMode).toString(),
       accentColorHex: (map[SettingsCols.accentColorHex] ?? defaults.accentColorHex).toString(),
       fontScale: toDouble(map[SettingsCols.fontScale], defaults.fontScale).clamp(0.85, 1.35),

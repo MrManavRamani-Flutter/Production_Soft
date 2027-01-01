@@ -1,3 +1,4 @@
+import 'package:excel/excel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -5,7 +6,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:production_pulse/core/cloud/crypto_backup_service.dart';
 import 'package:production_pulse/core/cloud/drive_sync_manager.dart';
 import 'package:production_pulse/core/database/app_database.dart';
+import 'package:production_pulse/core/database/operator_ledger_service.dart';
 import 'package:production_pulse/mobile/mobile_analytics.dart';
+import 'package:production_pulse/mobile/mobile_export_service.dart';
 import 'package:production_pulse/mobile/mobile_machines_tab.dart';
 import 'package:production_pulse/mobile/mobile_overview_tab.dart';
 import 'package:production_pulse/mobile/mobile_profile_sheet.dart';
@@ -13,6 +16,7 @@ import 'package:production_pulse/mobile/mobile_reports_tab.dart';
 import 'package:production_pulse/models/app_preferences.dart';
 import 'package:production_pulse/models/auth_user.dart';
 import 'package:production_pulse/models/machine_unit.dart';
+import 'package:production_pulse/models/operator_advance.dart';
 import 'package:production_pulse/models/production_entry.dart';
 import 'package:production_pulse/providers/auth_provider.dart';
 import 'package:production_pulse/providers/production_state.dart';
@@ -383,6 +387,72 @@ void main() {
     await state.setAllowedKhataScope(null);
     expect(state.entries.length, 2);
 
+    await AppDatabase.instance.closeForTest();
+  });
+
+  test('AppPreferences.targetFor, OperatorLedgerService, and Multi-Sheet Excel Export work cleanly', () async {
+    AppDatabase.instance.configureTestPath(inMemoryDatabasePath);
+    await AppDatabase.instance.closeForTest();
+    final state = ProductionState();
+    await state.initialize();
+
+    const prefs = AppPreferences(
+      dailyStitchTarget: 350000,
+      targetOverrides: {'beads': 400000, 'beads|M-01': 450000},
+    );
+    expect(prefs.targetFor('Beads', 'M-01'), 450000);
+    expect(prefs.targetFor('Beads', 'M-02'), 400000);
+    expect(prefs.targetFor('400', 'M-01'), 350000);
+
+    await OperatorLedgerService.addEntry(
+      OperatorAdvanceEntry(
+        id: 'adv1',
+        date: DateTime(2026, 12, 31),
+        operatorName: 'RAJU',
+        type: 'Advance',
+        amount: 2000,
+      ),
+    );
+    await OperatorLedgerService.addEntry(
+      OperatorAdvanceEntry(
+        id: 'bon1',
+        date: DateTime(2026, 12, 31),
+        operatorName: 'RAJU',
+        type: 'Bonus',
+        amount: 500,
+      ),
+    );
+    final rajuLedger = await OperatorLedgerService.loadForOperator('raju');
+    expect(rajuLedger.length, 2);
+    expect(OperatorLedgerService.totalPaidOrAdvance(rajuLedger), 1500.0);
+
+    final today = DateTime(2026, 12, 31);
+    final snap = MobileSnapshot.build(
+      allEntries: [
+        ProductionEntry(
+          date: today,
+          createdAt: today,
+          khataName: 'Beads',
+          machineNo: 'M-01',
+          shift: 'Day',
+          operatorName: 'RAJU',
+          totalStitch: 420000,
+          finalAmount: 5500,
+        ),
+      ],
+      activeMachines: const [MachineUnit(machineNo: 'M-01', khataName: 'Beads')],
+      range: MobileDateRange.resolve(MobileDatePreset.today, anchorDate: today),
+      khataFilter: 'All',
+      lowStitchThreshold: 300000,
+    );
+    final bytes = await MobileExportService.buildExcelBytes(snapshot: snap, includeAmount: true);
+    final decoded = Excel.decodeBytes(bytes);
+    expect(decoded.sheets.containsKey('Summary'), isTrue);
+    expect(decoded.sheets.containsKey('Production'), isTrue);
+    expect(decoded.sheets.containsKey('Beads'), isTrue);
+
+    await OperatorLedgerService.deleteEntry('adv1');
+    await OperatorLedgerService.deleteEntry('bon1');
     await AppDatabase.instance.closeForTest();
   });
 }
