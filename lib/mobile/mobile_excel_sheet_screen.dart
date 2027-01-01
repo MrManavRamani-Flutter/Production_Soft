@@ -243,94 +243,7 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
                             setState(() => _scale = s.clamp(0.5, 4.0));
                           }
                         },
-                        child: DataTable(
-                          headingRowHeight: 40,
-                          dataRowMinHeight: 38,
-                          dataRowMaxHeight: 52,
-                          columnSpacing: 14,
-                          horizontalMargin: 12,
-                          headingRowColor: WidgetStatePropertyAll(accent.withValues(alpha: 0.14)),
-                          border: TableBorder.all(color: border.withValues(alpha: 0.55), width: 0.7),
-                          columns: const [
-                            DataColumn(label: Text('#', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Date', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Khata', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('M.No', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Shift', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Operator', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Design', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Frame', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('T.Brk', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
-                            DataColumn(label: Text('Stitch', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
-                            DataColumn(label: Text('Amount', style: TextStyle(fontWeight: FontWeight.bold)), numeric: true),
-                            DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
-                            DataColumn(label: Text('Notes', style: TextStyle(fontWeight: FontWeight.bold))),
-                          ],
-                          rows: [
-                            for (int i = 0; i < rows.length; i++)
-                              () {
-                                final e = rows[i];
-                                final isLow = !e.isBreakdown && e.totalStitch < widget.prefs.lowStitchThreshold;
-                                final status = e.isBreakdown ? 'OFF' : (isLow ? 'LOW' : 'OK');
-                                final statusColor = e.isBreakdown
-                                    ? AppTheme.dangerRed
-                                    : (isLow ? AppTheme.warningAmber : AppTheme.successGreen);
-                                return DataRow(
-                                  onSelectChanged: (_) {
-                                    final mRow = widget.snapshot.machineRows
-                                        .where((r) =>
-                                            r.machine.khataName.toLowerCase() == e.khataName.toLowerCase() &&
-                                            r.machine.machineNo.toUpperCase() == e.machineNo.toUpperCase())
-                                        .firstOrNull;
-                                    if (mRow != null) {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => MobileMachineDetailScreen(
-                                            row: mRow,
-                                            snapshot: widget.snapshot,
-                                            prefs: widget.prefs,
-                                          ),
-                                        ),
-                                      );
-                                    }
-                                  },
-                                  color: WidgetStatePropertyAll(
-                                    i.isEven ? Colors.transparent : border.withValues(alpha: 0.12),
-                                  ),
-                                  cells: [
-                                    DataCell(Text('${i + 1}')),
-                                    DataCell(Text(DateParseUtils.formatDmy(e.date))),
-                                    DataCell(Text(e.khataName, style: const TextStyle(fontWeight: FontWeight.w600))),
-                                    DataCell(Text(e.machineNo, style: TextStyle(fontWeight: FontWeight.bold, color: accent))),
-                                    DataCell(Text(e.shift)),
-                                    DataCell(Text(e.operatorName.isEmpty ? '-' : e.operatorName)),
-                                    DataCell(Text(e.designNo.isEmpty ? '-' : e.designNo)),
-                                    DataCell(Text(e.frame.isEmpty ? '-' : e.frame)),
-                                    DataCell(Text('${e.threadBreakCount}')),
-                                    DataCell(Text(AppFormatters.formatInt(e.totalStitch), style: const TextStyle(fontWeight: FontWeight.w600))),
-                                    DataCell(Text(
-                                      '${widget.prefs.currencySymbol}${AppFormatters.formatAmount(e.finalAmount)}',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.successGreen),
-                                    )),
-                                    DataCell(
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: statusColor.withValues(alpha: 0.15),
-                                          borderRadius: BorderRadius.circular(4),
-                                        ),
-                                        child: Text(
-                                          status,
-                                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: statusColor),
-                                        ),
-                                      ),
-                                    ),
-                                    DataCell(Text(e.notes.isEmpty ? '-' : e.notes)),
-                                  ],
-                                );
-                              }(),
-                          ],
-                        ),
+                        child: _buildDesktopStyleExcelTable(context, rows, accent, border),
                       ),
                     ),
                   ),
@@ -354,6 +267,158 @@ class _MobileExcelSheetScreenState extends State<MobileExcelSheetScreen> {
                 ],
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopStyleExcelTable(
+    BuildContext context,
+    List<ProductionEntry> rows,
+    Color accent,
+    Color border,
+  ) {
+    final borderSide = BorderSide(color: border.withValues(alpha: 0.65), width: 0.75);
+    const headers = [
+      ('#', false),
+      ('Date', false),
+      ('Khata', false),
+      ('M.No', false),
+      ('Shift', false),
+      ('Operator', false),
+      ('Frame', false),
+      ('T.Brk', true),
+      ('Stitch', true),
+      ('D.No', false),
+      ('Time', false),
+      ('Item', false),
+      ('Meter', true),
+      ('Heads', true),
+      ('Rate', true),
+      ('Amount', true),
+      ('Off', false),
+      ('Smp', false),
+      ('Notes', false),
+    ];
+
+    Widget cell(String text, {bool right = false, Color? color, FontWeight? weight, VoidCallback? onTap}) {
+      return TableRowInkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          child: Text(
+            text,
+            textAlign: right ? TextAlign.right : TextAlign.left,
+            style: TextStyle(fontSize: 12, color: color, fontWeight: weight),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Table(
+        defaultColumnWidth: const IntrinsicColumnWidth(),
+        border: TableBorder(
+          top: borderSide,
+          bottom: borderSide,
+          left: borderSide,
+          right: borderSide,
+          horizontalInside: borderSide,
+          verticalInside: borderSide,
+        ),
+        children: [
+          TableRow(
+            decoration: BoxDecoration(color: accent.withValues(alpha: 0.16)),
+            children: [
+              for (final h in headers)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                  child: Text(
+                    h.$1,
+                    textAlign: h.$2 ? TextAlign.right : TextAlign.left,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                ),
+            ],
+          ),
+          for (int i = 0; i < rows.length; i++)
+            () {
+              final e = rows[i];
+              final isLow = !e.isBreakdown && !e.isMeterMode && e.totalStitch < widget.prefs.lowStitchThreshold;
+              final stitchColor = e.isBreakdown
+                  ? AppTheme.dangerRed
+                  : (isLow ? AppTheme.dangerRed : null);
+              void openMachine() {
+                final mRow = widget.snapshot.machineRows
+                    .where((r) =>
+                        r.machine.khataName.toLowerCase() == e.khataName.toLowerCase() &&
+                        r.machine.machineNo.toUpperCase() == e.machineNo.toUpperCase())
+                    .firstOrNull;
+                if (mRow != null) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => MobileMachineDetailScreen(
+                        row: mRow,
+                        snapshot: widget.snapshot,
+                        prefs: widget.prefs,
+                      ),
+                    ),
+                  );
+                }
+              }
+
+              return TableRow(
+                decoration: BoxDecoration(
+                  color: e.isBreakdown
+                      ? AppTheme.dangerRed.withValues(alpha: 0.08)
+                      : (i.isEven ? Colors.transparent : border.withValues(alpha: 0.12)),
+                ),
+                children: [
+                  cell('${i + 1}', onTap: openMachine),
+                  cell(DateParseUtils.formatDmy(e.date), onTap: openMachine),
+                  cell(e.khataName, weight: FontWeight.w600, onTap: openMachine),
+                  cell(e.machineNo, color: accent, weight: FontWeight.bold, onTap: openMachine),
+                  cell(e.shift, onTap: openMachine),
+                  cell(e.operatorName.isEmpty ? '-' : e.operatorName, onTap: openMachine),
+                  cell(e.frame.isEmpty ? '-' : e.frame, onTap: openMachine),
+                  cell('${e.threadBreakCount}', right: true, onTap: openMachine),
+                  cell(
+                    e.isBreakdown ? '0' : AppFormatters.formatInt(e.totalStitch),
+                    right: true,
+                    color: stitchColor,
+                    weight: FontWeight.w600,
+                    onTap: openMachine,
+                  ),
+                  cell(e.designNo.isEmpty ? '-' : e.designNo, onTap: openMachine),
+                  cell(e.embTime, onTap: openMachine),
+                  cell(e.itemType.isEmpty ? '-' : e.itemType, onTap: openMachine),
+                  cell(e.isMeterMode ? e.meter.toStringAsFixed(2) : '-', right: true, onTap: openMachine),
+                  cell('${e.heads}', right: true, onTap: openMachine),
+                  cell(e.rate.toStringAsFixed(2), right: true, onTap: openMachine),
+                  cell(
+                    '${widget.prefs.currencySymbol}${AppFormatters.formatAmount(e.finalAmount)}',
+                    right: true,
+                    color: AppTheme.successGreen,
+                    weight: FontWeight.bold,
+                    onTap: openMachine,
+                  ),
+                  cell(
+                    e.isBreakdown ? 'OFF' : '-',
+                    color: e.isBreakdown ? AppTheme.dangerRed : null,
+                    weight: e.isBreakdown ? FontWeight.bold : null,
+                    onTap: openMachine,
+                  ),
+                  cell(
+                    e.isSample ? 'SMP' : '-',
+                    color: e.isSample ? AppTheme.samplePurple : null,
+                    weight: e.isSample ? FontWeight.bold : null,
+                    onTap: openMachine,
+                  ),
+                  cell(e.notes.isEmpty ? '-' : e.notes, onTap: openMachine),
+                ],
+              );
+            }(),
         ],
       ),
     );

@@ -24,6 +24,7 @@ import 'features/settings/hotkey_settings_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/splash/splash_screen.dart';
 import 'features/users/users_management_screen.dart';
+import 'mobile/mobile_appearance.dart';
 import 'mobile/mobile_home_shell.dart';
 import 'models/app_preferences.dart';
 import 'providers/auth_provider.dart';
@@ -58,29 +59,36 @@ class _ProductionPulseAppState extends State<ProductionPulseApp> {
     final themeKey = context.select<ProductionState, String>(
       (s) => '${s.prefs.themeMode}|${s.prefs.accentColorHex}|${s.prefs.borderRadius}|${s.prefs.uiDensity}|${s.prefs.fontScale}',
     );
-    final prefs = context.read<ProductionState>().prefs;
+    final basePrefs = context.read<ProductionState>().prefs;
     final auth = context.watch<AuthProvider>();
+    final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
     assert(themeKey.isNotEmpty);
-    return MaterialApp(
-      title: AppStrings.appTitle,
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.buildTheme(prefs),
-      builder: (context, child) => MediaQuery.withClampedTextScaling(
-        minScaleFactor: prefs.fontScale,
-        maxScaleFactor: prefs.fontScale,
-        child: child ?? const SizedBox.shrink(),
-      ),
-      home: !_booted
-          ? SplashScreen(onReady: () => setState(() => _booted = true))
-          : (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
-              ? const MobileHomeShell()
-              : auth.isLoading
-                  ? const Scaffold(
-                      body: Center(child: CircularProgressIndicator()),
-                    )
-                  : !auth.isAuthenticated
-                      ? const LoginScreen()
-                      : const MainShell(),
+    return ValueListenableBuilder<MobileAppearanceState>(
+      valueListenable: MobileAppearanceController.instance,
+      builder: (context, _, __) {
+        final prefs = isMobile ? MobileAppearanceController.instance.applyTo(basePrefs) : basePrefs;
+        return MaterialApp(
+          title: AppStrings.appTitle,
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.buildTheme(prefs),
+          builder: (context, child) => MediaQuery.withClampedTextScaling(
+            minScaleFactor: prefs.fontScale,
+            maxScaleFactor: prefs.fontScale,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: !_booted
+              ? SplashScreen(onReady: () => setState(() => _booted = true))
+              : isMobile
+                  ? const MobileHomeShell()
+                  : auth.isLoading
+                      ? const Scaffold(
+                          body: Center(child: CircularProgressIndicator()),
+                        )
+                      : !auth.isAuthenticated
+                          ? const LoginScreen()
+                          : const MainShell(),
+        );
+      },
     );
   }
 }

@@ -15,12 +15,14 @@ import '../models/user_activity_log.dart';
 import '../providers/auth_provider.dart';
 import '../providers/production_state.dart';
 import 'mobile_analytics.dart';
+import 'mobile_appearance.dart';
 import 'mobile_login_screen.dart';
 import 'mobile_machines_tab.dart';
 import 'mobile_overview_tab.dart';
 import 'mobile_profile_sheet.dart';
 import 'mobile_reports_tab.dart';
 import 'mobile_search_screen.dart';
+import 'mobile_settings_screen.dart';
 
 /// Root Android/iOS Read-Only Viewer Shell implementing:
 /// - Always-on Read-Only DB enforcement
@@ -46,8 +48,6 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
   DateTime? _rangeStart;
   DateTime? _rangeEnd;
   String _khataFilter = 'All';
-  String? _mobileThemeOverride;
-  double? _mobileFontScaleOverride;
   Set<String> _pinnedMachines = {};
 
   @override
@@ -55,6 +55,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      MobileAppearanceController.instance.load();
       _loadMobileAppearance();
       _startup();
     });
@@ -63,8 +64,6 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
 
   Future<void> _loadMobileAppearance() async {
     try {
-      final t = await AppDatabase.instance.getAuthValue('mobile_theme_override_v1');
-      final f = await AppDatabase.instance.getAuthValue('mobile_font_scale_v1');
       final p = await AppDatabase.instance.getAuthValue('mobile_pinned_machines_v1');
       if (!mounted) return;
       final pins = <String>{};
@@ -75,9 +74,6 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
         } catch (_) {}
       }
       setState(() {
-        _mobileThemeOverride = (t != null && t.trim().isNotEmpty) ? t.trim() : null;
-        final parsed = double.tryParse((f ?? '').trim());
-        _mobileFontScaleOverride = (parsed != null && (parsed - 1.0).abs() >= 0.03) ? parsed : null;
         _pinnedMachines = pins;
       });
     } catch (_) {}
@@ -269,10 +265,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
     final state = context.watch<ProductionState>();
     final auth = context.watch<AuthProvider>();
     final sync = context.watch<DriveSyncManager>();
-    final prefs = state.prefs.copyWith(
-      themeMode: _mobileThemeOverride ?? state.prefs.themeMode,
-      fontScale: _mobileFontScaleOverride ?? state.prefs.fontScale,
-    );
+    final prefs = MobileAppearanceController.instance.applyTo(state.prefs);
     final accent = AppTheme.parseColor(prefs.accentColorHex);
     final border = AppTheme.border(context, prefs);
     final backupStale24h = sync.isConnected &&
@@ -534,13 +527,7 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
     ];
     final safeTab = tabs.isEmpty ? 0 : _tab.clamp(0, tabs.length - 1);
 
-    return Theme(
-      data: AppTheme.buildTheme(prefs),
-      child: MediaQuery(
-        data: MediaQuery.of(context).copyWith(
-          textScaler: TextScaler.linear(prefs.fontScale),
-        ),
-        child: Scaffold(
+    return Scaffold(
       appBar: AppBar(
         title: Row(
           children: [
@@ -577,6 +564,14 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.sync_rounded),
             onPressed: sync.isSyncing ? null : _pullRefresh,
+          ),
+          IconButton(
+            tooltip: 'Display & Font Settings',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.tune_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const MobileSettingsScreen()),
+            ),
           ),
           if (auth.isAuthenticated) ...[
             IconButton(
@@ -664,8 +659,6 @@ class _MobileHomeShellState extends State<MobileHomeShell> with WidgetsBindingOb
               onDestinationSelected: (i) => setState(() => _tab = i),
               destinations: tabs.map((t) => t.nav).toList(),
             ),
-        ),
-      ),
     );
   }
 

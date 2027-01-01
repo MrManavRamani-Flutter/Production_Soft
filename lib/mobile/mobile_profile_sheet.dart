@@ -12,6 +12,8 @@ import '../models/auth_user.dart';
 import '../models/user_activity_log.dart';
 import '../providers/auth_provider.dart';
 import '../providers/production_state.dart';
+import 'mobile_appearance.dart';
+import 'mobile_settings_screen.dart';
 
 /// Opens the Mobile Profile, Password, Optional Users List & Clear Local Data page (full-screen).
 Future<void> showMobileProfileSheet(
@@ -97,13 +99,13 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
   }
 
   Future<void> _setTheme(String mode) async {
-    await AppDatabase.instance.setAuthValue('mobile_theme_override_v1', mode);
+    await MobileAppearanceController.instance.setThemeMode(mode);
     if (mounted) setState(() => _mobileTheme = mode);
     widget.onAppearanceChanged?.call();
   }
 
   Future<void> _setFontScale(double scale) async {
-    await AppDatabase.instance.setAuthValue('mobile_font_scale_v1', scale.toStringAsFixed(2));
+    await MobileAppearanceController.instance.setFontScale(scale);
     if (mounted) setState(() => _mobileFontScale = scale);
     widget.onAppearanceChanged?.call();
   }
@@ -458,6 +460,14 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
                       label: const Text('Save Profile'),
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const MobileSettingsScreen()),
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Full Font Slider & Theme Studio'),
+                  ),
                 ],
               ),
             ),
@@ -518,6 +528,14 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
                       icon: const Icon(Icons.lock_reset_rounded, size: 16),
                       label: const Text('Update Password'),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const MobileSettingsScreen()),
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Full Font Slider & Theme Studio'),
                   ),
                 ],
               ),
@@ -616,6 +634,14 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
                         ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const MobileSettingsScreen()),
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Full Font Slider & Theme Studio'),
+                  ),
                 ],
               ),
             ),
@@ -646,6 +672,14 @@ class _MobileProfileSheetState extends State<MobileProfileSheet> {
                       icon: const Icon(Icons.cleaning_services_rounded, size: 16),
                       label: const Text('Clear Local Data'),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const MobileSettingsScreen()),
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Full Font Slider & Theme Studio'),
                   ),
                 ],
               ),
