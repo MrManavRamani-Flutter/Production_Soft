@@ -87,6 +87,7 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     _cachedReport = ProductionAnalytics.analyze(
       rows,
       knownOperators: state.activeOperators.map((o) => o.name).toList(),
+      sampleMode: _sampleFilter,
     );
     return _cachedReport!;
   }
@@ -96,10 +97,26 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     final sig = '${state.revision}|$_khataFilter|$_machineFilter|$_shiftFilter|$_operatorFilter|$_sampleFilter|$_perfFilter|$_singleDateMode|$_singleDate|$_fromDate|$_toDate|$q';
     if (_cachedFilterSig == sig) return _cachedFilteredRows;
     final list = state.entries.where((e) {
-      if (_khataFilter != AppStrings.allKhatas && e.khataName != _khataFilter) return false;
-      if (_machineFilter != AppStrings.allMachines && '${e.khataName}::${e.machineNo}' != _machineFilter) return false;
-      if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
-      if (_operatorFilter != AppStrings.allOperators && e.operatorName != _operatorFilter) return false;
+      if (_khataFilter != AppStrings.allKhatas &&
+          e.khataName.trim().toLowerCase() != _khataFilter.trim().toLowerCase()) {
+        return false;
+      }
+      if (_machineFilter != AppStrings.allMachines) {
+        final mKey = '${e.khataName.trim().toLowerCase()}::${e.machineNo.trim().toUpperCase()}';
+        final fParts = _machineFilter.split('::');
+        final fKey = fParts.length == 2
+            ? '${fParts[0].trim().toLowerCase()}::${fParts[1].trim().toUpperCase()}'
+            : _machineFilter.trim().toLowerCase();
+        if (mKey != fKey) return false;
+      }
+      if (_shiftFilter != AppStrings.shiftAll &&
+          e.shift.trim().toLowerCase() != _shiftFilter.trim().toLowerCase()) {
+        return false;
+      }
+      if (_operatorFilter != AppStrings.allOperators &&
+          e.operatorName.trim().toLowerCase() != _operatorFilter.trim().toLowerCase()) {
+        return false;
+      }
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
       if (_perfFilter != null) {
@@ -164,6 +181,10 @@ class _ProductionSheetScreenState extends State<ProductionSheetScreen> {
     for (final r in rows) {
       if (r.isSample) {
         sampleCount++;
+        if (_sampleFilter == 'Sample') {
+          totalStitches += r.totalStitch;
+          totalAmount += r.finalAmount;
+        }
       } else {
         realCount++;
         totalStitches += r.totalStitch;

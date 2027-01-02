@@ -827,7 +827,6 @@ class _BatchMatrixScreenState extends State<BatchMatrixScreen> {
                       value: _selectedDate,
                       prefs: prefs,
                       useProductionCalendar: true,
-                      shiftFilter: _shiftFilter,
                       onChanged: (picked) {
                         if (picked != null && mounted) {
                           setState(() {

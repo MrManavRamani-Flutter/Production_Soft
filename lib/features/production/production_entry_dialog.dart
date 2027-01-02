@@ -429,7 +429,6 @@ class _ProductionEntryDialogState extends State<ProductionEntryDialog> {
                         AppDateField(
                           value: _date,
                           prefs: prefs,
-                          shiftFilter: _shift,
                           onChanged: (picked) {
                             if (picked != null && mounted) {
                               setState(() {

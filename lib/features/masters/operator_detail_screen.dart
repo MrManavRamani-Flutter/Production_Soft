@@ -228,7 +228,8 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
     final opReport = ProductionAnalytics.analyze(opEntries, knownOperators: [widget.operatorName]);
     final stats = opReport.operatorRanks.firstOrNull;
     final presentDays = stats?.presentDays ?? 0;
-    final absentDays = (factoryDates.length - presentDays).clamp(0, factoryDates.length);
+    final opDates = opEntries.map((e) => DateParseUtils.dateOnly(e.date)).toSet();
+    final absentDays = factoryDates.where((d) => !opDates.contains(d)).length;
 
     final entriesByIso = <String, List<ProductionEntry>>{};
     for (final e in opEntries) {
@@ -469,24 +470,35 @@ class _OperatorDetailScreenState extends State<OperatorDetailScreen> {
                 _statCard('Stitch / Working Day', fmt.format((stats?.avgStitchPerDay ?? 0).round()), AppTheme.warningAmber, prefs, border, context),
                 _statCard('Day Avg / Night Avg', '${fmt.format((stats?.dayAvgStitch ?? 0).round())} / ${fmt.format((stats?.nightAvgStitch ?? 0).round())}', AppTheme.samplePurple, prefs, border, context),
                 _statCard('Total Amount', '${prefs.currencySymbol}${AppFormatters.formatAmount(stats?.totalAmount ?? 0)}', AppTheme.successGreen, prefs, border, context),
-                if (_ledger.isNotEmpty) ...[
-                  _statCard(
-                    'Advance / Paid',
-                    '${prefs.currencySymbol}${AppFormatters.formatAmount(OperatorLedgerService.totalPaidOrAdvance(_ledger))}',
-                    AppTheme.warningAmber,
-                    prefs,
-                    border,
-                    context,
-                  ),
-                  _statCard(
-                    'Net Balance',
-                    '${prefs.currencySymbol}${AppFormatters.formatAmount((stats?.totalAmount ?? 0) - OperatorLedgerService.totalPaidOrAdvance(_ledger))}',
-                    AppTheme.infoBlue,
-                    prefs,
-                    border,
-                    context,
-                  ),
-                ],
+                if (_ledger.isNotEmpty) ...() {
+                  final fromD = _fromDate != null ? DateParseUtils.dateOnly(_fromDate!) : null;
+                  final toD = _toDate != null ? DateParseUtils.dateOnly(_toDate!) : null;
+                  final periodLedger = _ledger.where((item) {
+                    final d = DateParseUtils.dateOnly(item.date);
+                    if (fromD != null && d.isBefore(fromD)) return false;
+                    if (toD != null && d.isAfter(toD)) return false;
+                    return true;
+                  }).toList();
+                  final paid = OperatorLedgerService.totalPaidOrAdvance(periodLedger);
+                  return [
+                    _statCard(
+                      'Advance / Paid',
+                      '${prefs.currencySymbol}${AppFormatters.formatAmount(paid)}',
+                      AppTheme.warningAmber,
+                      prefs,
+                      border,
+                      context,
+                    ),
+                    _statCard(
+                      'Net Balance',
+                      '${prefs.currencySymbol}${AppFormatters.formatAmount((stats?.totalAmount ?? 0) - paid)}',
+                      AppTheme.infoBlue,
+                      prefs,
+                      border,
+                      context,
+                    ),
+                  ];
+                }(),
               ],
             ),
           ),

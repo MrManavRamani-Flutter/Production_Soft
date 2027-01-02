@@ -67,10 +67,10 @@ class _MobileOverviewTabState extends State<MobileOverviewTab> {
     final textSec = AppTheme.textSecondary(context, prefs);
     final pct = (s.capacityRatio * 100).round();
     final deltaPositive = s.stitchDelta >= 0;
-    final totalShiftStitch = (s.dayStitch + s.nightStitch).clamp(1, 1 << 30);
-    final dayShare = s.dayStitch / totalShiftStitch;
-    final dayPct = s.totalStitch <= 0 ? 0 : (dayShare * 100).round();
-    final nightPct = s.totalStitch <= 0 ? 0 : (100 - dayPct);
+    final totalShiftStitch = s.dayStitch + s.nightStitch;
+    final dayShare = totalShiftStitch <= 0 ? 0.0 : (s.dayStitch / totalShiftStitch).clamp(0.0, 1.0);
+    final dayPct = totalShiftStitch <= 0 ? 0 : (dayShare * 100).round();
+    final nightPct = totalShiftStitch <= 0 ? 0 : (100 - dayPct);
 
     final totalMachines = s.machineRows.length;
     final idleMachines = s.machineRows.where((r) => r.isIdle).length;

@@ -165,7 +165,10 @@ class _RankingsScreenState extends State<RankingsScreen> {
           return false;
         }
       }
-      if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
+      if (_shiftFilter != AppStrings.shiftAll &&
+          e.shift.trim().toLowerCase() != _shiftFilter.trim().toLowerCase()) {
+        return false;
+      }
       if (_operatorFilter != AppStrings.allOperators && e.operatorName.trim().toLowerCase() != opTarget) return false;
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
@@ -823,8 +826,9 @@ class _RankingsScreenState extends State<RankingsScreen> {
     final byGroup = <String, ({String khata, String machine, List<ProductionEntry> entries})>{};
     for (final e in entries) {
       final k = e.khataName.trim();
+      final kLower = k.toLowerCase();
       final m = e.machineNo.trim().toUpperCase();
-      final key = isMachineGroup ? '$k\u0000$m' : k;
+      final key = isMachineGroup ? '$kLower\u0000$m' : kLower;
       byGroup.putIfAbsent(key, () => (khata: k, machine: m, entries: [])).entries.add(e);
     }
     final keys = byGroup.keys.toList()
@@ -846,12 +850,14 @@ class _RankingsScreenState extends State<RankingsScreen> {
         grp.entries,
         knownOperators: _hasNarrowingFilter
             ? const []
-            : state.activeOperators
-                .where((o) => isMachineGroup
-                    ? o.isAssignedTo(grp.khata, grp.machine)
-                    : o.assignedMachines.any((m) => m.trim().toLowerCase().startsWith('${grp.khata.toLowerCase()}::')))
-                .map((o) => o.name)
-                .toList(),
+            : (_operatorFilter != AppStrings.allOperators
+                ? [_operatorFilter]
+                : state.activeOperators
+                    .where((o) => isMachineGroup
+                        ? o.isAssignedTo(grp.khata, grp.machine)
+                        : o.assignedMachines.any((m) => m.trim().toLowerCase().startsWith('${grp.khata.toLowerCase()}::')))
+                    .map((o) => o.name)
+                    .toList()),
         sampleMode: _sampleFilter,
       );
       final src = _machineWiseOperators ? kReport.machineOperatorRanks : kReport.operatorRanks;

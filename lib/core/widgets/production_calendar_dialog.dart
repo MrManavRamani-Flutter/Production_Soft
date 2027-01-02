@@ -50,6 +50,7 @@ class ProductionCalendarDialog extends StatefulWidget {
 class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
   late DateTime _month;
   late DateTime _selected;
+  late String _shiftMode;
   bool _didAutoJump = false;
   String _cachedSig = '';
   Map<String, _DayCalendarInfo> _cachedByDay = const {};
@@ -59,13 +60,14 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
     super.initState();
     _selected = DateParseUtils.dateOnly(widget.initialDate);
     _month = DateTime(_selected.year, _selected.month, 1);
+    _shiftMode = widget.shiftFilter.trim().isEmpty ? 'All' : widget.shiftFilter.trim();
   }
 
   Map<String, _DayCalendarInfo> _computeByDay(ProductionState state, AuthUser? user) {
-    final sig = '${state.revision}|${widget.shiftFilter}|${user?.id ?? ""}|${user?.allowedKhatas.join(",") ?? ""}';
+    final sig = '${state.revision}|$_shiftMode|${user?.id ?? ""}|${user?.allowedKhatas.join(",") ?? ""}';
     if (_cachedSig == sig) return _cachedByDay;
 
-    final filterLower = widget.shiftFilter.trim().toLowerCase();
+    final filterLower = _shiftMode.trim().toLowerCase();
     final map = <String, _DayCalendarInfo>{};
     for (final e in state.entries) {
       if (user != null && !user.canAccessKhata(e.khataName)) continue;
@@ -132,7 +134,7 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
     final activeMachines = state.activeMachines
         .where((m) => user == null || user.canAccessKhata(m.khataName))
         .toList();
-    final filterLower = widget.shiftFilter.trim().toLowerCase();
+    final filterLower = _shiftMode.trim().toLowerCase();
     final multiplier = filterLower == 'all' ? 2 : 1;
     final expectedByKhata = <String, int>{};
     final khataDisplayOrder = <String>[];
@@ -293,10 +295,22 @@ class _ProductionCalendarDialogState extends State<ProductionCalendarDialog> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Production Calendar (${filterLower == 'all' ? 'Day + Night' : widget.shiftFilter})',
+                    'Production Calendar (${filterLower == 'all' ? 'Day + Night' : _shiftMode})',
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: isCompact ? 14 : 16),
                   ),
                 ),
+                for (final mode in const ['All', 'Day', 'Night']) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: ChoiceChip(
+                      label: Text(mode, style: const TextStyle(fontSize: 11)),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      selected: _shiftMode.toLowerCase() == mode.toLowerCase(),
+                      onSelected: (_) => setState(() => _shiftMode = mode),
+                    ),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 4),

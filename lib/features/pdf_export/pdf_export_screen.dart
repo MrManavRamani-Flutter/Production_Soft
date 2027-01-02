@@ -348,7 +348,10 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
           return false;
         }
       }
-      if (_shiftFilter != AppStrings.shiftAll && e.shift != _shiftFilter) return false;
+      if (_shiftFilter != AppStrings.shiftAll &&
+          e.shift.trim().toLowerCase() != _shiftFilter.trim().toLowerCase()) {
+        return false;
+      }
       if (_operatorFilter != AppStrings.allOperators && e.operatorName.trim().toLowerCase() != opTarget) return false;
       if (_sampleFilter == 'Real' && e.isSample) return false;
       if (_sampleFilter == 'Sample' && !e.isSample) return false;
